@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:folira/cloud/session.dart';
 import 'package:folira/main.dart';
@@ -13,9 +12,8 @@ void main() {
     final preferences = Preferences(await SharedPreferences.getInstance());
     await tester.pumpWidget(Folira(preferences, Sessions()));
     await tester.pumpAndSettle();
-    expect(find.text('Mes fichiers'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, 'Se connecter'));
-    await tester.pumpAndSettle();
+    expect(find.text('Mes fichiers'), findsNothing);
+    expect(find.text('Se connecter'), findsOneWidget);
     expect(find.text('URL OpenCloud'), findsOneWidget);
     await tester.tap(find.text('Utiliser un jeton d’application'));
     await tester.pumpAndSettle();

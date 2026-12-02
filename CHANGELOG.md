@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [2026.49.2] - 2026-12-03
+
+### Fixed
+
+- Open the sign-in form immediately when no account is configured.
+- Restore the Android return from browser-based OpenCloud sign-in and show clearer authorization errors.
+
 ## [2026.49.1] - 2026-12-02
 
 ### Added

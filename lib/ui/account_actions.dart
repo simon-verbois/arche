@@ -11,8 +11,11 @@ extension _AccountActions on _HomeState {
         ),
       ),
     );
-    if (result == null || !mounted) return;
-    final outdated = _stores.remove(result.id);
+    if (result != null && mounted) await _useSignedInAccount(result);
+  }
+
+  Future<void> _useSignedInAccount(Account account) async {
+    final outdated = _stores.remove(account.id);
     if (outdated != null) {
       outdated.removeListener(_storageChanged);
       await outdated.close();
@@ -149,12 +152,11 @@ extension _AccountActions on _HomeState {
   }
 
   Future<void> _checkIncoming() async {
-    if (!Platform.isAndroid) return;
+    if (!Platform.isAndroid || _account == null) return;
     final incoming = await Phone.incoming();
     if (!mounted || incoming.isEmpty) return;
     await _guard(() async {
       try {
-        if (widget.sessions.accounts.isEmpty) await _addAccount();
         if (!mounted || widget.sessions.accounts.isEmpty) return;
         final account = await actionSheet(
           context,
@@ -421,10 +423,12 @@ class _SignInPage extends StatefulWidget {
     required this.sessions,
     required this.errorText,
     this.account,
+    this.onSignedIn,
   });
   final Sessions sessions;
   final Account? account;
   final String Function(Object) errorText;
+  final Future<void> Function(Account)? onSignedIn;
   @override
   State<_SignInPage> createState() => _SignInPageState();
 }
@@ -460,7 +464,12 @@ class _SignInPageState extends State<_SignInPage> {
       );
       if (mounted) {
         setState(() => _loading = false);
-        Navigator.pop(context, account);
+        final onSignedIn = widget.onSignedIn;
+        if (onSignedIn == null) {
+          Navigator.pop(context, account);
+        } else {
+          await onSignedIn(account);
+        }
       }
     } catch (error) {
       if (mounted) {
@@ -482,7 +491,11 @@ class _SignInPageState extends State<_SignInPage> {
       child: Scaffold(
         appBar: AppBar(
           leading: _loading ? const SizedBox.shrink() : null,
-          title: Text(t('Ajouter un compte', 'Add account')),
+          title: Text(
+            widget.onSignedIn == null
+                ? t('Ajouter un compte', 'Add account')
+                : t('Se connecter', 'Sign in'),
+          ),
         ),
         body: Center(
           child: ConstrainedBox(

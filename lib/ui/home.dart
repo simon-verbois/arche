@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_appauth/flutter_appauth.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../cloud/opencloud.dart';
@@ -503,6 +504,28 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       : _tabName(_tab);
 
   String _message(Object error) {
+    if (error is FlutterAppAuthUserCancelledException) {
+      return t(
+        'La connexion a été interrompue. Réessayez dans le navigateur.',
+        'Sign-in was interrupted. Try again in the browser.',
+      );
+    }
+    if (error is FlutterAppAuthPlatformException) {
+      return switch (error.platformErrorDetails.error) {
+        'access_denied' => t(
+          'Autorisation refusée.',
+          'Authorization was denied.',
+        ),
+        'invalid_client' || 'unauthorized_client' => t(
+          'Cette instance n’autorise pas le client mobile OpenCloud.',
+          'This server does not authorize the OpenCloud mobile client.',
+        ),
+        _ => t(
+          'La connexion OpenCloud n’a pas abouti. Réessayez.',
+          'OpenCloud sign-in could not finish. Try again.',
+        ),
+      };
+    }
     if (error is FormatException && error.message == 'HTTPS') {
       return t(
         'Saisissez l’URL HTTPS de votre instance.',
@@ -1333,24 +1356,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 ),
               ),
             ),
-          if (_account == null)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(
-                child: EmptyNotice(
-                  t(
-                    'Connectez votre compte OpenCloud',
-                    'Connect your OpenCloud account',
-                  ),
-                  icon: LucideIcons.cloud,
-                  action: FilledButton(
-                    onPressed: _addAccount,
-                    child: Text(t('Se connecter', 'Sign in')),
-                  ),
-                ),
-              ),
-            )
-          else if (_folder != null || _tab == TabPage.favorites) ...[
+          if (_folder != null || _tab == TabPage.favorites) ...[
             if (_tab == TabPage.favorites && _folder == null)
               SliverToBoxAdapter(
                 child: Padding(
@@ -1410,6 +1416,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final account = _account;
+    if (account == null) {
+      return _SignInPage(
+        sessions: widget.sessions,
+        errorText: _message,
+        onSignedIn: (account) => _guard(() async {
+          await _useSignedInAccount(account);
+          if (mounted) await _checkIncoming();
+        }),
+      );
+    }
     final p = Palette.of(context);
     return PopScope(
       canPop: !_selection && !_inside,
@@ -1417,7 +1434,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         if (!didPop) unawaited(_back());
       },
       child: Scaffold(
-        bottomNavigationBar: _account == null ? null : _nav(),
+        bottomNavigationBar: _nav(),
         floatingActionButton: _store == null || _selection
             ? null
             : Column(
@@ -1454,7 +1471,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 ],
               ),
         body: SafeArea(
-          bottom: _account == null,
+          bottom: false,
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 700),
@@ -1467,18 +1484,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                       child: Row(
                         children: [
                           const Wordmark(),
-                          if (_account != null) ...[
-                            const SizedBox(width: 11),
-                            Expanded(
-                              child: Text(
-                                _account!.server.host,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(color: p.muted, fontSize: 12),
-                              ),
+                          const SizedBox(width: 11),
+                          Expanded(
+                            child: Text(
+                              account.server.host,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: p.muted, fontSize: 12),
                             ),
-                          ] else
-                            const Spacer(),
+                          ),
                           _avatarButton(),
                         ],
                       ),
