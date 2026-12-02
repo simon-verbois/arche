@@ -1,0 +1,1166 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'opencloud.dart';
+import 'session.dart';
+
+String localName(String name) {
+  final clean = name.replaceAll(RegExp(r'[/\\\x00-\x1f]'), '_');
+  return clean.isEmpty || clean == '.' || clean == '..' ? 'File' : clean;
+}
+
+String digest(String value) => sha256.convert(utf8.encode(value)).toString();
+
+enum TransferStatus { waiting, running, paused, done, failed, canceled }
+
+enum TransferKind { upload, offline, download }
+
+class Transfer {
+  Transfer(
+    this.id,
+    this.kind,
+    this.uri,
+    this.name,
+    this.path, {
+    this.source,
+    this.etag,
+    this.editingKey,
+    this.textEdit = false,
+  });
+  factory Transfer.fromJson(Json json) {
+    final transfer = Transfer(
+      json['id'] as String,
+      TransferKind.values.byName(json['kind'] as String),
+      Uri.parse(json['uri'] as String),
+      json['name'] as String,
+      json['path'] as String,
+      source: json['source'] as String?,
+      etag: json['etag'] as String?,
+      editingKey: json['editingKey'] as String?,
+      textEdit: json['textEdit'] == true,
+    );
+    transfer.uploadSession = Uri.tryParse(
+      json['uploadSession'] as String? ?? '',
+    );
+    if (transfer.uploadSession?.hasAuthority != true) {
+      transfer.uploadSession = null;
+    }
+    transfer.lastFailureStatus = json['failureStatus'] as int?;
+    transfer.attempts = json['attempts'] as int? ?? 0;
+    transfer.retryAt = DateTime.tryParse(json['retryAt'] as String? ?? '');
+    transfer.status = TransferStatus.values.byName(json['status'] as String);
+    if (transfer.status == TransferStatus.running) {
+      transfer.status = TransferStatus.waiting;
+    }
+    transfer.received = json['received'] as int? ?? 0;
+    transfer.total = json['total'] as int? ?? -1;
+    return transfer;
+  }
+
+  final String id, path;
+  String name;
+  final TransferKind kind;
+  Uri uri;
+  final String? source, editingKey;
+  final bool textEdit;
+  String? etag;
+  Uri? uploadSession;
+  int? lastFailureStatus;
+  int attempts = 0;
+  DateTime? retryAt;
+  TransferStatus status = TransferStatus.waiting;
+  int received = 0, total = -1;
+  double speed = 0;
+  Object? error;
+  CancelToken? cancellation;
+  int? get failureStatus => lastFailureStatus;
+  bool get finished =>
+      status == TransferStatus.done || status == TransferStatus.canceled;
+  double? get progress => total > 0 ? (received / total).clamp(0, 1) : null;
+
+  Json toJson() => {
+    'id': id,
+    'kind': kind.name,
+    'uri': uri.toString(),
+    'name': name,
+    'path': path,
+    'source': source,
+    'etag': etag,
+    'editingKey': editingKey,
+    'textEdit': textEdit,
+    'uploadSession': uploadSession?.toString(),
+    'failureStatus': lastFailureStatus,
+    'attempts': attempts,
+    'retryAt': retryAt?.toIso8601String(),
+    'status': status.name,
+    'received': received,
+    'total': total,
+  };
+}
+
+class AccountStorage extends ChangeNotifier {
+  AccountStorage(this.cloud, this.directory);
+  final OpenCloud cloud;
+  final Directory directory;
+  final transfers = <Transfer>[];
+  final offline = <String, CloudFile>{};
+  final _pins = <String>{};
+  final _excluded = <String>{};
+  int _pinRevision = 0;
+  bool get hasPins => _pins.isNotEmpty;
+  bool get hasActiveTransfers => transfers.any(
+    (item) =>
+        item.status == TransferStatus.waiting ||
+        item.status == TransferStatus.running,
+  );
+
+  final favorites = <String, CloudFile>{};
+  final _pendingFavorites = <String, (CloudFile, bool)>{};
+  bool _syncingFavorites = false;
+  final _favoriteChanges = <String, bool>{};
+  final _localFavorites = <String>{};
+  final _recentFavorites = <String, DateTime>{};
+  final _versions = <String, String?>{};
+  final _working = <String, (CloudFile, String, String)>{};
+  bool _checkingEdits = false;
+  final _connectivity = Connectivity();
+  StreamSubscription<List<ConnectivityResult>>? _network;
+  Future<void>? _syncing;
+  Timer? _syncTimer, _retryTimer;
+  bool _syncAgain = false;
+  bool _wifiOnly = false, _closed = false;
+  Future<void>? _runner;
+  Future<void> _writing = Future.value();
+
+  File _file(String name) => File('${directory.path}/$name');
+  File _listing(Uri uri) =>
+      _file('listings/${digest(OpenCloud.pathKey(uri))}.json');
+  File offlineFile(CloudFile file) => _file('offline/${digest(file.key)}');
+  bool available(CloudFile file) => offline.containsKey(file.key);
+  File? localCopy(CloudFile file) {
+    final copy = offlineFile(file);
+    return available(file) && copy.existsSync() ? copy : null;
+  }
+
+  static Future<AccountStorage> load(
+    OpenCloud cloud,
+    bool wifiOnly, {
+    bool start = true,
+  }) async {
+    final root = await getApplicationSupportDirectory();
+    final storage = AccountStorage(
+      cloud,
+      Directory('${root.path}/accounts/${cloud.account.id}'),
+    );
+    storage._wifiOnly = wifiOnly;
+    await storage.directory.create(recursive: true);
+    final state = await storage._read(storage._file('state.json'));
+    for (final item in (state?['transfers'] as List? ?? []).whereType<Json>()) {
+      storage.transfers.add(Transfer.fromJson(item));
+    }
+    for (final entry in (state?['offline'] as Json? ?? {}).entries) {
+      storage.offline[entry.key] = CloudFile.fromJson(entry.value as Json);
+    }
+    final pinned = state?['pins'] as List?;
+    if (pinned != null) {
+      storage._pins.addAll(pinned.whereType<String>());
+    } else {
+      final roots = storage.offline.values.where(
+        (file) => !storage.offline.values.any(
+          (parent) =>
+              parent.folder &&
+              file.uri.path.startsWith('${OpenCloud.pathKey(parent.uri)}/'),
+        ),
+      );
+      storage._pins.addAll(roots.map((file) => file.key));
+    }
+    storage._excluded.addAll(
+      (state?['excluded'] as List? ?? []).whereType<String>(),
+    );
+    for (final entry in (state?['favorites'] as Json? ?? {}).entries) {
+      storage.favorites[entry.key] = CloudFile.fromJson(entry.value as Json);
+    }
+    storage._favoriteChanges.addAll(
+      (state?['favoriteChanges'] as Json? ?? {}).cast<String, bool>(),
+    );
+    storage._localFavorites.addAll(
+      (state?['localFavorites'] as List? ?? []).whereType<String>(),
+    );
+    for (final entry in (state?['pendingFavorites'] as Json? ?? {}).entries) {
+      final item = entry.value as Json;
+      storage._pendingFavorites[entry.key] = (
+        CloudFile.fromJson(item['file'] as Json),
+        item['value'] as bool,
+      );
+    }
+    storage._versions.addAll(
+      (state?['versions'] as Json? ?? {}).cast<String, String?>(),
+    );
+    for (final entry in (state?['working'] as Json? ?? {}).entries) {
+      final item = entry.value as Json;
+      storage._working[entry.key] = (
+        CloudFile.fromJson(item['file'] as Json),
+        item['path'] as String,
+        item['digest'] as String,
+      );
+    }
+    if (start) {
+      storage._network = storage._connectivity.onConnectivityChanged.listen(
+        storage._networkChanged,
+      );
+      storage._kick();
+      storage._startSync();
+      storage._syncTimer = Timer.periodic(
+        const Duration(minutes: 5),
+        (_) => storage._startSync(),
+      );
+    }
+    return storage;
+  }
+
+  Future<Json?> _read(File file) async {
+    if (!await file.exists()) return null;
+    return jsonDecode(await file.readAsString()) as Json;
+  }
+
+  Future<void> _write(File file, Object value) async {
+    await file.parent.create(recursive: true);
+    final stage = File(
+      '${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp',
+    );
+    await stage.writeAsString(jsonEncode(value), flush: true);
+    await stage.rename(file.path);
+  }
+
+  Future<void> _save() {
+    final state = {
+      'transfers': transfers.map((item) => item.toJson()).toList(),
+      'offline': offline.map((key, file) => MapEntry(key, file.toJson())),
+      'pins': _pins.toList(),
+      'excluded': _excluded.toList(),
+      'favorites': favorites.map((key, file) => MapEntry(key, file.toJson())),
+      'pendingFavorites': _pendingFavorites.map(
+        (key, change) =>
+            MapEntry(key, {'file': change.$1.toJson(), 'value': change.$2}),
+      ),
+      'favoriteChanges': Map.of(_favoriteChanges),
+      'localFavorites': _localFavorites.toList(),
+      'versions': Map.of(_versions),
+      'working': _working.map(
+        (key, value) => MapEntry(key, {
+          'file': value.$1.toJson(),
+          'path': value.$2,
+          'digest': value.$3,
+        }),
+      ),
+    };
+    final next = _writing.then((_) => _write(_file('state.json'), state));
+    _writing = next.catchError((Object _) {});
+    return next;
+  }
+
+  Future<void> _changed() async {
+    await _save();
+    if (!_closed) notifyListeners();
+  }
+
+  Future<List<Space>?> cachedSpaces() async {
+    final data = await _read(_file('spaces.json'));
+    return (data?['spaces'] as List?)
+        ?.whereType<Json>()
+        .map((item) => Space(item, cloud.account.server))
+        .toList();
+  }
+
+  Future<void> rememberSpaces(List<Space> spaces) => _write(
+    _file('spaces.json'),
+    {'spaces': spaces.map((space) => space.data).toList()},
+  );
+
+  Future<FolderListing?> cached(Uri uri) async {
+    final data = await _read(_listing(uri));
+    return data == null ? null : FolderListing.fromJson(data);
+  }
+
+  Future<FolderListing> list(Uri uri) async {
+    final listing = await cloud.list(uri);
+    await _write(_listing(uri), listing.toJson());
+    return listing;
+  }
+
+  bool isFavorite(CloudFile file) =>
+      _favoriteChanges[file.key] ??
+      (file.favorite || favorites.containsKey(file.key));
+
+  Future<void> changeFavorite(CloudFile file) async {
+    final value = !isFavorite(file);
+    var local = file.id.isEmpty;
+    if (file.id.isNotEmpty) {
+      try {
+        await cloud.favorite(file, value);
+        _pendingFavorites.remove(file.key);
+      } on DioException catch (error) {
+        final status = error.response?.statusCode;
+        if (status == null) {
+          _pendingFavorites[file.key] = (file, value);
+        } else if ([404, 405, 501].contains(status)) {
+          local = true;
+        } else {
+          rethrow;
+        }
+      } on UnsupportedError {
+        local = true;
+      }
+    }
+    if (local) {
+      _localFavorites.add(file.key);
+    } else {
+      _localFavorites.remove(file.key);
+    }
+    _recentFavorites[file.key] = DateTime.now();
+    _favoriteChanges[file.key] = value;
+    if (value) {
+      favorites[file.key] = file;
+    } else {
+      favorites.remove(file.key);
+    }
+    await _changed();
+  }
+
+  Future<void> _syncFavorites() async {
+    if (_syncingFavorites || _pendingFavorites.isEmpty || _closed) return;
+    _syncingFavorites = true;
+    try {
+      for (final (file, value) in _pendingFavorites.values.toList()) {
+        if (_closed) return;
+        try {
+          await cloud.favorite(file, value);
+          if (_pendingFavorites[file.key]?.$2 == value) {
+            _pendingFavorites.remove(file.key);
+            _recentFavorites[file.key] = DateTime.now();
+          }
+        } on DioException catch (error) {
+          if (error.response == null) break;
+          if ([404, 405, 501].contains(error.response?.statusCode)) {
+            _pendingFavorites.remove(file.key);
+            _localFavorites.add(file.key);
+          }
+        } on UnsupportedError {
+          _pendingFavorites.remove(file.key);
+          _localFavorites.add(file.key);
+        }
+      }
+      if (!_closed) await _changed();
+    } finally {
+      _syncingFavorites = false;
+    }
+  }
+
+  Future<void> rememberFavorites(List<CloudFile> files) async {
+    if (_closed) return;
+    final remote = {for (final file in files) file.key: file};
+    final settledBefore = DateTime.now().subtract(const Duration(seconds: 30));
+    _recentFavorites.removeWhere((_, time) => time.isBefore(settledBefore));
+    bool keepLocal(String key) =>
+        _pendingFavorites.containsKey(key) ||
+        _localFavorites.contains(key) ||
+        _recentFavorites.containsKey(key);
+    _favoriteChanges.removeWhere((key, _) => !keepLocal(key));
+    favorites.removeWhere(
+      (key, _) => !remote.containsKey(key) && !keepLocal(key),
+    );
+    for (final file in remote.values) {
+      if (_favoriteChanges[file.key] != false) favorites[file.key] = file;
+    }
+    await _changed();
+  }
+
+  Future<void> queueUpload(
+    Uri directory,
+    String name,
+    Stream<List<int>> contents, {
+    CloudFile? replacement,
+    String? editingKey,
+    bool textEdit = false,
+  }) async {
+    if (_closed) return;
+    final uri = replacement?.uri ?? childUri(directory, [name]);
+    name = localName(name);
+    final id = digest('${DateTime.now().microsecondsSinceEpoch}:$uri');
+    final source = _file('uploads/$id/$name');
+    await source.parent.create(recursive: true);
+    try {
+      final sink = source.openWrite();
+      try {
+        await sink.addStream(contents);
+      } finally {
+        await sink.close();
+      }
+    } catch (_) {
+      await source.parent.delete(recursive: true);
+      rethrow;
+    }
+    if (_closed) {
+      if (await source.parent.exists()) {
+        await source.parent.delete(recursive: true);
+      }
+      return;
+    }
+    Transfer? superseded;
+    TransferStatus? previousStatus;
+    if (textEdit) {
+      superseded = _pendingText(replacement!);
+      if (superseded != null &&
+          (![
+                TransferStatus.waiting,
+                TransferStatus.paused,
+              ].contains(superseded.status) ||
+              superseded.cancellation != null ||
+              superseded.uploadSession != null ||
+              superseded.etag != replacement.etag)) {
+        await source.parent.delete(recursive: true);
+        throw StateError('Pending edit');
+      }
+      previousStatus = superseded?.status;
+      if (superseded != null) superseded.status = TransferStatus.canceled;
+    }
+    final upload = Transfer(
+      id,
+      TransferKind.upload,
+      uri,
+      name,
+      '',
+      source: source.path,
+      etag: replacement?.etag,
+      editingKey: editingKey,
+      textEdit: textEdit,
+    );
+    transfers.insert(0, upload);
+    try {
+      await _changed();
+    } catch (_) {
+      transfers.remove(upload);
+      if (superseded != null) superseded.status = previousStatus!;
+      await source.parent.delete(recursive: true);
+      rethrow;
+    }
+    if (superseded?.source case final String previous) {
+      final staged = File(previous);
+      if (await staged.exists()) await staged.parent.delete(recursive: true);
+    }
+    _kick();
+  }
+
+  Transfer? _pendingText(CloudFile file) => transfers
+      .where(
+        (item) =>
+            item.textEdit && item.editingKey == file.key && !item.finished,
+      )
+      .firstOrNull;
+
+  Future<File> editorSource(CloudFile file) async {
+    final pending = _pendingText(file);
+    if (pending == null) return fileFor(file, allowStale: false);
+    if (![
+          TransferStatus.waiting,
+          TransferStatus.paused,
+        ].contains(pending.status) ||
+        pending.cancellation != null ||
+        pending.uploadSession != null) {
+      throw StateError('Pending edit');
+    }
+    return File(pending.source!);
+  }
+
+  Future<File> readerSource(CloudFile file) async {
+    final pending = _pendingText(file);
+    if (pending == null) {
+      final last = transfers
+          .where(
+            (item) =>
+                item.textEdit &&
+                item.editingKey == file.key &&
+                item.status == TransferStatus.done &&
+                item.etag == file.etag,
+          )
+          .firstOrNull;
+      if (last != null) {
+        final copy = _textPreview(last);
+        if (await copy.exists()) return copy;
+      }
+      return fileFor(file);
+    }
+    final staged = File(pending.source!);
+    final copy = _textPreview(pending);
+    try {
+      if (!await copy.exists()) {
+        await copy.parent.create(recursive: true);
+        await staged.copy(copy.path);
+      }
+      return copy;
+    } on FileSystemException {
+      return fileFor(file);
+    }
+  }
+
+  File _textPreview(Transfer item) =>
+      _file('view/${digest(item.id)}/${localName(item.name)}');
+
+  Future<CloudFile> editableVersion(CloudFile file) async {
+    if (_pendingText(file) != null) return file;
+    try {
+      final current = await cloud.locate(file);
+      if (current != null) return current;
+    } on DioException catch (error) {
+      if (error.response != null) rethrow;
+      return file;
+    }
+    throw StateError('File no longer exists');
+  }
+
+  Future<void> queueTextEdit(CloudFile file, List<int> bytes) async {
+    if (_closed || file.etag?.isNotEmpty != true || !file.allows('W')) {
+      throw StateError('Edit permissions');
+    }
+    final pending = _pendingText(file);
+    if (pending != null &&
+        (pending.etag != file.etag || pending.uploadSession != null)) {
+      throw StateError('Pending edit');
+    }
+    await queueUpload(
+      file.uri,
+      file.name,
+      Stream.value(bytes),
+      replacement: file,
+      editingKey: file.key,
+      textEdit: true,
+    );
+  }
+
+  Future<void> queueOffline(CloudFile file) async {
+    if (_closed) return;
+    _pinRevision++;
+    _syncAgain = _syncing != null;
+    _pins.add(file.key);
+    _excluded.remove(file.key);
+    offline[file.key] = file;
+    if (!file.folder) await _enqueueOffline(file);
+    await _changed();
+    _kick();
+    _startSync();
+  }
+
+  Future<void> _enqueueOffline(CloudFile file) async {
+    if (!file.downloadable) return;
+    if (_versions[file.key] ==
+            (file.etag ?? file.modified?.toIso8601String()) &&
+        await offlineFile(file).exists()) {
+      return;
+    }
+    final queued = transfers
+        .where(
+          (item) =>
+              item.kind == TransferKind.offline &&
+              item.source == file.key &&
+              !item.finished,
+        )
+        .firstOrNull;
+    if (queued != null && queued.uri == file.uri && queued.etag == file.etag) {
+      return;
+    }
+    final id = digest('${DateTime.now().microsecondsSinceEpoch}:${file.uri}');
+    if (queued != null) await _cancelOfflineTransfer(queued);
+    transfers.insert(
+      0,
+      Transfer(
+        id,
+        TransferKind.offline,
+        file.uri,
+        file.name,
+        offlineFile(file).path,
+        source: file.key,
+        etag: file.etag,
+      ),
+    );
+  }
+
+  Future<void> syncOffline(Iterable<CloudFile> files) async {
+    if (_closed) return;
+    if (files.any((file) => offline.containsKey(file.key))) _startSync();
+  }
+
+  Future<void> _cancelOfflineTransfer(Transfer item) async {
+    item.status = TransferStatus.canceled;
+    item.cancellation?.cancel();
+    if (item.cancellation != null) return;
+    final part = File('${item.path}.${item.id}.part');
+    if (await part.exists()) await part.delete();
+  }
+
+  Future<void> _dropOffline(CloudFile target) async {
+    offline.remove(target.key);
+    _versions.remove(target.key);
+    for (final item in transfers.where(
+      (item) =>
+          item.kind == TransferKind.offline &&
+          item.source == target.key &&
+          !item.finished,
+    )) {
+      await _cancelOfflineTransfer(item);
+    }
+    final copy = offlineFile(target);
+    if (await copy.exists()) await copy.delete();
+    if (target.folder) {
+      final listing = _listing(target.uri);
+      if (await listing.exists()) await listing.delete();
+    }
+  }
+
+  Future<void> removeOffline(CloudFile file) async {
+    _pinRevision++;
+    _syncAgain = _syncing != null;
+    final prefix = '${OpenCloud.pathKey(file.uri)}/';
+    final targets = offline.values
+        .where(
+          (entry) =>
+              entry.key == file.key ||
+              (file.folder && entry.uri.path.startsWith(prefix)),
+        )
+        .toList();
+    for (final target in targets) {
+      _pins.remove(target.key);
+      await _dropOffline(target);
+    }
+    _excluded.add(file.key);
+    await _changed();
+  }
+
+  Future<File> fileFor(CloudFile file, {bool allowStale = true}) async {
+    final offline = localCopy(file);
+    final path = _file(
+      'view/${digest('${file.key}:${file.etag ?? file.modified}')}/${localName(file.name)}',
+    );
+    if (offline != null &&
+        (_versions[file.key] == file.etag || file.etag == null)) {
+      if (!await path.exists()) {
+        await path.parent.create(recursive: true);
+        await offline.copy(path.path);
+      }
+      return path;
+    }
+    if (!await path.exists()) {
+      await path.parent.create(recursive: true);
+      final stage = File(
+        '${path.path}.${DateTime.now().microsecondsSinceEpoch}.part',
+      );
+      try {
+        try {
+          await cloud.download(file.uri, stage, CancelToken(), (_, _) {});
+          await stage.rename(path.path);
+        } on DioException catch (error) {
+          if (!allowStale || offline == null || error.response != null) rethrow;
+          return offline;
+        }
+      } finally {
+        if (await stage.exists()) await stage.delete();
+      }
+    }
+    return path;
+  }
+
+  Future<File> workingCopy(CloudFile file) async {
+    final work = _working[file.key];
+    if (work != null) {
+      final copy = File(work.$2);
+      if (await copy.exists()) return copy;
+    }
+    final original = await fileFor(file);
+    final copy = _file('working/${digest(file.key)}/${localName(file.name)}');
+    await copy.parent.create(recursive: true);
+    await original.copy(copy.path);
+    final fingerprint = await sha256.bind(copy.openRead()).first;
+    _working[file.key] = (file, copy.path, fingerprint.toString());
+    await _save();
+    return copy;
+  }
+
+  Future<void> syncEdits() async {
+    if (_checkingEdits || _closed) return;
+    _checkingEdits = true;
+    try {
+      for (final (file, path, previous) in _working.values.toList()) {
+        if (_closed) return;
+        if (transfers.any(
+          (item) => item.editingKey == file.key && !item.finished,
+        )) {
+          continue;
+        }
+        final local = File(path);
+        if (!await local.exists()) continue;
+        final fingerprint = (await sha256.bind(local.openRead()).first)
+            .toString();
+        if (fingerprint == previous) continue;
+        await queueUpload(
+          file.uri,
+          file.name,
+          local.openRead(),
+          replacement: file,
+          editingKey: file.key,
+        );
+        if (_closed) return;
+        _working[file.key] = (file, path, fingerprint);
+        await _save();
+      }
+    } finally {
+      _checkingEdits = false;
+    }
+  }
+
+  Future<void> queueDownload(CloudFile file) async {
+    final id = digest('${DateTime.now().microsecondsSinceEpoch}:${file.uri}');
+    transfers.insert(
+      0,
+      Transfer(
+        id,
+        TransferKind.download,
+        file.uri,
+        file.name,
+        _file('downloads/$id/${localName(file.name)}').path,
+        etag: file.etag,
+      ),
+    );
+    await _changed();
+    _kick();
+  }
+
+  bool _allowedNetwork(List<ConnectivityResult> network) =>
+      !_closed &&
+      !network.contains(ConnectivityResult.none) &&
+      (!_wifiOnly ||
+          network.contains(ConnectivityResult.wifi) ||
+          network.contains(ConnectivityResult.ethernet));
+
+  void _networkChanged(List<ConnectivityResult> network) {
+    if (_closed) return;
+    if (_allowedNetwork(network)) {
+      _kick();
+      _startSync();
+      unawaited(_syncFavorites().catchError((Object _) {}));
+    } else {
+      for (final item in transfers.where(
+        (item) => item.status == TransferStatus.running,
+      )) {
+        item.status = TransferStatus.waiting;
+        item.cancellation?.cancel();
+      }
+    }
+  }
+
+  void updateWifi(bool value) {
+    if (_wifiOnly == value) return;
+    _wifiOnly = value;
+    unawaited(_connectivity.checkConnectivity().then(_networkChanged));
+  }
+
+  Future<void> refreshOffline() async {
+    _startSync();
+    await _syncing;
+  }
+
+  void _startSync() {
+    if (_syncing != null || _closed || offline.isEmpty) return;
+    _syncing = _syncPinned().whenComplete(() {
+      _syncing = null;
+      if (_syncAgain) {
+        _syncAgain = false;
+        _startSync();
+      }
+    });
+    unawaited(_syncing!.catchError((Object _) {}));
+  }
+
+  Future<void> _syncPinned() async {
+    if (!_allowedNetwork(await _connectivity.checkConnectivity())) return;
+    final revision = _pinRevision;
+    final roots = _pins
+        .map((key) => offline[key])
+        .whereType<CloudFile>()
+        .toList();
+    final live = <String, CloudFile>{};
+    final absent = <String>{};
+    final listings = <FolderListing>[];
+    final protected = <String>{};
+
+    Future<void> scan(
+      CloudFile file,
+      Map<String, CloudFile> tree,
+      List<FolderListing> folders,
+    ) async {
+      if (_closed || revision != _pinRevision || tree.containsKey(file.key)) {
+        return;
+      }
+      if (_excluded.contains(file.key) && !_pins.contains(file.key)) return;
+      if (!file.folder && !file.downloadable) return;
+      tree[file.key] = file;
+      if (!file.folder) return;
+      final listing = await cloud.list(file.uri);
+      folders.add(
+        FolderListing(
+          listing.folder,
+          listing.files
+              .where(
+                (child) =>
+                    !_excluded.contains(child.key) || _pins.contains(child.key),
+              )
+              .toList(),
+        ),
+      );
+      for (final child in listing.files) {
+        await scan(child, tree, folders);
+      }
+    }
+
+    for (final root in roots) {
+      if (_closed || revision != _pinRevision) return;
+      try {
+        final current = await cloud.locate(root);
+        if (current == null) {
+          absent.add(root.key);
+          continue;
+        }
+        final tree = <String, CloudFile>{};
+        final folders = <FolderListing>[];
+        await scan(current, tree, folders);
+        live.addAll(tree);
+        listings.addAll(folders);
+      } catch (_) {
+        final prefix = '${OpenCloud.pathKey(root.uri)}/';
+        protected.addAll(
+          offline.values
+              .where(
+                (file) =>
+                    file.key == root.key || file.uri.path.startsWith(prefix),
+              )
+              .map((file) => file.key),
+        );
+      }
+    }
+    if (_closed || revision != _pinRevision) return;
+    _pins.removeAll(absent);
+    final obsolete = offline.values
+        .where(
+          (file) =>
+              !live.containsKey(file.key) && !protected.contains(file.key),
+        )
+        .toList();
+    for (final file in obsolete) {
+      if (_closed || revision != _pinRevision) return;
+      await _dropOffline(file);
+    }
+    for (final file in live.values) {
+      if (_closed || revision != _pinRevision) return;
+      final previous = offline[file.key];
+      if (previous?.folder == true && previous?.uri.path != file.uri.path) {
+        final old = _listing(previous!.uri);
+        if (await old.exists()) await old.delete();
+      }
+      offline[file.key] = file;
+      await _enqueueOffline(file);
+    }
+    for (final listing in listings) {
+      if (_closed || revision != _pinRevision) return;
+      await _write(_listing(listing.folder.uri), listing.toJson());
+    }
+    await _changed();
+    _kick();
+  }
+
+  Future<void> runRecovery() async {
+    if (_closed || !_allowedNetwork(await _connectivity.checkConnectivity())) {
+      return;
+    }
+    await refreshOffline();
+    if (_closed) return;
+    _kick();
+    await _runner;
+  }
+
+  Future<void> resolveUploadConflict(Transfer item, String name) async {
+    if (item.kind != TransferKind.upload ||
+        item.status != TransferStatus.failed) {
+      return;
+    }
+    final parts = item.uri.pathSegments.toList();
+    parts[parts.length - 1] = localName(name);
+    item.uri = item.uri.replace(pathSegments: parts);
+    item.name = parts.last;
+    if (item.etag != null) item.uploadSession = null;
+    item.etag = null;
+    await setStatus(item, TransferStatus.waiting);
+  }
+
+  Future<void> setStatus(Transfer transfer, TransferStatus status) async {
+    transfer.status = status;
+    transfer.error = null;
+    transfer.lastFailureStatus = null;
+    transfer.attempts = 0;
+    transfer.retryAt = null;
+    if (status != TransferStatus.waiting) transfer.cancellation?.cancel();
+    if (status == TransferStatus.canceled) {
+      final stage = transfer.kind == TransferKind.upload
+          ? transfer.source
+          : '${transfer.path}.${transfer.id}.part';
+      if (stage != null && transfer.cancellation == null) {
+        final file = File(stage);
+        if (await file.exists()) await file.delete();
+      }
+      if (transfer.kind == TransferKind.upload &&
+          transfer.etag == null &&
+          transfer.cancellation == null) {
+        await cloud.discardUpload(transfer.uri, transfer.id);
+      }
+    }
+    await _changed();
+    _kick();
+  }
+
+  Future<void> clearCompleted() async {
+    final complete = transfers.where((item) => item.finished).toList();
+    for (final item in complete.where(
+      (item) => item.kind == TransferKind.download,
+    )) {
+      final file = File(item.path);
+      if (await file.exists()) await file.parent.delete(recursive: true);
+    }
+    transfers.removeWhere((item) => item.finished);
+    await _changed();
+  }
+
+  Future<int> size({bool pinned = false}) async {
+    final target = Directory(
+      '${directory.path}/${pinned ? 'offline' : 'view'}',
+    );
+    if (!await target.exists()) return 0;
+    var total = 0;
+    await for (final item in target.list(recursive: true, followLinks: false)) {
+      if (item is File) total += await item.length();
+    }
+    return total;
+  }
+
+  Future<void> clearCache() async {
+    final target = Directory('${directory.path}/view');
+    if (await target.exists()) await target.delete(recursive: true);
+  }
+
+  void _kick() {
+    if (_closed || _runner != null) return;
+    _runner = _run().whenComplete(() => _runner = null);
+    unawaited(
+      _runner!.catchError((Object error, StackTrace stack) {
+        FlutterError.reportError(
+          FlutterErrorDetails(exception: error, stack: stack),
+        );
+      }),
+    );
+  }
+
+  Future<void> _run() async {
+    while (!_closed) {
+      final network = await _connectivity.checkConnectivity();
+      if (!_allowedNetwork(network)) return;
+      final now = DateTime.now();
+      final waiting = transfers.reversed.where(
+        (transfer) => transfer.status == TransferStatus.waiting,
+      );
+      final item = waiting
+          .where((transfer) => transfer.retryAt?.isAfter(now) != true)
+          .firstOrNull;
+      if (item == null) {
+        _retryTimer?.cancel();
+        final retries =
+            waiting.map((item) => item.retryAt).whereType<DateTime>().toList()
+              ..sort();
+        if (retries.isNotEmpty) {
+          _retryTimer = Timer(retries.first.difference(now), _kick);
+        }
+        return;
+      }
+      await _runTransfer(item);
+    }
+  }
+
+  Future<void> _runTransfer(Transfer item) async {
+    final cancel = CancelToken();
+    item.status = TransferStatus.running;
+    item.cancellation = cancel;
+    item.error = null;
+    item.retryAt = null;
+    await _changed();
+    final stopwatch = Stopwatch()..start();
+    var lastUpdate = 0, lastAmount = 0;
+    void tick(int amount, int total) {
+      item.received = amount;
+      item.total = total;
+      final elapsed = stopwatch.elapsedMilliseconds;
+      if (elapsed - lastUpdate < 150 || _closed) return;
+      item.speed =
+          (amount - lastAmount).clamp(0, amount) *
+          1000 /
+          (elapsed - lastUpdate);
+      lastUpdate = elapsed;
+      lastAmount = amount;
+      notifyListeners();
+    }
+
+    File? stage;
+    try {
+      if (item.kind == TransferKind.upload) {
+        final source = File(item.source!);
+        await cloud.upload(
+          item.uri,
+          source,
+          cancel,
+          tick,
+          replaceEtag: item.etag,
+          resumeKey: item.id,
+          uploadSession: item.uploadSession,
+          rememberSession: item.textEdit
+              ? null
+              : (session) {
+                  item.uploadSession = session;
+                  return _save();
+                },
+        );
+        item.uploadSession = null;
+        final key = item.editingKey;
+        final working = key == null ? null : _working[key];
+        if (key != null && item.etag != null && working != null) {
+          try {
+            final updated = (await cloud.propfind(
+              item.uri,
+              depth: '0',
+            )).firstOrNull;
+            if (updated != null) {
+              _working[key] = (updated, working.$2, working.$3);
+            }
+          } on DioException {
+            /* A later edit can be resolved as a conflict. */
+          }
+        }
+        if (item.textEdit && await source.exists()) {
+          final preview = _textPreview(item);
+          try {
+            await preview.parent.create(recursive: true);
+            await source.copy(preview.path);
+          } on FileSystemException {
+            // The server already committed the edit.
+          }
+        }
+        item.status = TransferStatus.done;
+        await _save();
+        if (await source.exists()) await source.parent.delete(recursive: true);
+        if (key != null && offline.containsKey(key)) _startSync();
+      } else {
+        final dest = File(item.path);
+        await dest.parent.create(recursive: true);
+        stage = File('${dest.path}.${item.id}.part');
+        await cloud.download(
+          item.uri,
+          stage,
+          cancel,
+          tick,
+          resumeEtag: item.etag,
+        );
+        if (cancel.isCancelled || item.status != TransferStatus.running) return;
+        await stage.rename(dest.path);
+        if (item.kind == TransferKind.offline) {
+          _versions[item.source!] =
+              item.etag ?? offline[item.source]?.modified?.toIso8601String();
+        }
+      }
+      if (item.status == TransferStatus.running) {
+        item.status = TransferStatus.done;
+      }
+    } catch (error) {
+      if (item.status == TransferStatus.running) {
+        item.error = error;
+        item.lastFailureStatus = error is DioException
+            ? error.response?.statusCode
+            : null;
+        final temporary =
+            error is SocketException ||
+            error is TimeoutException ||
+            [408, 429, 500, 502, 503, 504].contains(item.lastFailureStatus) ||
+            error is DioException &&
+                [
+                  DioExceptionType.connectionError,
+                  DioExceptionType.connectionTimeout,
+                  DioExceptionType.sendTimeout,
+                  DioExceptionType.receiveTimeout,
+                ].contains(error.type);
+        if (temporary && item.attempts < 5) {
+          item.attempts++;
+          item.retryAt = DateTime.now().add(
+            Duration(seconds: 5 * (1 << item.attempts)),
+          );
+          item.status = TransferStatus.waiting;
+        } else {
+          item.status = TransferStatus.failed;
+        }
+      }
+    } finally {
+      if (stage != null &&
+          (item.finished || item.etag == null) &&
+          await stage.exists()) {
+        await stage.delete();
+      }
+      if (item.status == TransferStatus.canceled &&
+          item.kind == TransferKind.upload) {
+        final source = File(item.source!);
+        if (await source.exists()) await source.parent.delete(recursive: true);
+        if (item.etag == null) await cloud.discardUpload(item.uri, item.id);
+      }
+      item.cancellation = null;
+      item.speed = 0;
+      await _changed();
+    }
+  }
+
+  static Future<void> purge(String id) async {
+    final root = await getApplicationSupportDirectory();
+    final directory = Directory("${root.path}/accounts/$id");
+    if (await directory.exists()) await directory.delete(recursive: true);
+  }
+
+  Future<void> close({
+    bool purge = false,
+    bool terminateNetwork = false,
+  }) async {
+    _closed = true;
+    _syncTimer?.cancel();
+    _retryTimer?.cancel();
+    await _network?.cancel();
+    for (final item in transfers) {
+      if (item.status == TransferStatus.running) {
+        item.status = TransferStatus.waiting;
+        item.cancellation?.cancel();
+      }
+    }
+    if (terminateNetwork) cloud.terminate();
+    await _runner?.catchError((Object _) {});
+    await _syncing?.catchError((Object _) {});
+    await _writing;
+    if (purge && await directory.exists()) {
+      await directory.delete(recursive: true);
+    }
+    dispose();
+  }
+}

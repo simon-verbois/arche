@@ -1,0 +1,790 @@
+part of 'home.dart';
+
+extension _AccountActions on _HomeState {
+  Future<void> _addAccount({Account? account}) async {
+    final result = await Navigator.of(context).push<Account>(
+      MaterialPageRoute(
+        builder: (context) => _SignInPage(
+          sessions: widget.sessions,
+          account: account,
+          errorText: _message,
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    final outdated = _stores.remove(result.id);
+    if (outdated != null) {
+      outdated.removeListener(_storageChanged);
+      await outdated.close();
+    }
+    if (mounted) await _activate();
+  }
+
+  Future<void> _activateAccount(Account account) async {
+    widget.sessions.active = account.id;
+    await widget.sessions.save();
+    if (mounted) await _activate();
+  }
+
+  Future<void> _accounts() async {
+    final account = _account;
+    final choice = await actionSheet<Object>(
+      context,
+      t('Comptes et instances', 'Accounts and instances'),
+      [
+        for (final item in widget.sessions.accounts)
+          SheetAction(
+            item,
+            item.id == account?.id ? LucideIcons.circleCheck : LucideIcons.user,
+            item.name,
+            detail: item.server.host,
+          ),
+        SheetAction(
+          'add',
+          LucideIcons.plus,
+          t('Ajouter un compte', 'Add account'),
+        ),
+        if (account != null)
+          SheetAction(
+            'reconnect',
+            LucideIcons.logIn,
+            t('Reconnecter ce compte', 'Reconnect this account'),
+          ),
+        if (_createSpaces)
+          SheetAction(
+            'newSpace',
+            LucideIcons.folderPlus,
+            t('Créer un espace', 'Create space'),
+          ),
+        if (_personal != null)
+          SheetAction(
+            'quota',
+            LucideIcons.hardDrive,
+            t('Quota de stockage', 'Storage quota'),
+          ),
+        SheetAction(
+          'settings',
+          LucideIcons.settings,
+          t('Paramètres', 'Settings'),
+        ),
+        if (account != null && _cloud != null)
+          SheetAction('trash', LucideIcons.trash2, t('Corbeille', 'Trash')),
+        if (account != null)
+          SheetAction(
+            'remove',
+            LucideIcons.logOut,
+            t(
+              'Déconnecter et supprimer le compte',
+              'Sign out and remove account',
+            ),
+            danger: true,
+          ),
+      ],
+    );
+    if (!mounted) return;
+    await _guard(() async {
+      switch (choice) {
+        case Account item:
+          if (item.id != account?.id) await _activateAccount(item);
+        case 'add':
+          await _addAccount();
+        case 'reconnect':
+          await _addAccount(account: account);
+        case 'newSpace':
+          await _newSpace();
+        case 'quota':
+          await _showQuota(_personal!);
+        case 'settings':
+          await Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => SettingsPage(
+                _prefs,
+                storage: _store,
+                accounts: () async {
+                  Navigator.of(context).pop();
+                  await _accounts();
+                },
+              ),
+            ),
+          );
+        case 'trash':
+          final cloud = _cloud;
+          if (cloud == null) return;
+          await Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => TrashPage(
+                cloud: cloud,
+                spaces: [_personal, ..._projects].whereType<Space>().toList(),
+                errorText: _message,
+              ),
+            ),
+          );
+        case 'remove':
+          if (account == null) return;
+          final accepted = await confirm(
+            context,
+            t('Supprimer ce compte', 'Remove this account'),
+            t(
+              'Supprimer la session et ses données locales ?',
+              'Remove the session and its local data?',
+            ),
+          );
+          if (!accepted || !mounted) return;
+          await FoliraAudio.stopAccount(account.id);
+          final current = _stores.remove(account.id);
+          widget.sessions.accounts.removeWhere((item) => item.id == account.id);
+          widget.sessions.active = widget.sessions.accounts.firstOrNull?.id;
+          await widget.sessions.save();
+          if (current != null) {
+            current.removeListener(_storageChanged);
+            await current.close(purge: true);
+          } else {
+            await AccountStorage.purge(account.id);
+          }
+          if (mounted) await _activate();
+      }
+    });
+  }
+
+  Future<void> _checkIncoming() async {
+    if (!Platform.isAndroid) return;
+    final incoming = await Phone.incoming();
+    if (!mounted || incoming.isEmpty) return;
+    await _guard(() async {
+      try {
+        if (widget.sessions.accounts.isEmpty) await _addAccount();
+        if (!mounted || widget.sessions.accounts.isEmpty) return;
+        final account = await actionSheet(
+          context,
+          t('Compte de destination', 'Destination account'),
+          [
+            for (final item in widget.sessions.accounts)
+              SheetAction(
+                item,
+                LucideIcons.user,
+                item.name,
+                detail: item.server.host,
+              ),
+          ],
+        );
+        if (account == null || !mounted) return;
+        if (account.id != _account?.id) await _activateAccount(account);
+        final store = _store;
+        if (!mounted || store == null) return;
+        final folder = await _chooseDestination(
+          store,
+          [_personal, ..._projects].whereType<Space>().toList(),
+        );
+        if (folder == null) return;
+        for (final item in incoming) {
+          await store.queueUpload(
+            folder,
+            _safeName(item['name']!),
+            File(item['path']!).openRead(),
+          );
+        }
+        if (mounted) {
+          _toast(
+            t('Import ajouté aux transferts', 'Import added to transfers'),
+          );
+        }
+      } finally {
+        for (final item in incoming) {
+          final file = File(item['path']!);
+          if (await file.exists()) await file.parent.delete(recursive: true);
+        }
+      }
+    });
+  }
+
+  Future<void> _showQuota(Space space) async {
+    final used = (space.quota['used'] as num?)?.toInt();
+    final total = (space.quota['total'] as num?)?.toInt();
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(t('Quota de stockage', 'Storage quota')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (used == null)
+              Text(t('Quota indisponible', 'Quota unavailable'))
+            else
+              Text(
+                total != null && total > 0
+                    ? '${units(context, used)} / ${units(context, total)}'
+                    : units(context, used),
+              ),
+            if (used != null && total != null && total > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: LinearProgressIndicator(
+                  value: (used / total).clamp(0, 1),
+                ),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(t('Fermer', 'Close')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _newSpace() async {
+    final cloud = _cloud;
+    if (cloud == null) return;
+    final name = await _fileName(t('Nouvel espace', 'New space'));
+    if (name == null || !mounted) return;
+    await _guard(() async {
+      await cloud.graph(
+        'POST',
+        '/drives',
+        data: {'name': name, 'driveType': 'project'},
+      );
+      if (mounted && identical(cloud, _cloud)) await _activate();
+    });
+  }
+
+  Future<void> _spaceMenu(Space space) async {
+    final cloud = _cloud;
+    if (cloud == null) return;
+    final route = cloud.itemPath(
+      CloudFile(uri: space.root, name: space.name, folder: true),
+      root: space,
+    );
+    Json rights = {};
+    if (!space.disabled) {
+      try {
+        rights = await cloud.graph('GET', '$route/permissions', beta: true);
+      } on DioException {
+        /* The capabilities depend on the assigned space role. */
+      }
+    }
+    if (!mounted || !identical(cloud, _cloud)) return;
+    final actions =
+        (rights['@libre.graph.permissions.actions.allowedValues'] as List? ??
+                [])
+            .whereType<String>();
+    final admin = _permissions.contains('Drives.ReadWriteEnabled.all');
+    final manage =
+        admin || actions.contains('libre.graph/driveItem/permissions/delete');
+    final canShare = actions.contains(
+      'libre.graph/driveItem/permissions/create',
+    );
+    final path = '/drives/${Uri.encodeComponent(space.id)}';
+    final choice = await actionSheet(context, space.name, [
+      if (space.description.isNotEmpty)
+        SheetAction(
+          'info',
+          LucideIcons.info,
+          t('Description', 'Description'),
+          detail: space.description,
+        ),
+      SheetAction(
+        'quota',
+        LucideIcons.hardDrive,
+        t('Quota de stockage', 'Storage quota'),
+      ),
+      if (!space.disabled && rights.isNotEmpty)
+        SheetAction(
+          'members',
+          LucideIcons.users,
+          t('Membres et permissions', 'Members and permissions'),
+        ),
+      if (manage && !space.disabled)
+        SheetAction(
+          'edit',
+          LucideIcons.pencil,
+          t('Modifier l’espace', 'Edit space'),
+        ),
+      if (_createSpaces)
+        SheetAction(
+          'create',
+          LucideIcons.plus,
+          t('Créer un espace', 'Create space'),
+        ),
+      if (manage && !space.disabled)
+        SheetAction(
+          'disable',
+          LucideIcons.archive,
+          t('Désactiver l’espace', 'Disable space'),
+          danger: true,
+        ),
+      if (space.disabled)
+        SheetAction(
+          'restore',
+          LucideIcons.rotateCcw,
+          t('Réactiver l’espace', 'Restore space'),
+        ),
+      if (space.disabled &&
+          (admin || _permissions.contains('Drives.DeleteProject.all')))
+        SheetAction(
+          'delete',
+          LucideIcons.trash2,
+          t('Supprimer définitivement', 'Delete permanently'),
+          danger: true,
+        ),
+    ]);
+    if (!mounted || !identical(cloud, _cloud)) return;
+    await _guard(() async {
+      switch (choice) {
+        case 'create':
+          await _newSpace();
+        case 'quota':
+          await _showQuota(space);
+        case 'members':
+          await Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => PermissionsPage(
+                cloud: cloud,
+                path: route,
+                title: space.name,
+                folder: true,
+                isSpace: true,
+                canShare: canShare,
+                errorText: _message,
+              ),
+            ),
+          );
+        case 'info':
+          await showDialog<void>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: Text(space.name),
+              content: Text(space.description),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(t('Fermer', 'Close')),
+                ),
+              ],
+            ),
+          );
+        case 'edit':
+          final name = await _fileName(
+            t('Nom de l’espace', 'Space name'),
+            initial: space.name,
+          );
+          if (name == null || !mounted) return;
+          final description = await askText(
+            context,
+            t('Description de l’espace', 'Space description'),
+            initial: space.description,
+            allowEmpty: true,
+          );
+          if (!mounted) return;
+          await cloud.graph(
+            'PATCH',
+            path,
+            data: {'name': name, 'description': ?description},
+          );
+          if (mounted && identical(cloud, _cloud)) await _activate();
+        case 'restore':
+          await cloud.request(
+            'PATCH',
+            cloud.url('/graph/v1.0$path'),
+            data: <String, dynamic>{},
+            headers: {'Restore': 'true'},
+          );
+          if (mounted && identical(cloud, _cloud)) await _activate();
+        case 'disable' || 'delete':
+          final purge = choice == 'delete';
+          final go = await confirm(
+            context,
+            purge
+                ? t('Supprimer définitivement', 'Delete permanently')
+                : t('Désactiver l’espace', 'Disable space'),
+            space.name,
+          );
+          if (!go) return;
+          await cloud.request(
+            'DELETE',
+            cloud.url('/graph/v1.0$path'),
+            headers: {if (purge) 'Purge': 'T'},
+          );
+          if (mounted && identical(cloud, _cloud)) await _activate();
+      }
+    });
+  }
+}
+
+class _SignInPage extends StatefulWidget {
+  const _SignInPage({
+    required this.sessions,
+    required this.errorText,
+    this.account,
+  });
+  final Sessions sessions;
+  final Account? account;
+  final String Function(Object) errorText;
+  @override
+  State<_SignInPage> createState() => _SignInPageState();
+}
+
+class _SignInPageState extends State<_SignInPage> {
+  late final _url = TextEditingController(text: widget.account?.server.origin);
+  final _user = TextEditingController();
+  final _token = TextEditingController();
+  final _form = GlobalKey<FormState>();
+  bool _appToken = false, _loading = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _url.dispose();
+    _user.dispose();
+    _token.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_loading || !_form.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final account = await widget.sessions.signIn(
+        _url.text,
+        username: _appToken ? _user.text.trim() : null,
+        appToken: _appToken ? _token.text.trim() : null,
+      );
+      if (mounted) {
+        setState(() => _loading = false);
+        Navigator.pop(context, account);
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = widget.errorText(error);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    String t(String fr, String en) => tr(context, fr, en);
+    String? required(String? text) =>
+        text?.trim().isNotEmpty == true ? null : t('Champ requis', 'Required');
+    return PopScope(
+      canPop: !_loading,
+      child: Scaffold(
+        appBar: AppBar(
+          leading: _loading ? const SizedBox.shrink() : null,
+          title: Text(t('Ajouter un compte', 'Add account')),
+        ),
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: ListView(
+              padding: const EdgeInsets.all(24),
+              shrinkWrap: true,
+              children: [
+                const Wordmark(size: 44),
+                const SizedBox(height: 26),
+                Form(
+                  key: _form,
+                  child: AutofillGroup(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        TextFormField(
+                          controller: _url,
+                          enabled: !_loading,
+                          keyboardType: TextInputType.url,
+                          textInputAction: _appToken
+                              ? TextInputAction.next
+                              : TextInputAction.go,
+                          autocorrect: false,
+                          decoration: const InputDecoration(
+                            labelText: 'URL OpenCloud',
+                            hintText: 'https://cloud.example.org',
+                          ),
+                          validator: required,
+                          onFieldSubmitted: _appToken ? null : (_) => _submit(),
+                        ),
+                        if (_appToken) ...[
+                          const SizedBox(height: 12),
+                          TextFormField(
+                            controller: _user,
+                            enabled: !_loading,
+                            autofillHints: const [AutofillHints.username],
+                            decoration: InputDecoration(
+                              labelText: t('Nom d’utilisateur', 'Username'),
+                            ),
+                            validator: required,
+                          ),
+                          const SizedBox(height: 12),
+                          TextFormField(
+                            controller: _token,
+                            enabled: !_loading,
+                            obscureText: true,
+                            decoration: InputDecoration(
+                              labelText: t('Jeton d’application', 'App token'),
+                            ),
+                            validator: required,
+                            onFieldSubmitted: (_) => _submit(),
+                          ),
+                        ],
+                        if (_error != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: Text(
+                              _error!,
+                              style: TextStyle(
+                                color: Palette.of(context).danger,
+                              ),
+                            ),
+                          ),
+                        const SizedBox(height: 16),
+                        if (_loading)
+                          const Center(child: CircularProgressIndicator())
+                        else ...[
+                          FilledButton(
+                            onPressed: _submit,
+                            child: Text(
+                              _appToken
+                                  ? t('Se connecter', 'Sign in')
+                                  : t(
+                                      'Continuer dans le navigateur',
+                                      'Continue in browser',
+                                    ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => setState(() {
+                              _appToken = !_appToken;
+                              _error = null;
+                            }),
+                            child: Text(
+                              _appToken
+                                  ? t('Utiliser le navigateur', 'Use browser')
+                                  : t(
+                                      'Utiliser un jeton d’application',
+                                      'Use an app token',
+                                    ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class TrashPage extends StatefulWidget {
+  const TrashPage({
+    super.key,
+    required this.cloud,
+    required this.spaces,
+    required this.errorText,
+  });
+  final OpenCloud cloud;
+  final List<Space> spaces;
+  final String Function(Object) errorText;
+  @override
+  State<TrashPage> createState() => _TrashPageState();
+}
+
+class _TrashPageState extends State<TrashPage> {
+  int index = 0;
+  final selected = <String>{};
+  bool busy = false;
+  Space get space => widget.spaces[index];
+  late Future<List<CloudFile>> files = _load();
+
+  Future<List<CloudFile>> _load() => widget.spaces.isEmpty
+      ? Future.value([])
+      : widget.cloud.entries(widget.cloud.trash(space));
+
+  Future<void> _apply(List<CloudFile> items, {required String mode}) async {
+    String t(String fr, String en) => tr(context, fr, en);
+    if (busy) return;
+    if (mode != 'restore' &&
+        !await confirm(
+          context,
+          t('Suppression définitive', 'Delete permanently'),
+          mode == 'empty'
+              ? t('Vider cette corbeille ?', 'Empty this trash?')
+              : t(
+                  'Supprimer définitivement les éléments sélectionnés ?',
+                  'Permanently delete selected items?',
+                ),
+        )) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() => busy = true);
+    try {
+      if (mode == 'empty') {
+        await widget.cloud.delete(widget.cloud.trash(space));
+      } else {
+        for (final file in items) {
+          if (mode == 'restore') {
+            final original = file.original;
+            if (original == null) continue;
+            final parts = original
+                .split('/')
+                .where((part) => part.isNotEmpty)
+                .toList();
+            if (parts.any((part) => part == '..' || part == '.')) continue;
+            final root = widget.cloud.url(
+              '/dav/spaces/${Uri.encodeComponent(space.id)}',
+            );
+            await widget.cloud.relocate(file.uri, childUri(root, parts));
+          } else {
+            await widget.cloud.delete(file.uri);
+          }
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(widget.errorText(error))));
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          selected.clear();
+          busy = false;
+          files = _load();
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    String t(String fr, String en) => tr(context, fr, en);
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(t('Corbeille', 'Trash')),
+        actions: [
+          if (widget.spaces.isNotEmpty)
+            IconButton(
+              onPressed: busy ? null : () => _apply([], mode: 'empty'),
+              tooltip: t('Vider la corbeille', 'Empty trash'),
+              icon: const Icon(LucideIcons.trash2),
+            ),
+        ],
+      ),
+      body: Column(
+        children: [
+          if (widget.spaces.length > 1)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: ChipStrip(
+                [
+                  for (final entry in widget.spaces)
+                    entry.type == 'personal'
+                        ? t('Mes fichiers', 'My files')
+                        : entry.name,
+                ],
+                index,
+                (next) {
+                  if (busy || index == next) return;
+                  setState(() {
+                    index = next;
+                    selected.clear();
+                    files = _load();
+                  });
+                },
+              ),
+            ),
+          if (busy) const LinearProgressIndicator(),
+          Expanded(
+            child: FutureBuilder(
+              future: files,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                if (snapshot.hasError) {
+                  return EmptyNotice(widget.errorText(snapshot.error!));
+                }
+                final items = snapshot.data ?? [];
+                if (items.isEmpty) {
+                  return EmptyNotice(
+                    t('Corbeille vide', 'Trash is empty'),
+                    icon: LucideIcons.trash2,
+                  );
+                }
+                final batch = items
+                    .where((file) => selected.contains(file.key))
+                    .toList();
+                return Column(
+                  children: [
+                    if (batch.isNotEmpty)
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          TextButton(
+                            onPressed: busy
+                                ? null
+                                : () => _apply(batch, mode: 'restore'),
+                            child: Text(t('Restaurer', 'Restore')),
+                          ),
+                          TextButton(
+                            onPressed: busy
+                                ? null
+                                : () => _apply(batch, mode: 'delete'),
+                            child: Text(
+                              t(
+                                'Supprimer définitivement',
+                                'Delete permanently',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    Expanded(
+                      child: ListView.builder(
+                        itemCount: items.length,
+                        itemBuilder: (context, index) {
+                          final file = items[index];
+                          return CheckboxListTile(
+                            value: selected.contains(file.key),
+                            title: Text(file.name),
+                            secondary: TypeIcon(file),
+                            subtitle: Text(fileMeta(context, file)),
+                            onChanged: busy
+                                ? null
+                                : (value) => setState(() {
+                                    if (value == true) {
+                                      selected.add(file.key);
+                                    } else {
+                                      selected.remove(file.key);
+                                    }
+                                  }),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -1,0 +1,1955 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:archive/archive_io.dart';
+import 'package:exif/exif.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:highlight/highlight.dart' as syntax;
+import 'package:highlight/languages/all.dart' show allLanguages;
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:markdown/markdown.dart' as md;
+import 'package:pdfrx/pdfrx.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:video_player/video_player.dart';
+
+import '../cloud/media_stream.dart';
+import '../cloud/opencloud.dart';
+import '../cloud/storage.dart';
+import '../platform.dart';
+import 'audio.dart';
+import 'preferences.dart';
+import 'style.dart';
+import 'text_document.dart';
+import 'text_editor.dart';
+
+class ReadmeCard extends StatefulWidget {
+  const ReadmeCard({
+    super.key,
+    required this.file,
+    required this.storage,
+    required this.open,
+    required this.openLink,
+  });
+  final CloudFile file;
+  final AccountStorage storage;
+  final VoidCallback open;
+  final Future<void> Function(CloudFile) openLink;
+  @override
+  State<ReadmeCard> createState() => _ReadmeCardState();
+}
+
+class _ReadmeCardState extends State<ReadmeCard> {
+  late Future<String> _data = _load();
+  bool expanded = true;
+
+  Future<String> _load() async {
+    final local = widget.storage.localCopy(widget.file);
+    if (local != null) return local.readAsString();
+    return utf8.decode(
+      await widget.storage.cloud.bytes(widget.file.uri, limit: 1024 * 1024),
+      allowMalformed: true,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant ReadmeCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.file.etag != oldWidget.file.etag ||
+        widget.file.uri != oldWidget.file.uri) {
+      _data = _load();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListTile(
+            leading: Icon(LucideIcons.fileText, size: 18, color: p.accent),
+            title: Text(
+              'README',
+              style: TextStyle(
+                color: p.accent,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  onPressed: widget.open,
+                  tooltip: tr(context, 'Ouvrir le fichier', 'Open file'),
+                  icon: const Icon(LucideIcons.externalLink, size: 17),
+                ),
+                IconButton(
+                  onPressed: () => setState(() => expanded = !expanded),
+                  tooltip: expanded
+                      ? tr(context, 'Réduire', 'Collapse')
+                      : tr(context, 'Développer', 'Expand'),
+                  icon: Icon(
+                    expanded ? LucideIcons.chevronUp : LucideIcons.chevronDown,
+                    size: 19,
+                  ),
+                ),
+              ],
+            ),
+            onTap: () => setState(() => expanded = !expanded),
+          ),
+          if (expanded)
+            FutureBuilder(
+              future: _data,
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Text(
+                      tr(context, 'README indisponible', 'README unavailable'),
+                    ),
+                  );
+                }
+                if (!snapshot.hasData) {
+                  return const LinearProgressIndicator(minHeight: 2);
+                }
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                  child: MarkdownContent(
+                    storage: widget.storage,
+                    file: widget.file,
+                    source: snapshot.data!,
+                    open: widget.openLink,
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class MarkdownContent extends StatelessWidget {
+  const MarkdownContent({
+    super.key,
+    required this.storage,
+    required this.file,
+    required this.source,
+    this.open,
+    this.headings,
+    this.onAnchor,
+  });
+  final AccountStorage storage;
+  final CloudFile file;
+  final String source;
+  final Future<void> Function(CloudFile)? open;
+  final List<GlobalKey>? headings;
+  final ValueChanged<String>? onAnchor;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final headingBuilder = headings == null ? null : _HeadingBuilder(headings!);
+    return MarkdownBody(
+      data: source,
+      selectable: true,
+      extensionSet: md.ExtensionSet.gitHubFlavored,
+      builders: {
+        'code': _CodeBlock(p),
+        if (headingBuilder != null)
+          for (var level = 1; level <= 6; level++) 'h$level': headingBuilder,
+      },
+      styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+        a: TextStyle(color: p.accent, decoration: TextDecoration.underline),
+        codeblockDecoration: BoxDecoration(
+          color: p.soft,
+          borderRadius: BorderRadius.circular(9),
+        ),
+      ),
+      imageBuilder: (uri, title, alt) {
+        final target = file.uri.resolveUri(uri);
+        if (!storage.cloud.trusted(target)) {
+          final label =
+              alt ?? title ?? tr(context, 'Image externe', 'External image');
+          return target.scheme == 'https' && target.userInfo.isEmpty
+              ? Image.network(
+                  target.toString(),
+                  semanticLabel: label,
+                  errorBuilder: (_, _, _) => Text(label),
+                )
+              : Text(label);
+        }
+        return _MarkdownImage(storage, target, alt ?? title);
+      },
+      onTapLink: (text, href, title) async {
+        if (href == null) return;
+        if (href.startsWith('#')) {
+          onAnchor?.call(href.substring(1));
+          return;
+        }
+        try {
+          final uri = file.uri.resolve(href);
+          if (storage.cloud.trusted(uri) &&
+              uri.path.contains('/dav/') &&
+              open != null) {
+            final result = await storage.cloud.propfind(uri, depth: '0');
+            if (result.isNotEmpty) await open!(result.first);
+          } else if (['https', 'http', 'mailto'].contains(uri.scheme)) {
+            await launchUrl(uri, mode: LaunchMode.externalApplication);
+          }
+        } catch (_) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  tr(context, 'Lien indisponible', 'Link unavailable'),
+                ),
+              ),
+            );
+          }
+        }
+      },
+    );
+  }
+}
+
+class _MarkdownImage extends StatefulWidget {
+  const _MarkdownImage(this.storage, this.uri, this.alt);
+  final AccountStorage storage;
+  final Uri uri;
+  final String? alt;
+  @override
+  State<_MarkdownImage> createState() => _MarkdownImageState();
+}
+
+class _MarkdownImageState extends State<_MarkdownImage> {
+  late Future<Uint8List> _image = _load();
+
+  Future<Uint8List> _load() async {
+    const limit = 12 * 1024 * 1024;
+    final path = OpenCloud.pathKey(widget.uri);
+    final entry = widget.storage.offline.values
+        .where((file) => !file.folder && OpenCloud.pathKey(file.uri) == path)
+        .firstOrNull;
+    final copy = entry == null ? null : widget.storage.localCopy(entry);
+    if (copy != null && await copy.length() <= limit) return copy.readAsBytes();
+    return widget.storage.cloud.bytes(widget.uri, limit: limit);
+  }
+
+  @override
+  void didUpdateWidget(covariant _MarkdownImage old) {
+    super.didUpdateWidget(old);
+    if (old.uri != widget.uri || old.storage != widget.storage) {
+      _image = _load();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _image,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return Text(
+          widget.alt ?? tr(context, 'Image indisponible', 'Image unavailable'),
+        );
+      }
+      if (!snapshot.hasData) {
+        return const SizedBox(
+          height: 32,
+          width: 32,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        );
+      }
+      return Image.memory(
+        snapshot.data!,
+        semanticLabel: widget.alt,
+        fit: BoxFit.contain,
+        errorBuilder: (_, _, _) => Text(
+          widget.alt ?? tr(context, 'Image indisponible', 'Image unavailable'),
+        ),
+      );
+    },
+  );
+}
+
+class _CodeBlock extends MarkdownElementBuilder {
+  _CodeBlock(this.palette);
+  final Palette palette;
+
+  @override
+  Widget? visitElementAfter(md.Element element, TextStyle? preferredStyle) {
+    final language = (element.attributes['class'] ?? '').replaceFirst(
+      'language-',
+      '',
+    );
+    if (language.isEmpty && !element.textContent.contains('\n')) return null;
+    return SizedBox(
+      width: double.infinity,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: SelectableText.rich(
+          TextSpan(
+            style: TextStyle(
+              fontFamily: 'monospace',
+              color: palette.ink,
+              fontSize: 13,
+            ),
+            children: _highlight(
+              element.textContent.trimRight(),
+              language,
+              palette,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+String _language(String extension) =>
+    const {
+      'js': 'javascript',
+      'ts': 'typescript',
+      'yml': 'yaml',
+      'sh': 'bash',
+      'py': 'python',
+      'html': 'xml',
+      'svg': 'xml',
+      'kt': 'kotlin',
+      'rb': 'ruby',
+      'rs': 'rust',
+    }.entries.where((entry) => entry.key == extension).firstOrNull?.value ??
+    extension;
+
+List<TextSpan> _highlight(String value, String language, Palette palette) {
+  if (language.isEmpty || !allLanguages.containsKey(language)) {
+    return [TextSpan(text: value)];
+  }
+  TextSpan span(syntax.Node node) => TextSpan(
+    text: node.value,
+    children: node.children?.map(span).toList(),
+    style: TextStyle(
+      color: switch (node.className) {
+        'comment' => palette.muted,
+        'string' || 'regexp' || 'addition' => palette.accent,
+        'keyword' || 'selector-tag' || 'built_in' =>
+          palette.dark ? const Color(0xffc7adff) : const Color(0xff6945a0),
+        'number' || 'literal' || 'attribute' =>
+          palette.dark ? const Color(0xffffc98a) : const Color(0xff865211),
+        'deletion' => palette.danger,
+        _ => null,
+      },
+    ),
+  );
+  return syntax.highlight
+          .parse(value, language: language)
+          .nodes
+          ?.map(span)
+          .toList() ??
+      [TextSpan(text: value)];
+}
+
+class ReaderPage extends StatefulWidget {
+  const ReaderPage({
+    super.key,
+    required this.file,
+    required this.storage,
+    required this.preferences,
+    required this.siblings,
+    required this.onMenu,
+    required this.open,
+  });
+  final CloudFile file;
+  final AccountStorage storage;
+  final Preferences preferences;
+  final List<CloudFile> siblings;
+  final Future<void> Function(CloudFile) onMenu, open;
+  @override
+  State<ReaderPage> createState() => _ReaderPageState();
+}
+
+class _ReaderPageState extends State<ReaderPage> {
+  late CloudFile _file = widget.file;
+  late Future<File> _document = _readerFile();
+  Future<File> _readerFile() => _file.extension == 'txt'
+      ? widget.storage.readerSource(_file)
+      : widget.storage.fileFor(_file);
+
+  late final List<CloudFile> _photos = widget.siblings
+      .where(
+        (file) => file.downloadable && file.contentType.startsWith('image/'),
+      )
+      .toList();
+  final _zoom = TransformationController();
+  final _photoPointers = <int>{};
+  Offset? _swipeStart;
+  bool _chrome = true;
+  int _rotation = 0;
+  bool get _isImage => _file.contentType.startsWith('image/');
+  bool get _isVideo => _file.contentType.startsWith('video/');
+  bool get _isAudio => _file.contentType.startsWith('audio/');
+  bool get _remember =>
+      widget.preferences.enabled('rememberReading', fallback: true);
+  String get _positionKey =>
+      'reading.${widget.storage.cloud.account.id}.${digest(_file.key)}';
+
+  String t(String fr, String en) => tr(context, fr, en);
+
+  void _navigatePhoto(int delta) {
+    final index = _photos.indexWhere((file) => file.key == _file.key);
+    final next = index + delta;
+    if (index < 0 || next < 0 || next >= _photos.length) return;
+    setState(() {
+      _file = _photos[next];
+      _document = widget.storage.fileFor(_file);
+      _rotation = 0;
+      _zoom.value = Matrix4.identity();
+    });
+  }
+
+  @override
+  void dispose() {
+    _zoom.dispose();
+    super.dispose();
+  }
+
+  Future<void> _imageInfo() async {
+    final document = await _document;
+    Map<String, IfdTag> meta;
+    if (await document.length() > 25 * 1024 * 1024) {
+      meta = {};
+    } else {
+      try {
+        meta = await readExifFromBytes(await document.readAsBytes());
+      } catch (_) {
+        meta = {};
+      }
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(t('Métadonnées', 'Metadata')),
+        content: SizedBox(
+          width: 350,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              if (meta.isEmpty)
+                Text(
+                  t('Aucune donnée EXIF disponible', 'No EXIF data available'),
+                ),
+              for (final item
+                  in meta.entries
+                      .where((tag) => !tag.key.contains('MakerNote'))
+                      .take(65))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text('${item.key}\n${item.value.printable}'),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(t('Fermer', 'Close')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _menu() async {
+    final office = [
+      'documents',
+      'sheets',
+      'slides',
+    ].contains(categoryFor(_file.extension));
+    final collabora = office && await widget.storage.cloud.hasCollabora(_file);
+    if (!mounted) return;
+    final editable = canEditText(_file);
+    if (!_isImage && !collabora && !editable) {
+      await widget.onMenu(_file);
+      return;
+    }
+    final option = await actionSheet(context, _file.name, [
+      if (editable)
+        SheetAction(
+          'editText',
+          LucideIcons.pencil,
+          t('Modifier le texte', 'Edit text'),
+        ),
+      if (_isImage) ...[
+        SheetAction('rotate', LucideIcons.rotateCw, t('Rotation', 'Rotate')),
+        SheetAction(
+          'exif',
+          LucideIcons.info,
+          t('Métadonnées EXIF', 'EXIF metadata'),
+        ),
+      ],
+      if (collabora)
+        SheetAction(
+          'office',
+          LucideIcons.externalLink,
+          t('Ouvrir dans Collabora', 'Open in Collabora'),
+        ),
+      SheetAction(
+        'file',
+        LucideIcons.ellipsis,
+        t('Actions du fichier', 'File actions'),
+      ),
+    ]);
+    if (!mounted) return;
+    try {
+      switch (option) {
+        case 'editText':
+          final current = await widget.storage.editableVersion(_file);
+          if (!mounted) return;
+          if (!canEditText(current)) throw StateError('Edit permissions');
+          final saved = await editTextFile(context, widget.storage, current);
+          if (saved && mounted) {
+            setState(() {
+              _file = current;
+              _document = _readerFile();
+            });
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  t(
+                    'Modification ajoutée aux transferts',
+                    'Change added to transfers',
+                  ),
+                ),
+              ),
+            );
+          }
+
+        case 'rotate':
+          setState(() => _rotation = (_rotation + 1) % 4);
+        case 'exif':
+          await _imageInfo();
+        case 'file':
+          await widget.onMenu(_file);
+        case 'office':
+          final cloud = widget.storage.cloud;
+          final endpoint = cloud
+              .url('/app/open-with-web')
+              .replace(
+                queryParameters: {'file_id': _file.id, 'app_name': 'Collabora'},
+              );
+          final result = await cloud.request<Map<String, dynamic>>(
+            'POST',
+            endpoint,
+          );
+          final uri = Uri.tryParse(result.data?['uri'] as String? ?? '');
+          if (uri == null ||
+              uri.scheme != 'https' ||
+              !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+            throw StateError('Collabora');
+          }
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(t('Action indisponible', 'Action unavailable')),
+          ),
+        );
+      }
+    }
+  }
+
+  Widget _body(File file) {
+    final category = categoryFor(_file.extension);
+    if (_isImage) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          Listener(
+            onPointerDown: (event) {
+              _photoPointers.add(event.pointer);
+              _swipeStart =
+                  _photoPointers.length == 1 &&
+                      _zoom.value.getMaxScaleOnAxis() < 1.02
+                  ? event.position
+                  : null;
+            },
+            onPointerCancel: (event) {
+              _photoPointers.remove(event.pointer);
+              _swipeStart = null;
+            },
+            onPointerUp: (event) {
+              final start = _swipeStart;
+              _photoPointers.remove(event.pointer);
+              _swipeStart = null;
+              if (start == null || _zoom.value.getMaxScaleOnAxis() >= 1.02) {
+                return;
+              }
+              final delta = event.position - start;
+              if (delta.dx.abs() > 55 &&
+                  delta.dx.abs() > 1.5 * delta.dy.abs()) {
+                _navigatePhoto(delta.dx < 0 ? 1 : -1);
+              }
+            },
+            child: GestureDetector(
+              onTap: () => setState(() => _chrome = !_chrome),
+              child: Center(
+                child: InteractiveViewer(
+                  key: ValueKey(_file.key),
+                  transformationController: _zoom,
+                  minScale: 1,
+                  maxScale: 6,
+                  panEnabled: true,
+                  child: RotatedBox(
+                    quarterTurns: _rotation,
+                    child: Image.file(
+                      file,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, _, _) => EmptyNotice(
+                        t('Image indisponible', 'Image unavailable'),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (_chrome && _photos.length > 1)
+            Align(
+              alignment: Alignment.bottomCenter,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: t('Précédente', 'Previous'),
+                      onPressed: () => _navigatePhoto(-1),
+                      icon: const Icon(LucideIcons.chevronLeft),
+                    ),
+                    IconButton(
+                      tooltip: t('Suivante', 'Next'),
+                      onPressed: () => _navigatePhoto(1),
+                      icon: const Icon(LucideIcons.chevronRight),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      );
+    }
+    return switch (category) {
+      'pdf' => _PdfReader(
+        file: file,
+        preferences: widget.preferences,
+        positionKey: _positionKey,
+        remember: _remember,
+      ),
+      'markdown' || 'text' => _TextReader(
+        source: file,
+        file: _file,
+        storage: widget.storage,
+        preferences: widget.preferences,
+        open: widget.open,
+      ),
+      'documents' || 'sheets' || 'slides' when _file.preview => _OfficePreview(
+        cloud: widget.storage.cloud,
+        file: _file,
+        local: file,
+      ),
+      'archives' when _file.extension == 'zip' => _ArchiveReader(file: file),
+      _ when _file.contentType.startsWith('text/') => _TextReader(
+        source: file,
+        file: _file,
+        storage: widget.storage,
+        preferences: widget.preferences,
+        open: widget.open,
+      ),
+      _ => EmptyNotice(
+        t('Aperçu indisponible', 'Preview unavailable'),
+        icon: LucideIcons.fileText,
+        action: FilledButton(
+          onPressed: () async {
+            try {
+              await Phone.document(file, _file.contentType, 'choose');
+            } catch (_) {
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      t('Aucune application compatible', 'No compatible app'),
+                    ),
+                  ),
+                );
+              }
+            }
+          },
+          child: Text(t('Ouvrir avec', 'Open with')),
+        ),
+      ),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final size = _file.size;
+    return Scaffold(
+      appBar: _chrome
+          ? AppBar(
+              backgroundColor: p.surface,
+              titleSpacing: 0,
+              title: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _file.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (size != null)
+                    Text(
+                      units(context, size),
+                      style: TextStyle(fontSize: 11, color: p.muted),
+                    ),
+                ],
+              ),
+              actions: [
+                IconButton(
+                  onPressed: _menu,
+                  tooltip: t('Actions', 'Actions'),
+                  icon: const Icon(LucideIcons.ellipsis),
+                ),
+              ],
+            )
+          : null,
+      body: SafeArea(
+        top: !_chrome,
+        child: _isAudio
+            ? _AudioReader(
+                file: _file,
+                siblings: widget.siblings,
+                storage: widget.storage,
+              )
+            : _isVideo
+            ? _VideoReader(
+                file: _file,
+                storage: widget.storage,
+                subtitles: widget.siblings,
+                positionKey: _positionKey,
+                preferences: widget.preferences,
+              )
+            : FutureBuilder(
+                future: _document,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  if (snapshot.hasError) {
+                    return EmptyNotice(
+                      t(
+                        'Impossible d’ouvrir le fichier',
+                        'Could not open file',
+                      ),
+                      action: TextButton(
+                        onPressed: () =>
+                            setState(() => _document = _readerFile()),
+                        child: Text(t('Réessayer', 'Retry')),
+                      ),
+                    );
+                  }
+                  return _body(snapshot.data!);
+                },
+              ),
+      ),
+    );
+  }
+}
+
+class _OfficePreview extends StatefulWidget {
+  const _OfficePreview({
+    required this.cloud,
+    required this.file,
+    required this.local,
+  });
+  final OpenCloud cloud;
+  final CloudFile file;
+  final File local;
+  @override
+  State<_OfficePreview> createState() => _OfficePreviewState();
+}
+
+class _OfficePreviewState extends State<_OfficePreview> {
+  late final _image = widget.cloud.bytes(
+    widget.file.uri.replace(
+      queryParameters: {'preview': '1', 'x': '1024', 'y': '1024'},
+    ),
+  );
+  Widget _openButton(BuildContext context) => OutlinedButton.icon(
+    onPressed: () async {
+      try {
+        await Phone.document(widget.local, widget.file.contentType, 'choose');
+      } catch (_) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                tr(
+                  context,
+                  'Aucune application compatible',
+                  'No compatible app',
+                ),
+              ),
+            ),
+          );
+        }
+      }
+    },
+    icon: const Icon(LucideIcons.externalLink),
+    label: Text(tr(context, 'Ouvrir avec', 'Open with')),
+  );
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _image,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return EmptyNotice(
+          tr(context, 'Aperçu indisponible', 'Preview unavailable'),
+          action: _openButton(context),
+        );
+      }
+      if (!snapshot.hasData) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      return Column(
+        children: [
+          Expanded(
+            child: Center(
+              child: InteractiveViewer(
+                child: Image.memory(
+                  snapshot.data!,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) => EmptyNotice(
+                    tr(context, 'Aperçu indisponible', 'Preview unavailable'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          _openButton(context),
+        ],
+      );
+    },
+  );
+}
+
+class _PdfReader extends StatefulWidget {
+  const _PdfReader({
+    required this.file,
+    required this.preferences,
+    required this.positionKey,
+    required this.remember,
+  });
+  final File file;
+  final Preferences preferences;
+  final String positionKey;
+  final bool remember;
+  @override
+  State<_PdfReader> createState() => _PdfReaderState();
+}
+
+class _PdfReaderState extends State<_PdfReader> {
+  final _controller = PdfViewerController();
+  late final _search = PdfTextSearchSession(_controller);
+  late int _page = widget.remember
+      ? int.tryParse(widget.preferences.value(widget.positionKey, '1')) ?? 1
+      : 1;
+  int _total = 0;
+  bool _searching = false;
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _jump() async {
+    final value = await askText(
+      context,
+      tr(context, 'Aller à la page', 'Go to page'),
+      initial: '$_page',
+      validate: (text) {
+        final number = int.tryParse(text) ?? 0;
+        return number > 0 && number <= _total ? null : '1–$_total';
+      },
+    );
+    if (value != null && mounted) {
+      await _controller.goToPage(pageNumber: int.parse(value));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      if (_searching)
+        _ReaderSearch(
+          onChange: _search.startTextSearch,
+          close: () {
+            _search.resetTextSearch();
+            setState(() => _searching = false);
+          },
+        ),
+      Expanded(
+        child: PdfViewer.file(
+          widget.file.path,
+          controller: _controller,
+          initialPageNumber: _page,
+          params: PdfViewerParams(
+            backgroundColor: Palette.of(context).bg,
+            underflowAnchor: PdfPageAnchor.center,
+            textSelectionParams: const PdfTextSelectionParams(),
+            pagePaintCallbacks: [_search.pageTextMatchPaintCallback],
+            onViewerReady: (document, controller) {
+              if (mounted) setState(() => _total = document.pages.length);
+            },
+            onPageChanged: (page) {
+              if (page == null || !mounted || page == _page) return;
+              setState(() => _page = page);
+              if (widget.remember) {
+                unawaited(
+                  widget.preferences.store.setString(
+                    widget.positionKey,
+                    '$page',
+                  ),
+                );
+              }
+            },
+          ),
+        ),
+      ),
+      if (_total > 0)
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            IconButton(
+              tooltip: tr(context, 'Rechercher', 'Search'),
+              onPressed: () => setState(() => _searching = !_searching),
+              icon: const Icon(LucideIcons.search, size: 20),
+            ),
+            TextButton(onPressed: _jump, child: Text('$_page / $_total')),
+            if (_searching)
+              ListenableBuilder(
+                listenable: _search,
+                builder: (context, _) => Row(
+                  children: [
+                    Text(
+                      '${(_search.currentIndex ?? -1) + 1}/${_search.matches.length}',
+                    ),
+                    IconButton(
+                      onPressed: _search.matches.isEmpty
+                          ? null
+                          : _search.goToPrevMatch,
+                      tooltip: tr(context, 'Précédent', 'Previous'),
+                      icon: const Icon(LucideIcons.chevronUp, size: 18),
+                    ),
+                    IconButton(
+                      onPressed: _search.matches.isEmpty
+                          ? null
+                          : _search.goToNextMatch,
+                      tooltip: tr(context, 'Suivant', 'Next'),
+                      icon: const Icon(LucideIcons.chevronDown, size: 18),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+    ],
+  );
+}
+
+class _ReaderSearch extends StatelessWidget {
+  const _ReaderSearch({required this.onChange, required this.close});
+  final ValueChanged<String> onChange;
+  final VoidCallback close;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(8),
+    child: TextField(
+      autofocus: true,
+      onChanged: onChange,
+      decoration: InputDecoration(
+        labelText: tr(context, 'Rechercher dans le fichier', 'Find in file'),
+        prefixIcon: const Icon(LucideIcons.search, size: 18),
+        suffixIcon: IconButton(
+          tooltip: tr(context, 'Fermer', 'Close'),
+          onPressed: close,
+          icon: const Icon(LucideIcons.x, size: 18),
+        ),
+      ),
+    ),
+  );
+}
+
+class _TextReader extends StatefulWidget {
+  const _TextReader({
+    required this.source,
+    required this.file,
+    required this.storage,
+    required this.preferences,
+    required this.open,
+  });
+  final File source;
+  final CloudFile file;
+  final AccountStorage storage;
+  final Preferences preferences;
+  final Future<void> Function(CloudFile) open;
+  @override
+  State<_TextReader> createState() => _TextReaderState();
+}
+
+class _HeadingBuilder extends MarkdownElementBuilder {
+  _HeadingBuilder(this.keys);
+  final List<GlobalKey> keys;
+  int _index = 0;
+
+  @override
+  Widget? visitElementAfterWithContext(
+    BuildContext context,
+    md.Element element,
+    TextStyle? preferredStyle,
+    TextStyle? parentStyle,
+  ) {
+    final key = _index < keys.length ? keys[_index++] : null;
+    final sheet = MarkdownStyleSheet.fromTheme(Theme.of(context));
+    final style = switch (element.tag) {
+      'h1' => sheet.h1,
+      'h2' => sheet.h2,
+      'h3' => sheet.h3,
+      'h4' => sheet.h4,
+      'h5' => sheet.h5,
+      _ => sheet.h6,
+    };
+    return Semantics(
+      key: key,
+      header: true,
+      child: SelectableText(
+        element.textContent,
+        style: preferredStyle ?? style,
+      ),
+    );
+  }
+}
+
+List<String> _markdownHeadings(String source) {
+  final document = md.Document(extensionSet: md.ExtensionSet.gitHubFlavored);
+  final headings = <String>[];
+  void visit(md.Node node) {
+    if (node is! md.Element) return;
+    if (RegExp(r'^h[1-6]$').hasMatch(node.tag)) headings.add(node.textContent);
+    for (final child in node.children ?? <md.Node>[]) {
+      visit(child);
+    }
+  }
+
+  for (final node in document.parseLines(
+    const LineSplitter().convert(source),
+  )) {
+    visit(node);
+  }
+  return headings;
+}
+
+class _TextReaderState extends State<_TextReader> {
+  late final _document = TextDocument(widget.source);
+  late final _pages = _document.pages;
+  late final _markdownData = _loadMarkdown();
+  late Future<String> _text = _pages.then(
+    (pages) => _document.read(pages.first),
+  );
+  final _scroll = ScrollController();
+  List<GlobalKey> _headingKeys = [];
+  List<String> _headings = [];
+  Timer? _searchDelay;
+  TextMatches? _matches;
+  Object? _searchError;
+  int _searchRevision = 0, _page = 0, _firstVisibleLine = 0;
+  int? _pendingHeading;
+  bool get _markdown => categoryFor(widget.file.extension) == 'markdown';
+  bool _source = false, _search = false, _finding = false;
+  String _query = '';
+  double _font = 14;
+
+  Future<String> _loadMarkdown() async {
+    final content = utf8.decode(
+      await widget.source.readAsBytes(),
+      allowMalformed: true,
+    );
+    _headings = await compute(_markdownHeadings, content);
+    _headingKeys = List.generate(_headings.length, (_) => GlobalKey());
+    return content;
+  }
+
+  String t(String fr, String en) => tr(context, fr, en);
+
+  void _go(List<TextPage> pages, int index, {int? line}) {
+    if (index < 0 || index >= pages.length) return;
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    setState(() {
+      _page = index;
+      _firstVisibleLine = math.max(
+        0,
+        (line ?? pages[index].firstLine) - pages[index].firstLine,
+      );
+      _text = _document.read(pages[index]);
+    });
+  }
+
+  void _searchFor(String query) {
+    _searchDelay?.cancel();
+    final revision = ++_searchRevision;
+    final term = query.trim();
+    setState(() {
+      _query = term;
+      _matches = null;
+      _searchError = null;
+      _finding = term.isNotEmpty;
+    });
+    if (term.isEmpty) return;
+    _searchDelay = Timer(const Duration(milliseconds: 220), () async {
+      try {
+        final found = await _document.find(
+          term,
+          canceled: () => !mounted || revision != _searchRevision,
+        );
+        if (mounted && revision == _searchRevision) {
+          setState(() => _matches = found);
+        }
+      } catch (error) {
+        if (mounted && revision == _searchRevision) {
+          setState(() => _searchError = error);
+        }
+      } finally {
+        if (mounted && revision == _searchRevision) {
+          setState(() => _finding = false);
+        }
+      }
+    });
+  }
+
+  void _toggleSearch() {
+    _searchFor('');
+    setState(() => _search = !_search);
+  }
+
+  @override
+  void dispose() {
+    _searchRevision++;
+    _searchDelay?.cancel();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _heading(int index) {
+    if (index < 0 || index >= _headingKeys.length) return;
+    setState(() {
+      _source = false;
+      _search = false;
+      _pendingHeading = index;
+    });
+  }
+
+  void _revealHeading() {
+    final index = _pendingHeading;
+    if (index == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _pendingHeading != index) return;
+      final target = _headingKeys[index].currentContext;
+      if (target == null) return;
+      _pendingHeading = null;
+      Scrollable.ensureVisible(
+        target,
+        alignment: .06,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 200),
+      );
+    });
+  }
+
+  Future<void> _contents() async {
+    final choice = await actionSheet(context, t('Sommaire', 'Contents'), [
+      for (var index = 0; index < _headings.length; index++)
+        SheetAction(index, LucideIcons.hash, _headings[index]),
+    ]);
+    if (choice == null || !mounted) return;
+    _searchFor('');
+    setState(() {
+      _source = false;
+      _search = false;
+    });
+    _heading(choice);
+  }
+
+  Widget _plain(String text, TextPage page) {
+    final p = Palette.of(context);
+    final lines = text.split('\n');
+    if (lines.length > 1 &&
+        lines.last.isEmpty &&
+        lines.length > page.lastLine - page.firstLine + 1) {
+      lines.removeLast();
+    }
+    final start = _firstVisibleLine.clamp(0, lines.length - 1);
+    final style = TextStyle(
+      fontFamily: 'monospace',
+      fontSize: _font,
+      height: 1.5,
+      color: p.ink,
+    );
+    final wrap = widget.preferences.enabled('wrap', fallback: true);
+    final numbered = widget.preferences.enabled('lines', fallback: true);
+    final language = _language(widget.file.extension);
+    return SelectionArea(
+      child: ListView.builder(
+        controller: _scroll,
+        padding: const EdgeInsets.all(14),
+        itemCount: lines.length - start,
+        itemBuilder: (context, index) {
+          final line = start + index;
+          final value = TextSpan(
+            style: style,
+            children: [
+              if (numbered)
+                TextSpan(
+                  text: '${(page.firstLine + line).toString().padLeft(4)}  ',
+                  style: TextStyle(color: p.muted),
+                ),
+              ..._highlight(
+                lines[line].isEmpty ? ' ' : lines[line],
+                language,
+                p,
+              ),
+            ],
+          );
+          final child = Text.rich(value);
+          return wrap
+              ? child
+              : SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: child,
+                );
+        },
+      ),
+    );
+  }
+
+  Widget _markdownBody() => FutureBuilder(
+    future: _markdownData,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return EmptyNotice(t('Lecture impossible', 'Could not read the file'));
+      }
+      if (!snapshot.hasData) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      _revealHeading();
+      return ListView(
+        controller: _scroll,
+        padding: const EdgeInsets.all(20),
+        children: [
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: MarkdownContent(
+                storage: widget.storage,
+                file: widget.file,
+                source: snapshot.data!,
+                open: widget.open,
+                headings: _headingKeys,
+                onAnchor: (anchor) {
+                  final String key;
+                  try {
+                    key = Uri.decodeComponent(anchor).toLowerCase();
+                  } on FormatException {
+                    return;
+                  }
+                  final index = _headings.indexWhere(
+                    (heading) =>
+                        heading
+                            .toLowerCase()
+                            .replaceAll(
+                              RegExp(r'[^\p{L}\p{N} _-]', unicode: true),
+                              '',
+                            )
+                            .replaceAll(' ', '-') ==
+                        key,
+                  );
+                  _heading(index);
+                },
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+
+  Widget _results(List<TextPage> pages) {
+    if (_finding) return const Center(child: CircularProgressIndicator());
+    if (_searchError != null) {
+      return EmptyNotice(
+        t('Recherche impossible', 'Could not search the file'),
+      );
+    }
+    final matches = _matches;
+    if (matches == null || matches.total == 0) {
+      return EmptyNotice(t('Aucun résultat', 'No results'));
+    }
+    return ListView.builder(
+      itemCount: matches.items.length + 1,
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return ListTile(
+            title: Text(
+              amount(context, matches.total, 'ligne trouvée', 'matching line'),
+            ),
+            subtitle: matches.total > matches.items.length
+                ? Text(
+                    t(
+                      '500 premières lignes affichées',
+                      'Showing the first 500 matching lines',
+                    ),
+                  )
+                : null,
+          );
+        }
+        final match = matches.items[index - 1];
+        return ListTile(
+          leading: Text(
+            '${match.line}',
+            style: TextStyle(color: Palette.of(context).muted),
+          ),
+          title: Text(
+            match.excerpt,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+          ),
+          onTap: () {
+            _toggleSearch();
+            setState(() => _source = true);
+            _go(pages, match.page, line: match.line);
+          },
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _pages,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return EmptyNotice(t('Lecture impossible', 'Could not read the file'));
+      }
+      if (!snapshot.hasData) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final pages = snapshot.data!;
+      final render = _markdown && !_source && !_search;
+      return Column(
+        children: [
+          if (_search)
+            _ReaderSearch(onChange: _searchFor, close: _toggleSearch),
+          Expanded(
+            child: _search && _query.isNotEmpty
+                ? _results(pages)
+                : render
+                ? _markdownBody()
+                : FutureBuilder(
+                    future: _text,
+                    builder: (context, snapshot) {
+                      if (snapshot.hasError) {
+                        return EmptyNotice(
+                          t('Lecture impossible', 'Could not read the file'),
+                        );
+                      }
+                      if (snapshot.connectionState != ConnectionState.done ||
+                          !snapshot.hasData) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      return _plain(snapshot.data!, pages[_page]);
+                    },
+                  ),
+          ),
+          Wrap(
+            alignment: WrapAlignment.center,
+            children: [
+              if (_markdown) ...[
+                IconButton(
+                  onPressed: () {
+                    _searchFor('');
+                    setState(() {
+                      _source = !_source;
+                      _search = false;
+                    });
+                  },
+                  tooltip: _source
+                      ? t('Rendu', 'Rendered')
+                      : t('Code source', 'Source'),
+                  icon: Icon(
+                    _source ? LucideIcons.bookOpen : LucideIcons.code,
+                    size: 20,
+                  ),
+                ),
+                FutureBuilder(
+                  future: _markdownData,
+                  builder: (context, snapshot) => IconButton(
+                    onPressed: snapshot.hasData && _headings.isNotEmpty
+                        ? _contents
+                        : null,
+                    tooltip: t('Sommaire', 'Contents'),
+                    icon: const Icon(LucideIcons.list, size: 20),
+                  ),
+                ),
+              ],
+              IconButton(
+                onPressed: _toggleSearch,
+                tooltip: t('Rechercher', 'Search'),
+                icon: const Icon(LucideIcons.search, size: 20),
+              ),
+              if (!render && !_search) ...[
+                IconButton(
+                  onPressed: _font <= 10
+                      ? null
+                      : () => setState(() => _font -= 1),
+                  tooltip: t('Réduire le texte', 'Smaller text'),
+                  icon: const Icon(LucideIcons.minus, size: 19),
+                ),
+                IconButton(
+                  onPressed: _font >= 25
+                      ? null
+                      : () => setState(() => _font += 1),
+                  tooltip: t('Agrandir le texte', 'Larger text'),
+                  icon: const Icon(LucideIcons.plus, size: 19),
+                ),
+                if (pages.length > 1 || _firstVisibleLine > 0) ...[
+                  IconButton(
+                    onPressed: _page > 0 ? () => _go(pages, _page - 1) : null,
+                    tooltip: t('Précédent', 'Previous'),
+                    icon: const Icon(LucideIcons.chevronLeft, size: 19),
+                  ),
+                  TextButton(
+                    onPressed: () async {
+                      final value = await askText(
+                        context,
+                        t('Aller au bloc', 'Go to block'),
+                        initial: '${_page + 1}',
+                        validate: (text) {
+                          final index = int.tryParse(text) ?? 0;
+                          return index > 0 && index <= pages.length
+                              ? null
+                              : '1–${pages.length}';
+                        },
+                      );
+                      if (mounted && value != null) {
+                        _go(pages, int.parse(value) - 1);
+                      }
+                    },
+                    child: Text('${_page + 1} / ${pages.length}'),
+                  ),
+                  IconButton(
+                    onPressed: _page + 1 < pages.length
+                        ? () => _go(pages, _page + 1)
+                        : null,
+                    tooltip: t('Suivant', 'Next'),
+                    icon: const Icon(LucideIcons.chevronRight, size: 19),
+                  ),
+                ],
+              ],
+            ],
+          ),
+        ],
+      );
+    },
+  );
+}
+
+String _duration(Duration value) =>
+    '${value.inMinutes}:${(value.inSeconds % 60).toString().padLeft(2, '0')}';
+
+class _VideoReader extends StatefulWidget {
+  const _VideoReader({
+    required this.file,
+    required this.storage,
+    required this.subtitles,
+    required this.preferences,
+    required this.positionKey,
+  });
+  final CloudFile file;
+  final AccountStorage storage;
+  final List<CloudFile> subtitles;
+  final Preferences preferences;
+  final String positionKey;
+  @override
+  State<_VideoReader> createState() => _VideoReaderState();
+}
+
+class _VideoReaderState extends State<_VideoReader> {
+  VideoPlayerController? _player;
+  MediaStream? _stream;
+  late final _ready = _load();
+
+  Future<ClosedCaptionFile>? _subtitles() {
+    final point = widget.file.name.lastIndexOf('.');
+    final name =
+        (point < 0 ? widget.file.name : widget.file.name.substring(0, point))
+            .toLowerCase();
+    final tracks = widget.subtitles
+        .where(
+          (file) =>
+              file.downloadable &&
+              file.name.toLowerCase().startsWith('$name.') &&
+              ['srt', 'vtt'].contains(file.extension),
+        )
+        .toList();
+    if (tracks.isEmpty) return null;
+    final track = tracks.first;
+    return (() async {
+      final file = await widget.storage.fileFor(track);
+      final text = utf8.decode(await file.readAsBytes(), allowMalformed: true);
+      return track.extension == 'vtt'
+          ? WebVTTCaptionFile(text)
+          : SubRipCaptionFile(text);
+    })();
+  }
+
+  Future<void> _load() async {
+    final local = widget.storage.localCopy(widget.file);
+    if (local == null && Platform.isAndroid) {
+      final stream = await MediaStream.open(widget.storage.cloud, widget.file);
+      if (!mounted) {
+        await stream.close();
+        return;
+      }
+      _stream = stream;
+      _player = VideoPlayerController.networkUrl(
+        stream.uri,
+        closedCaptionFile: _subtitles(),
+      );
+      try {
+        await _player!.initialize();
+      } catch (_) {
+        await _player?.dispose();
+        _player = null;
+        await stream.close();
+        _stream = null;
+      }
+    }
+    if (!mounted) return;
+    if (_player == null) {
+      final file = await widget.storage.fileFor(widget.file);
+      if (!mounted) return;
+      _player = VideoPlayerController.file(
+        file,
+        closedCaptionFile: _subtitles(),
+      );
+      await _player!.initialize();
+    }
+    final controller = _player!;
+    if (!mounted ||
+        !widget.preferences.enabled('rememberReading', fallback: true)) {
+      return;
+    }
+    final value =
+        int.tryParse(widget.preferences.value(widget.positionKey, '0')) ?? 0;
+    if (value > 0 && value < controller.value.duration.inMilliseconds) {
+      await controller.seekTo(Duration(milliseconds: value));
+    }
+  }
+
+  @override
+  void dispose() {
+    final controller = _player;
+    if (controller != null &&
+        controller.value.isInitialized &&
+        widget.preferences.enabled('rememberReading', fallback: true)) {
+      unawaited(
+        widget.preferences.store.setString(
+          widget.positionKey,
+          '${controller.value.position.inMilliseconds}',
+        ),
+      );
+    }
+    unawaited(controller?.dispose());
+    unawaited(_stream?.close());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _ready,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return EmptyNotice(
+          tr(context, 'Vidéo illisible', 'Could not play video'),
+        );
+      }
+      if (snapshot.connectionState != ConnectionState.done) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final controller = _player!;
+      return Column(
+        children: [
+          Expanded(
+            child: Center(
+              child: AspectRatio(
+                aspectRatio: controller.value.aspectRatio,
+                child: Stack(
+                  alignment: Alignment.bottomCenter,
+                  children: [
+                    VideoPlayer(controller),
+                    ValueListenableBuilder(
+                      valueListenable: controller,
+                      builder: (context, value, _) =>
+                          ClosedCaption(text: value.caption.text),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          ValueListenableBuilder(
+            valueListenable: controller,
+            builder: (context, value, _) => Column(
+              children: [
+                VideoProgressIndicator(
+                  controller,
+                  allowScrubbing: true,
+                  padding: const EdgeInsets.all(10),
+                ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    IconButton(
+                      onPressed: value.isPlaying
+                          ? controller.pause
+                          : controller.play,
+                      tooltip: value.isPlaying
+                          ? tr(context, 'Pause', 'Pause')
+                          : tr(context, 'Lire', 'Play'),
+                      icon: Icon(
+                        value.isPlaying ? LucideIcons.pause : LucideIcons.play,
+                      ),
+                    ),
+                    Text(
+                      '${_duration(value.position)} / ${_duration(value.duration)}',
+                    ),
+                    PopupMenuButton<double>(
+                      tooltip: tr(context, 'Vitesse', 'Speed'),
+                      onSelected: controller.setPlaybackSpeed,
+                      itemBuilder: (context) => [
+                        for (final speed in [.5, 1.0, 1.25, 1.5, 2.0])
+                          PopupMenuItem(value: speed, child: Text('$speed×')),
+                      ],
+                      child: const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: Icon(LucideIcons.gauge),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: tr(context, 'Plein écran', 'Full screen'),
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (context) => Scaffold(
+                            backgroundColor: Colors.black,
+                            body: SafeArea(
+                              child: Stack(
+                                children: [
+                                  Center(
+                                    child: AspectRatio(
+                                      aspectRatio: value.aspectRatio,
+                                      child: Stack(
+                                        alignment: Alignment.bottomCenter,
+                                        children: [
+                                          VideoPlayer(controller),
+                                          ValueListenableBuilder(
+                                            valueListenable: controller,
+                                            builder: (context, value, _) =>
+                                                ClosedCaption(
+                                                  text: value.caption.text,
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  const BackButton(color: Colors.white),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(LucideIcons.maximize),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+class _AudioReader extends StatefulWidget {
+  const _AudioReader({
+    required this.file,
+    required this.siblings,
+    required this.storage,
+  });
+  final CloudFile file;
+  final List<CloudFile> siblings;
+  final AccountStorage storage;
+  @override
+  State<_AudioReader> createState() => _AudioReaderState();
+}
+
+class _AudioReaderState extends State<_AudioReader> {
+  late final _audio = _load();
+  Future<FoliraAudio> _load() async {
+    final audio = await FoliraAudio.instance;
+    await audio.load(widget.storage, widget.siblings, widget.file);
+    return audio;
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _audio,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return EmptyNotice(
+          tr(context, 'Audio illisible', 'Could not play audio'),
+        );
+      }
+      if (!snapshot.hasData) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final audio = snapshot.data!;
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  LucideIcons.audioLines,
+                  size: 60,
+                  color: Palette.of(context).accent,
+                ),
+                const SizedBox(height: 16),
+                StreamBuilder(
+                  stream: audio.mediaItem.stream,
+                  builder: (context, snapshot) => Text(
+                    snapshot.data?.title ?? widget.file.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                StreamBuilder(
+                  stream: audio.player.positionStream,
+                  builder: (context, snapshot) {
+                    final position = snapshot.data ?? Duration.zero;
+                    final total = audio.player.duration ?? Duration.zero;
+                    return Column(
+                      children: [
+                        Slider(
+                          value: position.inMilliseconds
+                              .clamp(0, total.inMilliseconds)
+                              .toDouble(),
+                          max: math.max(1, total.inMilliseconds).toDouble(),
+                          onChanged: total == Duration.zero
+                              ? null
+                              : (value) => audio.seek(
+                                  Duration(milliseconds: value.round()),
+                                ),
+                        ),
+                        Text('${_duration(position)} / ${_duration(total)}'),
+                      ],
+                    );
+                  },
+                ),
+                StreamBuilder(
+                  stream: audio.playbackState.stream,
+                  builder: (context, snapshot) => Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      IconButton(
+                        onPressed: audio.skipToPrevious,
+                        tooltip: tr(
+                          context,
+                          'Piste précédente',
+                          'Previous track',
+                        ),
+                        icon: const Icon(LucideIcons.skipBack),
+                      ),
+                      IconButton(
+                        onPressed: snapshot.data?.playing == true
+                            ? audio.pause
+                            : audio.play,
+                        tooltip: snapshot.data?.playing == true
+                            ? tr(context, 'Pause', 'Pause')
+                            : tr(context, 'Lire', 'Play'),
+                        icon: Icon(
+                          snapshot.data?.playing == true
+                              ? LucideIcons.pause
+                              : LucideIcons.play,
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: audio.skipToNext,
+                        tooltip: tr(context, 'Piste suivante', 'Next track'),
+                        icon: const Icon(LucideIcons.skipForward),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+List<(String, int)> _archiveContents(String path) {
+  final input = InputFileStream(path);
+  try {
+    final zip = ZipDecoder().decodeStream(input);
+    return zip.files
+        .where((file) => file.isFile && !file.isSymbolicLink)
+        .map((file) => (file.name, file.size))
+        .toList();
+  } finally {
+    input.closeSync();
+  }
+}
+
+void _extract((String, String, String) inputs) {
+  final input = InputFileStream(inputs.$1);
+  try {
+    final zip = ZipDecoder().decodeStream(input);
+    final entry = zip.files
+        .where(
+          (file) =>
+              file.name == inputs.$2 && file.isFile && !file.isSymbolicLink,
+        )
+        .first;
+    if (entry.size > 2 * 1024 * 1024 * 1024) {
+      throw const FormatException('Archive member size');
+    }
+    final output = OutputFileStream(inputs.$3);
+    try {
+      entry.writeContent(output);
+    } finally {
+      output.closeSync();
+    }
+  } finally {
+    input.closeSync();
+  }
+}
+
+class _ArchiveReader extends StatefulWidget {
+  const _ArchiveReader({required this.file});
+  final File file;
+  @override
+  State<_ArchiveReader> createState() => _ArchiveReaderState();
+}
+
+class _ArchiveReaderState extends State<_ArchiveReader> {
+  late final _files = compute(_archiveContents, widget.file.path);
+  bool _busy = false;
+  Future<void> _export(String path) async {
+    setState(() => _busy = true);
+    final root = await Directory.systemTemp.createTemp('folira-zip-');
+    try {
+      final name = path.split(RegExp(r'[/\\]')).last;
+      if (name.isEmpty || name == '.' || name == '..') return;
+      final file = File('${root.path}/$name');
+      await compute(_extract, (widget.file.path, path, file.path));
+      await Phone.document(
+        file,
+        CloudFile(
+          uri: Uri.file(file.path),
+          name: name,
+          folder: false,
+        ).contentType,
+        'export',
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              tr(context, 'Export impossible', 'Could not export file'),
+            ),
+          ),
+        );
+      }
+    } finally {
+      await root.delete(recursive: true);
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _files,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return EmptyNotice(
+          tr(context, 'Archive illisible', 'Could not read archive'),
+        );
+      }
+      if (!snapshot.hasData) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final entries = snapshot.data!;
+      if (entries.isEmpty) {
+        return EmptyNotice(tr(context, 'Archive vide', 'Empty archive'));
+      }
+      return ListView.builder(
+        itemCount: entries.length,
+        itemBuilder: (context, index) {
+          final (name, size) = entries[index];
+          return ListTile(
+            title: Text(name),
+            subtitle: Text(units(context, size)),
+            trailing: IconButton(
+              onPressed: _busy ? null : () => _export(name),
+              icon: const Icon(LucideIcons.download),
+              tooltip: tr(context, 'Exporter', 'Export'),
+            ),
+          );
+        },
+      );
+    },
+  );
+}

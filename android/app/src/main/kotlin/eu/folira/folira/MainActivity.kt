@@ -1,0 +1,215 @@
+package eu.folira.folira
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.ClipData
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.OpenableColumns
+import androidx.core.content.FileProvider
+import com.ryanheise.audioservice.AudioServiceFragmentActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.util.concurrent.Executors
+
+class MainActivity : AudioServiceFragmentActivity() {
+    private val worker = Executors.newSingleThreadExecutor()
+    private var channel: MethodChannel? = null
+    private var export: Pair<File, MethodChannel.Result>? = null
+    private var pendingShare: Intent? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        TransferRecoveryJob.foregroundStarting()
+        val engine = com.ryanheise.audioservice.AudioServicePlugin.getFlutterEngine(this)
+        TransferRecoveryJob.foregroundAttached(engine)
+        MethodChannel(engine.dartExecutor.binaryMessenger, "eu.folira/startup").setMethodCallHandler { call, result ->
+            if (call.method == "awaitTransferRecovery") TransferRecoveryJob.awaitForeground(result)
+            else result.notImplemented()
+        }
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        TransferRecoveryJob.foregroundAttached(flutterEngine)
+        pendingShare = intent.takeIf { isShare(it) }
+        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "eu.folira/files")
+        channel?.setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "incoming" -> readShare(result)
+                    "scheduleTransferRecovery" -> {
+                        TransferRecoveryJob.schedule(
+                            this,
+                            call.argument<Boolean>("pending") == true,
+                            call.argument<Boolean>("offline") == true,
+                            call.argument<Boolean>("wifi") == true
+                        )
+                        result.success(null)
+                    }
+                    "document" -> {
+                        val file = privateFile(call.argument<String>("path")!!)
+                        val mime = call.argument<String>("mime") ?: "application/octet-stream"
+                        when (call.argument<String>("mode")) {
+                            "export" -> createDocument(file, mime, result)
+                            "share" -> {
+                                val uri = fileUri(file)
+                                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                                    type = mime
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    clipData = ClipData.newRawUri(file.name, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }, null))
+                                result.success(true)
+                            }
+                            else -> {
+                                val uri = fileUri(file)
+                                val edit = call.argument<String>("mode") == "edit"
+                                val view = Intent(if (edit) Intent.ACTION_EDIT else Intent.ACTION_VIEW).apply {
+                                    setDataAndType(uri, mime)
+                                    clipData = ClipData.newRawUri(file.name, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    if (edit) addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                                    call.argument<String>("app")?.let { setPackage(it) }
+                                }
+                                startActivity(if (edit || call.argument<String>("mode") == "choose") {
+                                    Intent.createChooser(view, null)
+                                } else view)
+                                result.success(true)
+                            }
+                        }
+                    }
+                    "apps" -> {
+                        val mime = call.argument<String>("mime") ?: "*/*"
+                        val query = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://eu.folira.folira.documents/sample"), mime)
+                        val apps = packageManager.queryIntentActivities(query, PackageManager.MATCH_DEFAULT_ONLY)
+                            .map { mapOf("id" to it.activityInfo.packageName, "name" to it.loadLabel(packageManager).toString()) }
+                            .distinctBy { it["id"] }
+                            .sortedBy { it["name"] }
+                        result.success(apps)
+                    }
+                    "privacy" -> {
+                        val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
+                        if (call.argument<Boolean>("enabled") == true) window.addFlags(secure) else window.clearFlags(secure)
+                        result.success(null)
+                    }
+                    "transferService" -> {
+                        val service = Intent(this, TransferService::class.java)
+                        val label = call.argument<String>("label")
+                        if (label == null) stopService(service) else {
+                            service.putExtra("label", label)
+                            androidx.core.content.ContextCompat.startForegroundService(this, service)
+                        }
+                        result.success(null)
+                    }
+                    "requestNotifications" -> {
+                        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 71)
+                        result.success(null)
+                    }
+                    "notify" -> {
+                        notifyTransfer(this, call.argument<Int>("id") ?: 0, call.argument<String>("name").orEmpty(),
+                            call.argument<String>("status").orEmpty(), call.argument<Int>("progress"))
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (error: Exception) {
+                result.error("android", error.localizedMessage, null)
+            }
+        }
+    }
+
+    private fun isShare(intent: Intent?): Boolean =
+        intent?.action == Intent.ACTION_SEND || intent?.action == Intent.ACTION_SEND_MULTIPLE
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (isShare(intent)) {
+            pendingShare = intent
+            channel?.invokeMethod("shareReady", null)
+        }
+    }
+
+    private fun readShare(result: MethodChannel.Result) {
+        val intent = pendingShare
+        if (intent == null) {
+            result.success(emptyList<Map<String, String>>())
+            return
+        }
+        pendingShare = null
+        @Suppress("DEPRECATION")
+        val uris = if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+        } else listOfNotNull(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+        worker.execute {
+            try {
+                val files = uris.filter { it.scheme == "content" }.mapNotNull { uri ->
+                    val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null } ?: "Import"
+                    val dir = File(cacheDir, "incoming/${java.util.UUID.randomUUID()}").apply { mkdirs() }
+                    val file = File(dir, name.substringAfterLast('/').substringAfterLast('\\')
+                        .takeUnless { it.isBlank() || it == "." || it == ".." } ?: "Import")
+                    contentResolver.openInputStream(uri)?.use { source ->
+                        file.outputStream().use { source.copyTo(it) }
+                        mapOf("name" to file.name, "path" to file.absolutePath)
+                    }
+                }
+                runOnUiThread { result.success(files) }
+            } catch (error: Exception) {
+                runOnUiThread { result.error("import", error.localizedMessage, null) }
+            }
+        }
+    }
+
+    private fun privateFile(path: String): File {
+        val file = File(path).canonicalFile
+        require(file.isFile && (file.toPath().startsWith(filesDir.canonicalFile.toPath()) ||
+            file.toPath().startsWith(cacheDir.canonicalFile.toPath())))
+        return file
+    }
+
+    private fun fileUri(file: File): Uri = FileProvider.getUriForFile(this, "${packageName}.documents", file)
+
+    private fun createDocument(file: File, mime: String, result: MethodChannel.Result) {
+        check(export == null)
+        export = file to result
+        try {
+            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = mime
+                putExtra(Intent.EXTRA_TITLE, file.name)
+            }, 70)
+        } catch (error: Exception) {
+            export = null
+            throw error
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 70) return
+        val (file, result) = export ?: return
+        export = null
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            result.success(false)
+            return
+        }
+        worker.execute {
+            try {
+                val output = requireNotNull(contentResolver.openOutputStream(uri))
+                output.use { target -> file.inputStream().use { it.copyTo(target) } }
+                runOnUiThread { result.success(true) }
+            } catch (error: Exception) {
+                runOnUiThread { result.error("export", error.localizedMessage, null) }
+            }
+        }
+    }
+
+}
