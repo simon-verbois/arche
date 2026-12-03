@@ -1137,16 +1137,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           ),
         ),
       if (files.isNotEmpty && _grid)
-        SliverGrid.builder(
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            mainAxisExtent: 144,
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          sliver: SliverGrid.builder(
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              mainAxisExtent: 144,
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+            ),
+            itemCount: files.length,
+            itemBuilder: (context, index) =>
+                Panel(radius: 14, child: _entry(files[index], grid: true)),
           ),
-          itemCount: files.length,
-          itemBuilder: (context, index) =>
-              Panel(child: _entry(files[index], grid: true)),
         )
       else if (files.isNotEmpty)
         SliverList.builder(
@@ -1250,7 +1253,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Widget _count(String label) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 3),
+    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
     child: Text(
       label,
       style: TextStyle(color: Palette.of(context).muted, fontSize: 12),

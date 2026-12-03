@@ -60,7 +60,7 @@ void main() {
         theme: const Palette(false).theme(),
         home: Scaffold(
           body: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 19),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             child: PageHead(
               'Fichiers',
               controls: ToolGroup(
@@ -97,6 +97,8 @@ void main() {
       ),
     );
     expect(tester.getSize(find.byType(ToolGroup)), const Size(118, 44));
+    // Nine pixels outside plus seven inside the button put the glyph at 16 px.
+    expect(tester.getTopRight(find.byIcon(LucideIcons.layoutGrid)).dx, 390 - 9);
     expect(
       tester
           .widget<Container>(

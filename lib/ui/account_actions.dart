@@ -1,7 +1,7 @@
 part of 'home.dart';
 
 extension _AccountActions on _HomeState {
-  Future<void> _addAccount({Account? account}) async {
+  Future<bool> _addAccount({Account? account}) async {
     final result = await Navigator.of(context).push<Account>(
       MaterialPageRoute(
         builder: (context) => _SignInPage(
@@ -11,7 +11,9 @@ extension _AccountActions on _HomeState {
         ),
       ),
     );
-    if (result != null && mounted) await _useSignedInAccount(result);
+    if (result == null || !mounted) return false;
+    await _useSignedInAccount(result);
+    return true;
   }
 
   Future<void> _useSignedInAccount(Account account) async {
@@ -117,46 +119,13 @@ extension _AccountActions on _HomeState {
                 ),
               ),
             ),
-            action(
-              'add',
-              LucideIcons.plus,
-              t('Ajouter une instance', 'Add an instance'),
-            ),
+            if (account != null && _cloud != null)
+              action('trash', LucideIcons.trash2, t('Corbeille', 'Trash')),
             action(
               'settings',
               LucideIcons.settings,
               t('Paramètres', 'Settings'),
             ),
-            if (account != null && _cloud != null)
-              action('trash', LucideIcons.trash2, t('Corbeille', 'Trash')),
-            if (account != null)
-              action(
-                'reconnect',
-                LucideIcons.logIn,
-                t('Reconnecter ce compte', 'Reconnect this account'),
-              ),
-            if (_createSpaces)
-              action(
-                'newSpace',
-                LucideIcons.folderPlus,
-                t('Créer un espace', 'Create space'),
-              ),
-            if (_personal != null)
-              action(
-                'quota',
-                LucideIcons.hardDrive,
-                t('Quota de stockage', 'Storage quota'),
-              ),
-            if (account != null)
-              action(
-                'remove',
-                LucideIcons.logOut,
-                t(
-                  'Déconnecter et supprimer le compte',
-                  'Sign out and remove account',
-                ),
-                danger: true,
-              ),
           ],
         );
       },
@@ -166,28 +135,8 @@ extension _AccountActions on _HomeState {
       switch (choice) {
         case Account item:
           if (item.id != account?.id) await _activateAccount(item);
-        case 'add':
-          await _addAccount();
-        case 'reconnect':
-          await _addAccount(account: account);
-        case 'newSpace':
-          await _newSpace();
-        case 'quota':
-          await _showQuota(_personal!);
         case 'settings':
-          await Navigator.push(
-            context,
-            MaterialPageRoute<void>(
-              builder: (_) => SettingsPage(
-                _prefs,
-                storage: _store,
-                accounts: () async {
-                  Navigator.of(context).pop();
-                  await _accounts();
-                },
-              ),
-            ),
-          );
+          await _settings();
         case 'trash':
           final cloud = _cloud;
           if (cloud == null) return;
@@ -201,31 +150,71 @@ extension _AccountActions on _HomeState {
               ),
             ),
           );
-        case 'remove':
-          if (account == null) return;
-          final accepted = await confirm(
-            context,
-            t('Supprimer ce compte', 'Remove this account'),
-            t(
-              'Supprimer la session et ses données locales ?',
-              'Remove the session and its local data?',
-            ),
-          );
-          if (!accepted || !mounted) return;
-          await FoliraAudio.stopAccount(account.id);
-          final current = _stores.remove(account.id);
-          widget.sessions.accounts.removeWhere((item) => item.id == account.id);
-          widget.sessions.active = widget.sessions.accounts.firstOrNull?.id;
-          await widget.sessions.save();
-          if (current != null) {
-            current.removeListener(_storageChanged);
-            await current.close(purge: true);
-          } else {
-            await AccountStorage.purge(account.id);
-          }
-          if (mounted) await _activate();
       }
     });
+  }
+
+  Future<void> _settings() => Navigator.push(
+    context,
+    MaterialPageRoute<void>(
+      builder: (_) => SettingsPage(
+        _prefs,
+        storage: _store,
+        accountItems: [
+          for (final (index, item) in widget.sessions.accounts.indexed)
+            _accountRow(
+              item,
+              item.id == _account?.id,
+              index < widget.sessions.accounts.length - 1,
+              () => unawaited(
+                _guard(() async {
+                  if (item.id != _account?.id) await _activateAccount(item);
+                  if (mounted) Navigator.of(context).pop();
+                }),
+              ),
+            ),
+        ],
+        createSpace: _createSpaces ? () => _guard(_newSpace) : null,
+        showStorage: _personal == null ? null : () => _showStorage(_personal!),
+        addAccount: () => _guard(() async {
+          if (await _addAccount() && mounted) Navigator.of(context).pop();
+        }),
+        reconnectAccount: () => _guard(() async {
+          if (await _addAccount(account: _account) && mounted) {
+            Navigator.of(context).pop();
+          }
+        }),
+        removeAccount: () => _guard(_removeAccount),
+      ),
+    ),
+  );
+
+  Future<void> _removeAccount() async {
+    final account = _account;
+    if (account == null) return;
+    final accepted = await confirm(
+      context,
+      t('Supprimer ce compte', 'Remove this account'),
+      t(
+        'Supprimer la session et ses données locales ?',
+        'Remove the session and its local data?',
+      ),
+    );
+    if (!accepted || !mounted) return;
+    await FoliraAudio.stopAccount(account.id);
+    final current = _stores.remove(account.id);
+    widget.sessions.accounts.removeWhere((item) => item.id == account.id);
+    widget.sessions.active = widget.sessions.accounts.firstOrNull?.id;
+    await widget.sessions.save();
+    if (current != null) {
+      current.removeListener(_storageChanged);
+      await current.close(purge: true);
+    } else {
+      await AccountStorage.purge(account.id);
+    }
+    if (!mounted) return;
+    await _activate();
+    if (mounted) Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   Future<void> _checkIncoming() async {
@@ -278,30 +267,40 @@ extension _AccountActions on _HomeState {
     });
   }
 
-  Future<void> _showQuota(Space space) async {
+  Future<void> _showStorage(Space space) async {
     final used = (space.quota['used'] as num?)?.toInt();
     final total = (space.quota['total'] as num?)?.toInt();
+    final limit = total != null && total > 0 ? total : null;
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(t('Quota de stockage', 'Storage quota')),
+        title: Text(
+          limit == null
+              ? t('Espace utilisé', 'Used storage')
+              : t('Quota de stockage', 'Storage quota'),
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (used == null)
-              Text(t('Quota indisponible', 'Quota unavailable'))
+              Text(
+                t(
+                  'Informations de stockage indisponibles',
+                  'Storage information unavailable',
+                ),
+              )
             else
               Text(
-                total != null && total > 0
-                    ? '${units(context, used)} / ${units(context, total)}'
+                limit != null
+                    ? '${units(context, used)} / ${units(context, limit)}'
                     : units(context, used),
               ),
-            if (used != null && total != null && total > 0)
+            if (used != null && limit != null)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: LinearProgressIndicator(
-                  value: (used / total).clamp(0, 1),
+                  value: (used / limit).clamp(0, 1),
                 ),
               ),
           ],
@@ -366,11 +365,7 @@ extension _AccountActions on _HomeState {
           t('Description', 'Description'),
           detail: space.description,
         ),
-      SheetAction(
-        'quota',
-        LucideIcons.hardDrive,
-        t('Quota de stockage', 'Storage quota'),
-      ),
+      SheetAction('quota', LucideIcons.hardDrive, t('Stockage', 'Storage')),
       if (!space.disabled && rights.isNotEmpty)
         SheetAction(
           'members',
@@ -417,7 +412,7 @@ extension _AccountActions on _HomeState {
         case 'create':
           await _newSpace();
         case 'quota':
-          await _showQuota(space);
+          await _showStorage(space);
         case 'members':
           await Navigator.push(
             context,

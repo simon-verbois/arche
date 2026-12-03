@@ -51,7 +51,7 @@ void main() {
         supportedLocales: const [Locale('fr'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         theme: const Palette(false).theme(),
-        home: SettingsPage(preferences, accounts: () async {}),
+        home: SettingsPage(preferences),
       ),
     );
     await tester.pumpAndSettle();

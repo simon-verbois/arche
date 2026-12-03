@@ -337,17 +337,20 @@ class ToolGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: 44,
-      padding: const EdgeInsets.all(5),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (var index = 0; index < children.length; index++) ...[
-            if (index > 0) const SizedBox(width: 6),
-            children[index],
+    return Transform.translate(
+      offset: const Offset(12, 0),
+      child: Container(
+        height: 44,
+        padding: const EdgeInsets.all(5),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var index = 0; index < children.length; index++) ...[
+              if (index > 0) const SizedBox(width: 6),
+              children[index],
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

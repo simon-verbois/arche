@@ -1,0 +1,63 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:folira/ui/preferences.dart';
+import 'package:folira/ui/style.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('account and space actions are available from Settings', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1600);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    SharedPreferences.setMockInitialValues({'language': 'fr'});
+    final preferences = Preferences(await SharedPreferences.getInstance());
+    var added = 0,
+        reconnected = 0,
+        removed = 0,
+        spaces = 0,
+        storage = 0,
+        switched = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('fr'),
+        supportedLocales: const [Locale('fr'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        theme: const Palette(false).theme(),
+        home: SettingsPage(
+          preferences,
+          accountItems: [
+            ListTile(title: const Text('Compte test'), onTap: () => switched++),
+          ],
+          createSpace: () async => spaces++,
+          showStorage: () async => storage++,
+          addAccount: () async => added++,
+          reconnectAccount: () async => reconnected++,
+          removeAccount: () async => removed++,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    for (final (label, expected) in [
+      ('Compte test', () => switched),
+      ('Ajouter une instance', () => added),
+      ('Reconnecter ce compte', () => reconnected),
+      ('Déconnecter et supprimer le compte', () => removed),
+      ('Créer un espace', () => spaces),
+      ('Stockage utilisé', () => storage),
+    ]) {
+      await tester.ensureVisible(find.text(label));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(expected(), 1);
+    }
+    expect(tester.takeException(), isNull);
+  });
+}

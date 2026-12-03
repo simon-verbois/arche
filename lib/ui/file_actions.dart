@@ -694,13 +694,13 @@ class _SearchOverlayState extends State<_SearchOverlay> {
         alignment: Alignment.topCenter,
         child: Padding(
           padding: EdgeInsets.fromLTRB(
-            14,
+            10,
             16,
-            14,
+            10,
             MediaQuery.viewInsetsOf(context).bottom + 110,
           ),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 412),
+            constraints: const BoxConstraints(maxWidth: 440),
             child: Material(
               color: p.surface,
               elevation: 12,
@@ -715,21 +715,8 @@ class _SearchOverlayState extends State<_SearchOverlay> {
                 children: [
                   Container(
                     padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-                    decoration: BoxDecoration(
-                      border: Border(bottom: BorderSide(color: p.line)),
-                    ),
                     child: Row(
                       children: [
-                        FoliraIconButton(
-                          tooltip: tr(
-                            context,
-                            'Fermer la recherche',
-                            'Close search',
-                          ),
-                          onPressed: () => Navigator.pop(context),
-                          icon: LucideIcons.arrowLeft,
-                        ),
-                        const SizedBox(width: 10),
                         Expanded(
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -755,8 +742,8 @@ class _SearchOverlayState extends State<_SearchOverlay> {
                                     decoration: InputDecoration(
                                       hintText: tr(
                                         context,
-                                        'Rechercher dans ce compte',
-                                        'Search this account',
+                                        'Rechercher',
+                                        'Search',
                                       ),
                                       border: InputBorder.none,
                                       enabledBorder: InputBorder.none,
@@ -814,11 +801,7 @@ class _SearchOverlayState extends State<_SearchOverlay> {
     }
     if (!hasQuery) {
       return EmptyNotice(
-        tr(
-          context,
-          'Commencez à taper pour rechercher un fichier ou un dossier.',
-          'Start typing to search for a file or folder.',
-        ),
+        tr(context, 'Tapez pour rechercher.', 'Type to search.'),
       );
     }
     if (_results.isEmpty && !_pending) {
@@ -838,12 +821,12 @@ class _SearchOverlayState extends State<_SearchOverlay> {
     }
     return ListView.builder(
       shrinkWrap: true,
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+      padding: const EdgeInsets.fromLTRB(0, 8, 0, 12),
       itemCount: _results.length + 2,
       itemBuilder: (context, index) {
         if (index == 0) {
           return Padding(
-            padding: const EdgeInsets.fromLTRB(4, 10, 4, 8),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
             child: Text(
               tr(
                 context,
@@ -871,20 +854,11 @@ class _SearchOverlayState extends State<_SearchOverlay> {
         final file = _results[fileIndex];
         final side = BorderSide(color: p.line);
         return Container(
-          clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: p.surface,
-            borderRadius: BorderRadius.vertical(
-              top: Radius.circular(fileIndex == 0 ? 15 : 0),
-              bottom: Radius.circular(
-                fileIndex == _results.length - 1 ? 15 : 0,
-              ),
-            ),
             border: Border(
               top: fileIndex == 0 ? side : BorderSide.none,
               bottom: side,
-              left: side,
-              right: side,
             ),
           ),
           child: widget.tile(

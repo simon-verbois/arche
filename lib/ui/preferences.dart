@@ -95,11 +95,21 @@ class SettingsPage extends StatelessWidget {
     this.preferences, {
     super.key,
     this.storage,
-    required this.accounts,
+    this.accountItems = const [],
+    this.createSpace,
+    this.showStorage,
+    this.addAccount,
+    this.reconnectAccount,
+    this.removeAccount,
   });
   final Preferences preferences;
   final AccountStorage? storage;
-  final Future<void> Function() accounts;
+  final List<Widget> accountItems;
+  final Future<void> Function()? createSpace;
+  final Future<void> Function()? showStorage;
+  final Future<void> Function()? addAccount;
+  final Future<void> Function()? reconnectAccount;
+  final Future<void> Function()? removeAccount;
 
   @override
   Widget build(BuildContext context) {
@@ -229,6 +239,12 @@ class SettingsPage extends StatelessWidget {
                       t('Afficher le README', 'Display README'),
                       fallback: true,
                     ),
+                    if (createSpace != null)
+                      ListTile(
+                        title: Text(t('Créer un espace', 'Create space')),
+                        trailing: const Icon(LucideIcons.plus, size: 18),
+                        onTap: createSpace,
+                      ),
                   ]),
                   group(t('Applications et lecteurs', 'Apps and readers'), [
                     ListTile(
@@ -272,58 +288,86 @@ class SettingsPage extends StatelessWidget {
                       },
                     ),
                   ]),
-                  if (files != null)
+                  if (files != null || showStorage != null)
                     group(t('Stockage', 'Storage'), [
-                      FutureBuilder(
-                        future: Future.wait([
-                          files.size(),
-                          files.size(pinned: true),
-                        ]),
-                        builder: (context, snapshot) {
-                          final values = snapshot.data;
-                          return Column(
-                            children: [
-                              ListTile(
-                                title: Text(t('Cache', 'Cache')),
-                                trailing: values == null
-                                    ? null
-                                    : Text(units(context, values[0])),
-                                onTap: () async {
-                                  if (await confirm(
-                                    context,
-                                    t('Vider le cache', 'Clear cache'),
-                                    t(
-                                      'Supprimer les fichiers temporaires ?',
-                                      'Remove temporary files?',
-                                    ),
-                                  )) {
-                                    await files.clearCache();
-                                    await preferences.put(
-                                      'cacheChanged',
-                                      DateTime.now().toIso8601String(),
-                                    );
-                                  }
-                                },
-                              ),
-                              ListTile(
-                                title: Text(
-                                  t('Fichiers hors ligne', 'Offline files'),
+                      if (showStorage != null)
+                        ListTile(
+                          title: Text(t('Stockage utilisé', 'Used storage')),
+                          subtitle: Text(
+                            t(
+                              'Utilisation et quota éventuel du compte',
+                              'Account usage and optional quota',
+                            ),
+                          ),
+                          trailing: const Icon(
+                            LucideIcons.chevronRight,
+                            size: 18,
+                          ),
+                          onTap: showStorage,
+                        ),
+                      if (files != null)
+                        FutureBuilder(
+                          future: Future.wait([
+                            files.size(),
+                            files.size(pinned: true),
+                          ]),
+                          builder: (context, snapshot) {
+                            final values = snapshot.data;
+                            return Column(
+                              children: [
+                                ListTile(
+                                  title: Text(t('Cache', 'Cache')),
+                                  trailing: values == null
+                                      ? null
+                                      : Text(units(context, values[0])),
+                                  onTap: () async {
+                                    if (await confirm(
+                                      context,
+                                      t('Vider le cache', 'Clear cache'),
+                                      t(
+                                        'Supprimer les fichiers temporaires ?',
+                                        'Remove temporary files?',
+                                      ),
+                                    )) {
+                                      await files.clearCache();
+                                      await preferences.put(
+                                        'cacheChanged',
+                                        DateTime.now().toIso8601String(),
+                                      );
+                                    }
+                                  },
                                 ),
-                                trailing: values == null
-                                    ? null
-                                    : Text(units(context, values[1])),
-                              ),
-                            ],
-                          );
-                        },
-                      ),
+                                ListTile(
+                                  title: Text(
+                                    t('Fichiers hors ligne', 'Offline files'),
+                                  ),
+                                  trailing: values == null
+                                      ? null
+                                      : Text(units(context, values[1])),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
                     ]),
                   group(t('Comptes et sécurité', 'Accounts and security'), [
-                    ListTile(
-                      title: Text(t('Comptes', 'Accounts')),
-                      onTap: accounts,
-                      trailing: const Icon(LucideIcons.chevronRight, size: 18),
-                    ),
+                    ...accountItems,
+                    if (addAccount != null)
+                      ListTile(
+                        title: Text(
+                          t('Ajouter une instance', 'Add an instance'),
+                        ),
+                        trailing: const Icon(LucideIcons.plus, size: 18),
+                        onTap: addAccount,
+                      ),
+                    if (reconnectAccount != null)
+                      ListTile(
+                        title: Text(
+                          t('Reconnecter ce compte', 'Reconnect this account'),
+                        ),
+                        trailing: const Icon(LucideIcons.logIn, size: 18),
+                        onTap: reconnectAccount,
+                      ),
                     toggle(
                       'lock',
                       t('Verrouillage de l’application', 'App lock'),
@@ -361,6 +405,22 @@ class SettingsPage extends StatelessWidget {
                           '60': t('Après 1 minute', 'After 1 minute'),
                           '300': t('Après 5 minutes', 'After 5 minutes'),
                         },
+                      ),
+                    if (removeAccount != null)
+                      ListTile(
+                        title: Text(
+                          t(
+                            'Déconnecter et supprimer le compte',
+                            'Sign out and remove account',
+                          ),
+                          style: TextStyle(color: Palette.of(context).danger),
+                        ),
+                        trailing: Icon(
+                          LucideIcons.logOut,
+                          size: 18,
+                          color: Palette.of(context).danger,
+                        ),
+                        onTap: removeAccount,
                       ),
                   ]),
                   group(t('À propos', 'About'), [
@@ -431,16 +491,31 @@ class AssociationPage extends StatelessWidget {
         'internal',
         LucideIcons.bookOpen,
         tr(context, 'Lecteur Folira', 'Folira reader'),
+        detail: tr(
+          context,
+          'Ouvrir directement dans Folira.',
+          'Open directly in Folira.',
+        ),
       ),
       SheetAction(
         'system',
         LucideIcons.smartphone,
-        tr(context, 'Application système', 'System default'),
+        tr(context, 'Application par défaut', 'Default app'),
+        detail: tr(
+          context,
+          'Utiliser l’application par défaut d’Android.',
+          'Use the Android default app.',
+        ),
       ),
       SheetAction(
         'choose',
         LucideIcons.list,
         tr(context, 'Demander à chaque fois', 'Ask every time'),
+        detail: tr(
+          context,
+          'Afficher le sélecteur Android à chaque ouverture.',
+          'Show the Android app chooser every time.',
+        ),
       ),
       for (final app in apps)
         SheetAction('app:${app['id']}', LucideIcons.externalLink, app['name']!),

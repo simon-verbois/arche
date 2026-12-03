@@ -7,6 +7,7 @@ import 'package:archive/archive_io.dart';
 import 'package:exif/exif.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:highlight/highlight.dart' as syntax;
 import 'package:highlight/languages/all.dart' show allLanguages;
@@ -440,6 +441,15 @@ class _ReaderPageState extends State<ReaderPage> {
 
   String t(String fr, String en) => tr(context, fr, en);
 
+  void _showChrome(bool visible) {
+    setState(() => _chrome = visible);
+    unawaited(
+      SystemChrome.setEnabledSystemUIMode(
+        visible ? SystemUiMode.edgeToEdge : SystemUiMode.immersiveSticky,
+      ),
+    );
+  }
+
   void _navigatePhoto(int delta) {
     final index = _photos.indexWhere((file) => file.key == _file.key);
     final next = index + delta;
@@ -454,6 +464,9 @@ class _ReaderPageState extends State<ReaderPage> {
 
   @override
   void dispose() {
+    if (!_chrome) {
+      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+    }
     _zoom.dispose();
     super.dispose();
   }
@@ -670,24 +683,22 @@ class _ReaderPageState extends State<ReaderPage> {
               }
             },
             child: GestureDetector(
-              onTap: () => setState(() => _chrome = !_chrome),
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Center(
-                  child: InteractiveViewer(
-                    key: ValueKey(_file.key),
-                    transformationController: _zoom,
-                    minScale: 1,
-                    maxScale: 6,
-                    panEnabled: true,
-                    child: RotatedBox(
-                      quarterTurns: _rotation,
-                      child: Image.file(
-                        file,
-                        fit: BoxFit.contain,
-                        errorBuilder: (_, _, _) => EmptyNotice(
-                          t('Image indisponible', 'Image unavailable'),
-                        ),
+              onTap: () => _showChrome(!_chrome),
+              child: SizedBox.expand(
+                child: InteractiveViewer(
+                  key: ValueKey(_file.key),
+                  transformationController: _zoom,
+                  alignment: Alignment.center,
+                  minScale: 1,
+                  maxScale: 6,
+                  panEnabled: true,
+                  child: RotatedBox(
+                    quarterTurns: _rotation,
+                    child: Image.file(
+                      file,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, _, _) => EmptyNotice(
+                        t('Image indisponible', 'Image unavailable'),
                       ),
                     ),
                   ),
@@ -798,6 +809,12 @@ class _ReaderPageState extends State<ReaderPage> {
                 ],
               ),
               actions: [
+                if (!_isVideo && !_isAudio)
+                  FoliraIconButton(
+                    onPressed: () => _showChrome(false),
+                    tooltip: t('Plein écran', 'Full screen'),
+                    icon: LucideIcons.maximize,
+                  ),
                 Padding(
                   padding: const EdgeInsets.only(right: 10),
                   child: FoliraIconButton(
@@ -811,42 +828,62 @@ class _ReaderPageState extends State<ReaderPage> {
           : null,
       body: SafeArea(
         top: !_chrome,
-        child: _isAudio
-            ? _AudioReader(
-                file: _file,
-                siblings: widget.siblings,
-                storage: widget.storage,
-              )
-            : _isVideo
-            ? _VideoReader(
-                file: _file,
-                storage: widget.storage,
-                subtitles: widget.siblings,
-                positionKey: _positionKey,
-                preferences: widget.preferences,
-              )
-            : FutureBuilder(
-                future: _document,
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState != ConnectionState.done) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  if (snapshot.hasError) {
-                    return EmptyNotice(
-                      t(
-                        'Impossible d’ouvrir le fichier',
-                        'Could not open file',
-                      ),
-                      action: TextButton(
-                        onPressed: () =>
-                            setState(() => _document = _readerFile()),
-                        child: Text(t('Réessayer', 'Retry')),
-                      ),
-                    );
-                  }
-                  return _body(snapshot.data!);
-                },
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            _isAudio
+                ? _AudioReader(
+                    file: _file,
+                    siblings: widget.siblings,
+                    storage: widget.storage,
+                  )
+                : _isVideo
+                ? _VideoReader(
+                    file: _file,
+                    storage: widget.storage,
+                    subtitles: widget.siblings,
+                    positionKey: _positionKey,
+                    preferences: widget.preferences,
+                  )
+                : FutureBuilder(
+                    future: _document,
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState != ConnectionState.done) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      if (snapshot.hasError) {
+                        return EmptyNotice(
+                          t(
+                            'Impossible d’ouvrir le fichier',
+                            'Could not open file',
+                          ),
+                          action: TextButton(
+                            onPressed: () =>
+                                setState(() => _document = _readerFile()),
+                            child: Text(t('Réessayer', 'Retry')),
+                          ),
+                        );
+                      }
+                      return _body(snapshot.data!);
+                    },
+                  ),
+            if (!_chrome)
+              Positioned(
+                top: 8,
+                right: 8,
+                child: Material(
+                  color: p.surface.withValues(alpha: .9),
+                  elevation: 2,
+                  shape: const CircleBorder(),
+                  child: FoliraIconButton(
+                    onPressed: () => _showChrome(true),
+                    tooltip: t('Quitter le plein écran', 'Exit full screen'),
+                    icon: LucideIcons.minimize,
+                  ),
+                ),
               ),
+          ],
+        ),
       ),
     );
   }
