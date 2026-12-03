@@ -34,7 +34,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(tester.getSize(find.byType(PageHead)), Size(width - 38, 40));
+      expect(tester.getSize(find.byType(PageHead)), Size(width - 38, 44));
       expect(
         MediaQuery.widthOf(tester.element(find.byType(PageFilters))),
         width,
@@ -96,8 +96,26 @@ void main() {
         ),
       ),
     );
-    expect(tester.getSize(find.byType(ToolGroup)), const Size(116, 40));
+    expect(tester.getSize(find.byType(ToolGroup)), const Size(120, 44));
     expect(find.byType(FoliraIconButton), findsNWidgets(3));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('panels have square corners by default', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: const Palette(false).theme(),
+        home: const Scaffold(
+          body: Panel(child: SizedBox(width: 80, height: 40)),
+        ),
+      ),
+    );
+
+    final material = tester.widget<Material>(
+      find.descendant(of: find.byType(Panel), matching: find.byType(Material)),
+    );
+    final shape = material.shape! as RoundedRectangleBorder;
+    expect(shape.borderRadius, BorderRadius.zero);
     expect(tester.takeException(), isNull);
   });
 }

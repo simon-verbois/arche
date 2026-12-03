@@ -37,11 +37,13 @@ class SharesPanel extends StatefulWidget {
     required this.open,
     required this.errorText,
     required this.filter,
+    required this.showHidden,
   });
   final OpenCloud cloud;
   final Future<void> Function(CloudFile) open;
   final String Function(Object) errorText;
   final int filter;
+  final bool showHidden;
   @override
   State<SharesPanel> createState() => _SharesPanelState();
 }
@@ -224,7 +226,9 @@ class _SharesPanelState extends State<SharesPanel> {
                 continue;
               }
               final file = _file(item, received);
-              if (file != null) items.add((item, file, received));
+              if (file != null && (widget.showHidden || !file.hidden)) {
+                items.add((item, file, received));
+              }
             }
             if (items.isEmpty) {
               return Panel(

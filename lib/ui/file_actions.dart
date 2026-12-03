@@ -401,6 +401,7 @@ extension _FileActions on _HomeState {
         store: store,
         spaces: spaces,
         exclude: exclude,
+        showHidden: _prefs.enabled('hidden'),
         errorText: _message,
       ),
     ),
@@ -570,6 +571,7 @@ extension _FileActions on _HomeState {
       },
       pageBuilder: (context, _, _) => _SearchOverlay(
         cloud: cloud,
+        showHidden: _prefs.enabled('hidden'),
         errorText: _message,
         tile: (file, open) =>
             _entry(file, grid: false, search: true, open: open),
@@ -603,10 +605,12 @@ extension _FileActions on _HomeState {
 class _SearchOverlay extends StatefulWidget {
   const _SearchOverlay({
     required this.cloud,
+    required this.showHidden,
     required this.errorText,
     required this.tile,
   });
   final OpenCloud cloud;
+  final bool showHidden;
   final String Function(Object) errorText;
   final Widget Function(CloudFile, VoidCallback) tile;
   @override
@@ -619,6 +623,7 @@ class _SearchOverlayState extends State<_SearchOverlay> {
   CancelToken? _cancel;
   List<CloudFile> _results = [];
   int _total = 0;
+  int _offset = 0, _serverTotal = 0, _hiddenResults = 0;
   Object? _error;
   bool _pending = false;
 
@@ -636,6 +641,9 @@ class _SearchOverlayState extends State<_SearchOverlay> {
     setState(() {
       _error = null;
       _total = 0;
+      _offset = 0;
+      _serverTotal = 0;
+      _hiddenResults = 0;
       _results = [];
       _pending = value.trim().isNotEmpty;
     });
@@ -652,13 +660,23 @@ class _SearchOverlayState extends State<_SearchOverlay> {
     try {
       final result = await widget.cloud.search(
         query,
-        offset: _results.length,
+        offset: _offset,
         cancel: token,
       );
       if (!mounted || token.isCancelled) return;
+      final visible = visibleCloudFiles(
+        result.files,
+        widget.showHidden,
+      ).toList();
       setState(() {
-        _results = [..._results, ...result.files];
-        _total = result.files.isEmpty ? _results.length : result.total;
+        _results = [..._results, ...visible];
+        _offset += result.files.length;
+        _hiddenResults += result.files.length - visible.length;
+        _serverTotal = result.files.isEmpty ? _offset : result.total;
+        final displayedTotal = _serverTotal - _hiddenResults;
+        _total = widget.showHidden || displayedTotal < 0
+            ? _serverTotal
+            : displayedTotal;
       });
     } catch (error) {
       if (mounted && !token.isCancelled) setState(() => _error = error);
@@ -811,6 +829,12 @@ class _SearchOverlayState extends State<_SearchOverlay> {
           'Aucun résultat pour cette recherche.',
           'No results for this search.',
         ),
+        action: _offset < _serverTotal
+            ? TextButton(
+                onPressed: _load,
+                child: Text(tr(context, 'Afficher la suite', 'Show more')),
+              )
+            : null,
       );
     }
     return ListView.builder(
@@ -837,7 +861,7 @@ class _SearchOverlayState extends State<_SearchOverlay> {
           );
         }
         if (index == _results.length + 1) {
-          return _results.length < _total
+          return _offset < _serverTotal
               ? TextButton(
                   onPressed: _pending ? null : _load,
                   child: Text(tr(context, 'Afficher la suite', 'Show more')),
@@ -880,11 +904,13 @@ class DestinationPage extends StatefulWidget {
     required this.store,
     required this.spaces,
     required this.exclude,
+    required this.showHidden,
     required this.errorText,
   });
   final AccountStorage store;
   final List<Space> spaces;
   final List<CloudFile> exclude;
+  final bool showHidden;
   final String Function(Object) errorText;
   @override
   State<DestinationPage> createState() => _DestinationPageState();
@@ -955,19 +981,23 @@ class _DestinationPageState extends State<DestinationPage> {
               ],
             );
           }
-          final folders = (data?.files ?? const <CloudFile>[])
-              .where(
-                (file) =>
-                    file.folder &&
-                    !widget.exclude.any(
-                      (item) =>
-                          item.key == file.key ||
-                          file.uri.path.startsWith(
-                            '${OpenCloud.pathKey(item.uri)}/',
-                          ),
-                    ),
-              )
-              .toList();
+          final folders =
+              visibleCloudFiles(
+                    data?.files ?? const <CloudFile>[],
+                    widget.showHidden,
+                  )
+                  .where(
+                    (file) =>
+                        file.folder &&
+                        !widget.exclude.any(
+                          (item) =>
+                              item.key == file.key ||
+                              file.uri.path.startsWith(
+                                '${OpenCloud.pathKey(item.uri)}/',
+                              ),
+                        ),
+                  )
+                  .toList();
           return Column(
             children: [
               Expanded(

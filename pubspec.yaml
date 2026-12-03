@@ -1,7 +1,7 @@
 name: folira
 description: Client mobile indépendant pour OpenCloud.
 publish_to: none
-version: 2026.49.3+2026490003
+version: 2026.49.5+2026490005
 
 environment:
   sdk: ^3.13.5
@@ -48,4 +48,5 @@ flutter:
         - asset: assets/fonts/Inter.ttf
   assets:
     - VERSION
+    - CHANGELOG.md
     - assets/fonts/OFL.txt

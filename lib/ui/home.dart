@@ -585,7 +585,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         : _favoriteFilter == 1
         ? store?.offline.values ?? const <CloudFile>[]
         : store?.favorites.values ?? const <CloudFile>[];
-    final files = values.toList();
+    final files = visibleCloudFiles(values, _prefs.enabled('hidden')).toList();
     final order = _prefs.value('sort', 'name');
     final minus = _prefs.enabled('descending') ? -1 : 1;
     files.sort((a, b) {
@@ -622,12 +622,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         tooltip: t('Comptes', 'Accounts'),
         onPressed: _accounts,
         padding: EdgeInsets.zero,
-        constraints: const BoxConstraints.tightFor(width: 39, height: 39),
+        constraints: const BoxConstraints.tightFor(width: 32, height: 32),
         icon: Stack(
           clipBehavior: Clip.none,
           children: [
             CircleAvatar(
-              radius: 19.5,
+              radius: 16,
               backgroundColor: const Color(0xffc9e6d5),
               foregroundColor: const Color(0xff16543d),
               child: FutureBuilder<Uint8List>(
@@ -637,8 +637,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     return ClipOval(
                       child: Image.memory(
                         snapshot.data!,
-                        height: 39,
-                        width: 39,
+                        height: 32,
+                        width: 32,
                         fit: BoxFit.cover,
                         errorBuilder: (_, _, _) =>
                             const Icon(LucideIcons.user, size: 18),
@@ -667,8 +667,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 bottom: 0,
                 right: -1,
                 child: Container(
-                  width: 11,
-                  height: 11,
+                  width: 9,
+                  height: 9,
                   decoration: BoxDecoration(
                     border: Border.all(color: p.bg, width: 2),
                     shape: BoxShape.circle,
@@ -700,19 +700,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               height: 76,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 440),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        for (final tab in TabPage.values.where(
-                          (tab) => tab != TabPage.spaces || _spacesTab,
-                        ))
-                          Expanded(child: _navButton(tab)),
-                      ],
-                    ),
-                  ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    for (final tab in TabPage.values.where(
+                      (tab) => tab != TabPage.spaces || _spacesTab,
+                    ))
+                      Expanded(child: _navButton(tab)),
+                  ],
                 ),
               ),
             ),
@@ -1136,7 +1131,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         SliverGrid.builder(
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: 2,
-            mainAxisExtent: 136,
+            mainAxisExtent: 144,
             mainAxisSpacing: 10,
             crossAxisSpacing: 10,
           ),
@@ -1149,21 +1144,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           itemCount: files.length,
           itemBuilder: (context, index) {
             final first = index == 0;
-            final last = index == files.length - 1;
             final side = BorderSide(color: p.line);
             return Container(
-              clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.vertical(
-                  top: Radius.circular(first ? 15 : 0),
-                  bottom: Radius.circular(last ? 15 : 0),
-                ),
                 color: p.surface,
                 border: Border(
                   top: first ? side : BorderSide.none,
                   bottom: side,
-                  left: side,
-                  right: side,
                 ),
               ),
               child: _entry(files[index], grid: false),
@@ -1551,12 +1538,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: _toolbar(),
-            ),
-          ),
           if (_loading)
             const SliverToBoxAdapter(
               child: LinearProgressIndicator(minHeight: 2),
@@ -1586,6 +1567,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 open: (file) => _open(file),
                 errorText: _message,
                 filter: _shareFilter,
+                showHidden: _prefs.enabled('hidden'),
               ),
             )
           else if (_tab == TabPage.transfers) ...[
@@ -1665,8 +1647,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 padding: const EdgeInsets.only(right: 4),
                 child: Transform.translate(
                   offset: const Offset(0, 3),
-                  child: Column(
+                  child: Row(
                     mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       Tooltip(
                         message: t('Rechercher', 'Search'),
@@ -1692,7 +1675,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         ),
                       ),
                       if (_canAdd) ...[
-                        const SizedBox(height: 12),
+                        const SizedBox(width: 12),
                         Tooltip(
                           message: t('Ajouter', 'Add'),
                           child: Material(
@@ -1724,55 +1707,51 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               ),
         body: SafeArea(
           bottom: false,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 19),
-                child: Column(
-                  children: [
-                    SizedBox(
-                      height: 71,
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 20, bottom: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                height: 60,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
                         child: Row(
                           children: [
-                            Expanded(
-                              child: Row(
-                                children: [
-                                  if ((_tab == TabPage.files ||
-                                          _tab == TabPage.spaces) &&
-                                      _inside) ...[
-                                    Transform.translate(
-                                      offset: const Offset(-8, 0),
-                                      child: FoliraIconButton(
-                                        icon: LucideIcons.arrowLeft,
-                                        tooltip: t('Retour', 'Back'),
-                                        iconSize: 24,
-                                        onPressed: _back,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                  ],
-                                  const Wordmark(),
-                                ],
+                            if ((_tab == TabPage.files ||
+                                    _tab == TabPage.spaces) &&
+                                _inside) ...[
+                              Transform.translate(
+                                offset: const Offset(-8, 0),
+                                child: FoliraIconButton(
+                                  icon: LucideIcons.arrowLeft,
+                                  tooltip: t('Retour', 'Back'),
+                                  iconSize: 24,
+                                  onPressed: _back,
+                                ),
                               ),
-                            ),
-                            _avatarButton(),
+                              const SizedBox(width: 10),
+                            ],
+                            const Wordmark(),
                           ],
                         ),
                       ),
-                    ),
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 16),
-                        child: _body(),
-                      ),
-                    ),
-                  ],
+                      _avatarButton(),
+                    ],
+                  ),
                 ),
               ),
-            ),
+              ColoredBox(
+                color: p.bg,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                  child: _toolbar(),
+                ),
+              ),
+              Expanded(child: _body()),
+            ],
           ),
         ),
       ),

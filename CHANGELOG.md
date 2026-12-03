@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [2026.49.5] - 2026-12-03
+
+### Fixed
+
+- Prevent the release APK asset check from stopping the archive listing before it finishes.
+
+## [2026.49.4] - 2026-12-03
+
+### Added
+
+- Bundle the changelog in the application and display it in About above the OpenCloud link.
+- Hide dotfiles by default, with an optional setting to show them across file views and search.
+- Add the original folder-and-leaf branding to Android and iOS launcher icons, including Android adaptive icons.
+
+### Changed
+
+- Keep main-page titles and filters visible during scrolling and use full-width, square file panels.
+- Place Search beside Add, reduce and align the profile avatar, and refine filter backgrounds.
+
 ## [2026.49.3] - 2026-12-03
 
 ### Changed

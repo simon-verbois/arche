@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../cloud/opencloud.dart';
 import '../cloud/storage.dart';
 import '../platform.dart';
+import 'changelog.dart';
 import 'style.dart';
 
 class Preferences extends ChangeNotifier {
@@ -220,6 +221,10 @@ class SettingsPage extends StatelessWidget {
                       fallback: true,
                     ),
                     toggle(
+                      'hidden',
+                      t('Afficher les fichiers cachés', 'Show hidden files'),
+                    ),
+                    toggle(
                       'readme',
                       t('Afficher le README', 'Display README'),
                       fallback: true,
@@ -372,6 +377,22 @@ class SettingsPage extends StatelessWidget {
                           applicationVersion: snapshot.data,
                         ),
                         trailing: Text(t('Licences', 'Licenses')),
+                      ),
+                    ),
+                    ListTile(
+                      title: const Text('Changelog'),
+                      subtitle: Text(
+                        t(
+                          'Nouveautés et historique des versions',
+                          'What’s new and release history',
+                        ),
+                      ),
+                      trailing: const Icon(LucideIcons.chevronRight, size: 18),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => const ChangelogPage(),
+                        ),
                       ),
                     ),
                     ListTile(

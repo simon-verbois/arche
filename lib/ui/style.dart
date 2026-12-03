@@ -254,7 +254,7 @@ class TypeIcon extends StatelessWidget {
 }
 
 class Panel extends StatelessWidget {
-  const Panel({super.key, required this.child, this.radius = 15});
+  const Panel({super.key, required this.child, this.radius = 0});
   final Widget child;
   final double radius;
   @override
@@ -339,12 +339,12 @@ class ToolGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     return Container(
-      height: 40,
-      padding: const EdgeInsets.all(3),
+      height: 44,
+      padding: const EdgeInsets.all(5),
       decoration: BoxDecoration(
         color: p.surface,
         border: Border.all(color: p.line),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -366,7 +366,7 @@ class PageHead extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    height: 40,
+    height: 44,
     child: Row(
       children: [
         Expanded(
@@ -411,7 +411,7 @@ class ChipStrip extends StatelessWidget {
     final horizontal = compact ? (narrow ? 6.0 : 8.0) : 14.0;
     final fontSize = compact ? (narrow ? 10.5 : 11.0) : 12.0;
     return SizedBox(
-      height: compact ? 40 : 48,
+      height: compact ? 44 : 48,
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         padding: EdgeInsets.zero,
@@ -449,7 +449,7 @@ class ChipStrip extends StatelessWidget {
           borderRadius: BorderRadius.circular(999),
           child: AnimatedContainer(
             duration: duration,
-            height: compact ? 30 : 36,
+            height: compact ? 34 : 36,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: active ? p.soft : p.surface,
@@ -498,7 +498,7 @@ class PageFilters extends StatelessWidget {
     final p = Palette.of(context);
     return Container(
       width: 128,
-      height: 34,
+      height: 38,
       padding: const EdgeInsets.symmetric(horizontal: 8),
       decoration: BoxDecoration(
         color: p.surface,

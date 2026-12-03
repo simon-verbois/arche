@@ -63,6 +63,7 @@ class CloudFile {
   String get contentType =>
       mime ?? lookupMimeType(name) ?? 'application/octet-stream';
   String get key => id.isNotEmpty ? id : uri.path;
+  bool get hidden => name.startsWith('.');
   bool allows(String permission) => permissions?.contains(permission) ?? false;
   bool get downloadable => !folder && !allows('X');
 
@@ -83,6 +84,11 @@ class CloudFile {
     'mime': mime,
   };
 }
+
+Iterable<CloudFile> visibleCloudFiles(
+  Iterable<CloudFile> files,
+  bool showHidden,
+) => showHidden ? files : files.where((file) => !file.hidden);
 
 class Space {
   Space(this.data, Uri server)
