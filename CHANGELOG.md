@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [2026.49.3] - 2026-12-03
+
+### Changed
+
+- Align the complete interface with the v17 mobile prototype, including navigation, file layouts, filters, search, account menus, bottom sheets and readers.
+- Match the prototype's compact-width geometry, controls, animations, French date labels and file metadata while preserving OpenCloud functionality.
+
 ## [2026.49.2] - 2026-12-03
 
 ### Fixed

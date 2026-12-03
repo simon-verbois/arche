@@ -36,16 +36,17 @@ class SharesPanel extends StatefulWidget {
     required this.cloud,
     required this.open,
     required this.errorText,
+    required this.filter,
   });
   final OpenCloud cloud;
   final Future<void> Function(CloudFile) open;
   final String Function(Object) errorText;
+  final int filter;
   @override
   State<SharesPanel> createState() => _SharesPanelState();
 }
 
 class _SharesPanelState extends State<SharesPanel> {
-  int filter = 0;
   late Future<List<(Json, bool)>> shares = _load();
 
   Future<List<(Json, bool)>> _load() async {
@@ -143,23 +144,59 @@ class _SharesPanelState extends State<SharesPanel> {
     }
   }
 
+  String _detail(Json item, bool received) {
+    final permissions = _permissions(item);
+    if (permissions.isEmpty) {
+      return received
+          ? tr(context, 'Reçu', 'Received')
+          : tr(context, 'Envoyé', 'Sent');
+    }
+    return permissions
+        .map((permission) {
+          final roles = (permission['roles'] as List? ?? [])
+              .whereType<String>()
+              .join(' · ');
+          return [
+            permissionName(context, permission),
+            if (roles.isNotEmpty) roles,
+          ].join(' · ');
+        })
+        .join(' · ');
+  }
+
+  Widget _shareRow(Json item, CloudFile file, bool received, bool divider) {
+    final p = Palette.of(context);
+    return Container(
+      decoration: BoxDecoration(
+        border: divider ? Border(bottom: BorderSide(color: p.line)) : null,
+      ),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+        leading: TypeIcon(file),
+        title: Text(
+          file.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+        subtitle: Text(
+          _detail(item, received),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: p.muted, fontSize: 11.5),
+        ),
+        trailing: Icon(LucideIcons.ellipsisVertical, size: 21, color: p.muted),
+        onTap: () => _openShare(item, file, received),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     String t(String fr, String en) => tr(context, fr, en);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ChipStrip(
-          [
-            t('Tous', 'All'),
-            t('Reçus', 'Received'),
-            t('Envoyés', 'Sent'),
-            t('Liens', 'Links'),
-          ],
-          filter,
-          (index) => setState(() => filter = index),
-        ),
-        const SizedBox(height: 8),
         FutureBuilder(
           future: shares,
           builder: (context, snapshot) {
@@ -178,9 +215,9 @@ class _SharesPanelState extends State<SharesPanel> {
             final items = <(Json, CloudFile, bool)>[];
             for (final (item, received)
                 in snapshot.data ?? const <(Json, bool)>[]) {
-              if (filter == 1 && !received ||
-                  filter == 2 && received ||
-                  filter == 3 &&
+              if (widget.filter == 1 && !received ||
+                  widget.filter == 2 && received ||
+                  widget.filter == 3 &&
                       (received ||
                           !_permissions(item)
                               .any((p) => shareUrl(p) != null))) {
@@ -190,23 +227,19 @@ class _SharesPanelState extends State<SharesPanel> {
               if (file != null) items.add((item, file, received));
             }
             if (items.isEmpty) {
-              return EmptyNotice(
-                t('Aucun partage', 'No shares'),
-                icon: LucideIcons.share2,
+              return Panel(
+                child: EmptyNotice(t('Aucun partage.', 'No shares.')),
               );
             }
             return Panel(
               child: Column(
                 children: [
-                  for (final (item, file, received) in items)
-                    ListTile(
-                      leading: TypeIcon(file),
-                      title: Text(file.name),
-                      subtitle: Text(
-                        received ? t('Reçu', 'Received') : t('Envoyé', 'Sent'),
-                      ),
-                      trailing: const Icon(LucideIcons.ellipsis, size: 20),
-                      onTap: () => _openShare(item, file, received),
+                  for (var index = 0; index < items.length; index++)
+                    _shareRow(
+                      items[index].$1,
+                      items[index].$2,
+                      items[index].$3,
+                      index < items.length - 1,
                     ),
                 ],
               ),

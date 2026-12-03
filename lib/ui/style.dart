@@ -14,7 +14,7 @@ class Palette {
   Color get bg => dark ? const Color(0xff161e1c) : const Color(0xfff7f8fa);
   Color get surface => dark ? const Color(0xff202b27) : Colors.white;
   Color get ink => dark ? const Color(0xffeef5f0) : const Color(0xff17231f);
-  Color get muted => dark ? const Color(0xffa4b2aa) : const Color(0xff5d6b66);
+  Color get muted => dark ? const Color(0xffa4b2aa) : const Color(0xff75817d);
   Color get line => dark ? const Color(0xff35443d) : const Color(0xffe4e9e6);
   Color get accent => dark ? const Color(0xff9ee1bb) : const Color(0xff17694f);
   Color get onAccent => dark ? const Color(0xff17231f) : Colors.white;
@@ -42,15 +42,28 @@ class Palette {
       fontFamily: 'Inter',
       scaffoldBackgroundColor: bg,
       dividerColor: line,
+      splashColor: soft.withValues(alpha: .45),
+      highlightColor: soft.withValues(alpha: .35),
+      hoverColor: soft,
       appBarTheme: AppBarTheme(
         backgroundColor: bg,
         foregroundColor: ink,
         surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        centerTitle: false,
+        titleTextStyle: TextStyle(
+          color: ink,
+          fontFamily: 'Inter',
+          fontSize: 20,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -.4,
+        ),
       ),
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: surface,
         surfaceTintColor: Colors.transparent,
         dragHandleColor: line,
+        modalElevation: 12,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
@@ -58,21 +71,45 @@ class Palette {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: bg,
+        isDense: true,
+        contentPadding: const EdgeInsets.all(12),
+        labelStyle: TextStyle(color: muted, fontSize: 12),
+        hintStyle: TextStyle(color: muted),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(10),
           borderSide: BorderSide(color: line),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(10),
           borderSide: BorderSide(color: line),
         ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: accent, width: 2),
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: ink,
+        contentTextStyle: TextStyle(color: surface, fontSize: 13),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      listTileTheme: ListTileThemeData(
+        iconColor: muted,
+        textColor: ink,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+        minTileHeight: 65,
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: accent,
+        linearTrackColor: line,
       ),
     );
   }
 }
 
 class Wordmark extends StatelessWidget {
-  const Wordmark({super.key, this.size = 26});
+  const Wordmark({super.key, this.size = 24});
   final double size;
   @override
   Widget build(BuildContext context) => Text.rich(
@@ -88,9 +125,9 @@ class Wordmark extends StatelessWidget {
     semanticsLabel: 'Folira',
     style: TextStyle(
       fontSize: size,
-      height: 1.05,
+      height: 1,
       fontWeight: FontWeight.w800,
-      letterSpacing: -size * .055,
+      letterSpacing: -size * .05625,
       color: Palette.of(context).ink,
     ),
   );
@@ -110,8 +147,34 @@ String units(BuildContext context, int bytes) {
   return '${f ? value.replaceAll('.', ',') : value} ${f ? labels[unit] : english[unit]}';
 }
 
-String dateLabel(BuildContext context, DateTime date) =>
-    MaterialLocalizations.of(context).formatShortDate(date.toLocal());
+String dateLabel(BuildContext context, DateTime date) {
+  final local = date.toLocal();
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(local.year, local.month, local.day);
+  if (day == today) return tr(context, 'Aujourd’hui', 'Today');
+  if (day == today.subtract(const Duration(days: 1))) {
+    return tr(context, 'Hier', 'Yesterday');
+  }
+  if (Localizations.localeOf(context).languageCode != 'fr') {
+    return MaterialLocalizations.of(context).formatShortDate(local);
+  }
+  const months = [
+    'janv.',
+    'févr.',
+    'mars',
+    'avr.',
+    'mai',
+    'juin',
+    'juil.',
+    'août',
+    'sept.',
+    'oct.',
+    'nov.',
+    'déc.',
+  ];
+  return '${local.day} ${months[local.month - 1]}';
+}
 
 String fileMeta(BuildContext context, CloudFile file) => [
   if (file.folder && file.count != null)
@@ -138,37 +201,37 @@ class TypeIcon extends StatelessWidget {
       (_, 'pdf') => (
         LucideIcons.fileText,
         const Color(0xfffae4e2),
-        const Color(0xffa34240),
+        const Color(0xffb24c49),
       ),
       (_, 'md' || 'markdown') => (
         LucideIcons.fileText,
         const Color(0xffe9e6f4),
-        const Color(0xff69558f),
+        const Color(0xff7663a5),
       ),
       (_, 'zip' || '7z' || 'tar' || 'gz') => (
-        LucideIcons.archive,
+        LucideIcons.fileArchive,
         const Color(0xfff5ebd7),
-        const Color(0xff806018),
+        const Color(0xff987327),
       ),
       _ when type.startsWith('image/') => (
         LucideIcons.image,
         const Color(0xffe3e9fa),
-        const Color(0xff495d9f),
+        const Color(0xff576bb7),
       ),
       _ when type.startsWith('video/') => (
         LucideIcons.video,
         const Color(0xfff5e3ef),
-        const Color(0xff934674),
+        const Color(0xffa64e88),
       ),
       _ when type.startsWith('audio/') => (
         LucideIcons.music,
         const Color(0xfff5e3ef),
-        const Color(0xff934674),
+        const Color(0xffa64e88),
       ),
       _ => (
         LucideIcons.fileText,
         const Color(0xffe5eefa),
-        const Color(0xff366895),
+        const Color(0xff4076ac),
       ),
     };
     return Container(
@@ -182,9 +245,7 @@ class TypeIcon extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          Center(
-            child: Icon(icon, size: expand ? 26 : 20, color: ink),
-          ),
+          Center(child: Icon(icon, size: 21, color: ink)),
           ?image,
         ],
       ),
@@ -193,8 +254,9 @@ class TypeIcon extends StatelessWidget {
 }
 
 class Panel extends StatelessWidget {
-  const Panel({super.key, required this.child});
+  const Panel({super.key, required this.child, this.radius = 15});
   final Widget child;
+  final double radius;
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
@@ -203,64 +265,336 @@ class Panel extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         side: BorderSide(color: p.line),
-        borderRadius: BorderRadius.circular(15),
+        borderRadius: BorderRadius.circular(radius),
       ),
       child: child,
     );
   }
 }
 
+class FoliraIconButton extends StatelessWidget {
+  const FoliraIconButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.active = false,
+    this.width = 38,
+    this.height = 38,
+    this.iconSize = 21,
+    this.radius = 11,
+  });
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final bool active;
+  final double width, height, iconSize, radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 160);
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radius),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPressed,
+          hoverColor: p.soft,
+          child: AnimatedContainer(
+            duration: duration,
+            width: width,
+            height: height,
+            decoration: BoxDecoration(
+              color: active ? p.soft : Colors.transparent,
+              borderRadius: BorderRadius.circular(radius),
+            ),
+            child: Icon(
+              icon,
+              size: iconSize,
+              color: onPressed == null
+                  ? p.muted.withValues(alpha: .45)
+                  : active
+                  ? p.accent
+                  : p.muted,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class ToolGroup extends StatelessWidget {
+  const ToolGroup({super.key, required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Container(
+      height: 40,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: p.surface,
+        border: Border.all(color: p.line),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var index = 0; index < children.length; index++) ...[
+            if (index > 0) const SizedBox(width: 6),
+            children[index],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class PageHead extends StatelessWidget {
+  const PageHead(this.title, {super.key, this.controls});
+  final String title;
+  final Widget? controls;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 40,
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 28,
+              height: 1.15,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -1.1,
+            ),
+          ),
+        ),
+        if (controls != null) ...[
+          const SizedBox(width: 8),
+          Transform.translate(offset: const Offset(0, 1), child: controls!),
+        ],
+      ],
+    ),
+  );
+}
+
 class ChipStrip extends StatelessWidget {
-  const ChipStrip(this.labels, this.selected, this.onSelect, {super.key});
+  const ChipStrip(
+    this.labels,
+    this.selected,
+    this.onSelect, {
+    super.key,
+    this.compact = false,
+  });
+  final List<String> labels;
+  final int selected;
+  final ValueChanged<int> onSelect;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final narrow = MediaQuery.widthOf(context) <= 390;
+    final gap = compact ? (narrow ? 4.0 : 5.0) : 8.0;
+    final horizontal = compact ? (narrow ? 6.0 : 8.0) : 14.0;
+    final fontSize = compact ? (narrow ? 10.5 : 11.0) : 12.0;
+    return SizedBox(
+      height: compact ? 40 : 48,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.zero,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var index = 0; index < labels.length; index++) ...[
+              if (index > 0) SizedBox(width: gap),
+              _chip(context, index, horizontal, fontSize),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _chip(
+    BuildContext context,
+    int index,
+    double horizontal,
+    double fontSize,
+  ) {
+    final p = Palette.of(context);
+    final active = selected == index;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 160);
+    return Semantics(
+      selected: active,
+      button: true,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: () => onSelect(index),
+          borderRadius: BorderRadius.circular(999),
+          child: AnimatedContainer(
+            duration: duration,
+            height: compact ? 30 : 36,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: active ? p.soft : p.surface,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: active ? const Color(0xffcfe2d8) : p.line,
+              ),
+              boxShadow: active
+                  ? const [
+                      BoxShadow(
+                        color: Color(0xffd7eadf),
+                        blurStyle: BlurStyle.inner,
+                      ),
+                    ]
+                  : null,
+            ),
+            padding: EdgeInsets.symmetric(horizontal: horizontal),
+            child: AnimatedDefaultTextStyle(
+              duration: duration,
+              style: TextStyle(
+                fontFamily: 'Inter',
+                fontSize: fontSize,
+                fontWeight: FontWeight.w600,
+                color: active ? p.accent : p.ink,
+              ),
+              child: Text(labels[index]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class PageFilters extends StatelessWidget {
+  const PageFilters(this.labels, this.selected, this.onSelect, {super.key});
   final List<String> labels;
   final int selected;
   final ValueChanged<int> onSelect;
 
   @override
   Widget build(BuildContext context) {
+    if (MediaQuery.widthOf(context) > 375) {
+      return ChipStrip(labels, selected, onSelect, compact: true);
+    }
     final p = Palette.of(context);
-    return SizedBox(
-      height: 48,
-      child: ListView.separated(
-        padding: EdgeInsets.zero,
-        scrollDirection: Axis.horizontal,
-        itemCount: labels.length,
-        separatorBuilder: (context, index) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          final active = selected == index;
-          return Semantics(
-            selected: active,
-            button: true,
-            child: InkWell(
-              onTap: () => onSelect(index),
-              borderRadius: BorderRadius.circular(24),
-              child: Center(
-                child: AnimatedContainer(
-                  duration: MediaQuery.disableAnimationsOf(context)
-                      ? Duration.zero
-                      : const Duration(milliseconds: 150),
-                  decoration: BoxDecoration(
-                    color: active ? p.soft : p.surface,
-                    borderRadius: BorderRadius.circular(24),
-                    border: Border.all(color: active ? p.soft : p.line),
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 13,
-                    vertical: 8,
-                  ),
-                  child: Text(
-                    labels[index],
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: active ? p.accent : p.ink,
-                    ),
-                  ),
-                ),
+    return Container(
+      width: 128,
+      height: 34,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: p.surface,
+        border: Border.all(color: p.line),
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<int>(
+          value: selected,
+          isExpanded: true,
+          borderRadius: BorderRadius.circular(11),
+          dropdownColor: p.surface,
+          icon: Icon(LucideIcons.chevronDown, size: 16, color: p.muted),
+          style: TextStyle(
+            color: p.ink,
+            fontFamily: 'Inter',
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+          items: [
+            for (var index = 0; index < labels.length; index++)
+              DropdownMenuItem(value: index, child: Text(labels[index])),
+          ],
+          onChanged: (value) {
+            if (value != null) onSelect(value);
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class SelectionCheck extends StatelessWidget {
+  const SelectionCheck(this.selected, {super.key});
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return AnimatedContainer(
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 160),
+      width: 20,
+      height: 20,
+      decoration: BoxDecoration(
+        color: selected ? p.accent : Colors.transparent,
+        border: selected ? null : Border.all(color: p.muted),
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: selected
+          ? Icon(LucideIcons.check, size: 15, color: p.onAccent)
+          : null,
+    );
+  }
+}
+
+class FoliraSwitch extends StatelessWidget {
+  const FoliraSwitch({super.key, required this.value, required this.onChanged});
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 160);
+    return Semantics(
+      toggled: value,
+      button: true,
+      child: InkWell(
+        onTap: () => onChanged(!value),
+        borderRadius: BorderRadius.circular(20),
+        child: AnimatedContainer(
+          duration: duration,
+          width: 39,
+          height: 23,
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: value ? p.accent : p.line,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: AnimatedAlign(
+            duration: duration,
+            alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+            child: Container(
+              width: 17,
+              height: 17,
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
               ),
             ),
-          );
-        },
+          ),
+        ),
       ),
     );
   }
@@ -281,50 +615,182 @@ class SheetAction<T> {
   final String? detail;
 }
 
+Future<T?> foliraSheet<T>(
+  BuildContext context,
+  String title,
+  Widget Function(BuildContext) body,
+) {
+  final p = Palette.of(context);
+  return showModalBottomSheet<T>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: p.surface,
+    barrierColor: const Color(0x99000000),
+    elevation: 12,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (context) => SafeArea(
+      top: false,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .89,
+        ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 10, 20, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Center(
+                child: Container(
+                  width: 35,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 15),
+                  decoration: BoxDecoration(
+                    color: p.line,
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -.4,
+                        ),
+                      ),
+                    ),
+                    FoliraIconButton(
+                      icon: LucideIcons.x,
+                      tooltip: tr(context, 'Fermer', 'Close'),
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ],
+                ),
+              ),
+              body(context),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class ActionRow extends StatelessWidget {
+  const ActionRow({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.detail,
+    this.danger = false,
+  });
+  final IconData icon;
+  final String label;
+  final String? detail;
+  final VoidCallback onTap;
+  final bool danger;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final color = danger ? p.danger : p.ink;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 13),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: p.line)),
+          ),
+          child: Row(
+            crossAxisAlignment: detail == null
+                ? CrossAxisAlignment.center
+                : CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: EdgeInsets.only(top: detail == null ? 0 : 1),
+                child: Icon(icon, size: 21, color: danger ? p.danger : p.muted),
+              ),
+              const SizedBox(width: 13),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label, style: TextStyle(color: color)),
+                    if (detail != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          detail!,
+                          style: TextStyle(color: p.muted, fontSize: 11.5),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+ButtonStyle sheetPrimaryStyle(BuildContext context) {
+  final p = Palette.of(context);
+  return FilledButton.styleFrom(
+    backgroundColor: p.accent,
+    foregroundColor: p.onAccent,
+    minimumSize: const Size.fromHeight(45),
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    textStyle: const TextStyle(fontWeight: FontWeight.w700),
+  );
+}
+
+ButtonStyle sheetSecondaryStyle(BuildContext context) {
+  final p = Palette.of(context);
+  return OutlinedButton.styleFrom(
+    foregroundColor: p.ink,
+    side: BorderSide(color: p.line),
+    minimumSize: const Size.fromHeight(44),
+    padding: const EdgeInsets.all(12),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+  );
+}
+
 Future<T?> actionSheet<T>(
   BuildContext context,
   String title,
   List<SheetAction<T>> actions,
-) => showModalBottomSheet<T>(
-  context: context,
-  showDragHandle: true,
-  isScrollControlled: true,
-  useSafeArea: true,
-  builder: (context) => SafeArea(
-    child: ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * .76,
-      ),
-      child: ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 8, 8),
-            child: Text(
-              title,
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
-            ),
-          ),
-          for (final action in actions)
-            ListTile(
-              leading: Icon(
-                action.icon,
-                size: 20,
-                color: action.danger ? Palette.of(context).danger : null,
-              ),
-              title: Text(
-                action.label,
-                style: TextStyle(
-                  color: action.danger ? Palette.of(context).danger : null,
-                ),
-              ),
-              subtitle: action.detail == null ? null : Text(action.detail!),
-              onTap: () => Navigator.pop(context, action.value),
-            ),
-        ],
-      ),
-    ),
+) => foliraSheet<T>(
+  context,
+  title,
+  (context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      for (final action in actions)
+        ActionRow(
+          icon: action.icon,
+          label: action.label,
+          detail: action.detail,
+          danger: action.danger,
+          onTap: () => Navigator.pop(context, action.value),
+        ),
+    ],
   ),
 );
 
@@ -333,30 +799,34 @@ Future<String?> askText(
   String title, {
   String initial = '',
   String? label,
+  String? submitLabel,
   bool obscure = false,
   bool allowEmpty = false,
   String? Function(String)? validate,
 }) async {
   final controller = TextEditingController(text: initial);
   final form = GlobalKey<FormState>();
-  final result = await showDialog<String>(
-    context: context,
-    builder: (context) {
-      void submit() {
-        if (form.currentState!.validate()) {
-          Navigator.pop(context, controller.text.trim());
-        }
+  final result = await foliraSheet<String>(context, title, (context) {
+    void submit() {
+      if (form.currentState!.validate()) {
+        Navigator.pop(context, controller.text.trim());
       }
+    }
 
-      return AlertDialog(
-        title: Text(title),
-        content: Form(
-          key: form,
-          child: TextFormField(
+    return Form(
+      key: form,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            label ?? title,
+            style: TextStyle(color: Palette.of(context).muted, fontSize: 12),
+          ),
+          const SizedBox(height: 6),
+          TextFormField(
             controller: controller,
             autofocus: true,
             obscureText: obscure,
-            decoration: InputDecoration(labelText: label ?? title),
             validator: (value) =>
                 validate?.call(value?.trim() ?? '') ??
                 (!allowEmpty && (value?.trim().isEmpty ?? true)
@@ -364,21 +834,17 @@ Future<String?> askText(
                     : null),
             onFieldSubmitted: (_) => submit(),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(tr(context, 'Annuler', 'Cancel')),
-          ),
+          const SizedBox(height: 12),
           FilledButton(
+            style: sheetPrimaryStyle(context),
             onPressed: submit,
-            child: Text(tr(context, 'Valider', 'Confirm')),
+            child: Text(submitLabel ?? tr(context, 'Valider', 'Confirm')),
           ),
         ],
-      );
-    },
-  );
-  // The dialog keeps its children alive during the reverse transition.
+      ),
+    );
+  });
+  // Keep the controller alive until the reverse sheet transition completes.
   Future<void>.delayed(const Duration(seconds: 1), controller.dispose);
   return result;
 }
@@ -386,21 +852,27 @@ Future<String?> askText(
 Future<bool> confirm(
   BuildContext context,
   String title,
-  String description,
-) async =>
-    await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: Text(description),
-        actions: [
-          TextButton(
+  String description, {
+  String? confirmLabel,
+}) async =>
+    await foliraSheet<bool>(
+      context,
+      title,
+      (context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(description),
+          const SizedBox(height: 12),
+          FilledButton(
+            style: sheetPrimaryStyle(context),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(confirmLabel ?? tr(context, 'Confirmer', 'Confirm')),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            style: sheetSecondaryStyle(context),
             onPressed: () => Navigator.pop(context, false),
             child: Text(tr(context, 'Annuler', 'Cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(tr(context, 'Confirmer', 'Confirm')),
           ),
         ],
       ),
@@ -414,14 +886,14 @@ class EmptyNotice extends StatelessWidget {
   final Widget? action;
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 38, horizontal: 20),
+    padding: const EdgeInsets.symmetric(vertical: 35, horizontal: 20),
     child: Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 29, color: Palette.of(context).muted),
-            const SizedBox(height: 12),
+            Icon(icon, size: 21, color: Palette.of(context).muted),
+            const SizedBox(height: 14),
           ],
           Text(
             message,

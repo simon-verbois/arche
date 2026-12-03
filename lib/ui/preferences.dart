@@ -157,15 +157,21 @@ class SettingsPage extends StatelessWidget {
           String name, {
           bool fallback = false,
           Future<bool> Function(bool)? check,
-        }) => SwitchListTile(
-          title: Text(name),
-          value: preferences.enabled(key, fallback: fallback),
-          onChanged: (value) async {
+        }) {
+          Future<void> update(bool value) async {
             if (check == null || await check(value)) {
               await preferences.put(key, value);
             }
-          },
-        );
+          }
+
+          final value = preferences.enabled(key, fallback: fallback);
+          return ListTile(
+            title: Text(name),
+            trailing: FoliraSwitch(value: value, onChanged: update),
+            onTap: () => update(!value),
+          );
+        }
+
         final files = storage;
         return Scaffold(
           appBar: AppBar(title: Text(t('Paramètres', 'Settings'))),

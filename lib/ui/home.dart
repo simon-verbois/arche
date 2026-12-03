@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
@@ -53,7 +54,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Space? _space;
   bool _transferService = false;
   bool _loading = false, _online = false, _selection = false;
-  int _revision = 0, _favoriteFilter = 0, _transferFilter = 0;
+  int _revision = 0, _favoriteFilter = 0, _shareFilter = 0, _transferFilter = 0;
   Object? _error;
   Future<Uint8List>? _avatar;
 
@@ -76,8 +77,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       _stack.length > 1 ||
       (_stack.isNotEmpty && _tab == TabPage.favorites) ||
       (_tab == TabPage.spaces && _space != null && _projects.length > 1);
-  bool get _canAdd =>
-      !_selection && _folder != null && _listing?.folder.allows('K') == true;
+  bool get _canAdd => _folder != null && _listing?.folder.allows('K') == true;
 
   @override
   void initState() {
@@ -376,6 +376,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       _loading = false;
       _selection = false;
       _selected.clear();
+      _favoriteFilter = 0;
+      _shareFilter = 0;
+      _transferFilter = 0;
       if (tab == TabPage.files && _personal != null) {
         _stack.add((_personal!.root, ''));
       }
@@ -500,7 +503,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   String _title() => _stack.lastOrNull?.$2.isNotEmpty == true
       ? _stack.last.$2
       : _tab == TabPage.files
-      ? t('Mes fichiers', 'My files')
+      ? t('Fichiers', 'Files')
       : _tabName(_tab);
 
   String _message(Object error) {
@@ -558,7 +561,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          margin: const EdgeInsets.fromLTRB(18, 0, 18, 13),
+          duration: const Duration(milliseconds: 2600),
+        ),
+      );
   }
 
   Future<void> _guard(Future<void> Function() work) async {
@@ -610,15 +619,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 ? t('Connecté', 'Connected')
                 : t('Hors connexion', 'Offline')),
       child: IconButton(
-        tooltip: t('Profil et comptes', 'Profile and accounts'),
+        tooltip: t('Comptes', 'Accounts'),
         onPressed: _accounts,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 39, height: 39),
         icon: Stack(
           clipBehavior: Clip.none,
           children: [
             CircleAvatar(
               radius: 19.5,
-              backgroundColor: p.soft,
-              foregroundColor: p.accent,
+              backgroundColor: const Color(0xffc9e6d5),
+              foregroundColor: const Color(0xff16543d),
               child: FutureBuilder<Uint8List>(
                 future: _avatar,
                 builder: (context, snapshot) {
@@ -673,74 +684,106 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   Widget _nav() {
     final p = Palette.of(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: p.surface,
-        border: Border(top: BorderSide(color: p.line)),
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: p.surface.withValues(alpha: .92),
+            border: Border(
+              top: BorderSide(color: p.line.withValues(alpha: .75)),
+            ),
+          ),
+          child: SafeArea(
+            top: false,
+            child: SizedBox(
+              height: 76,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 440),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        for (final tab in TabPage.values.where(
+                          (tab) => tab != TabPage.spaces || _spacesTab,
+                        ))
+                          Expanded(child: _navButton(tab)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
-      child: SafeArea(
-        top: false,
-        child: SizedBox(
-          height: 65,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 700),
-              child: Row(
+    );
+  }
+
+  Widget _navButton(TabPage tab) {
+    final p = Palette.of(context);
+    final active = _tab == tab;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 160);
+    return Semantics(
+      selected: active,
+      button: true,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: () => unawaited(_switch(tab)),
+          borderRadius: BorderRadius.circular(14),
+          hoverColor: Colors.transparent,
+          child: SizedBox(
+            height: 54,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  for (final tab in TabPage.values.where(
-                    (tab) => tab != TabPage.spaces || _spacesTab,
-                  ))
-                    Expanded(
-                      child: Semantics(
-                        selected: _tab == tab,
-                        button: true,
-                        child: InkWell(
-                          onTap: () {
-                            if (_tab != tab || _inside) unawaited(_switch(tab));
-                          },
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              AnimatedContainer(
-                                duration:
-                                    MediaQuery.disableAnimationsOf(context)
-                                    ? Duration.zero
-                                    : const Duration(milliseconds: 150),
-                                width: 55,
-                                height: 30,
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(20),
-                                  color: _tab == tab
-                                      ? p.soft
-                                      : Colors.transparent,
-                                ),
-                                child: Icon(
-                                  _tabIcon(tab),
-                                  size: 20,
-                                  color: _tab == tab ? p.accent : p.muted,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 2,
-                                ),
-                                child: Text(
-                                  _tabName(tab),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                    color: _tab == tab ? p.accent : p.muted,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
+                  AnimatedOpacity(
+                    duration: duration,
+                    opacity: active ? 1 : 0,
+                    child: AnimatedSlide(
+                      duration: duration,
+                      offset: active ? Offset.zero : const Offset(0, .66),
+                      child: AnimatedContainer(
+                        duration: duration,
+                        width: 18,
+                        height: 3,
+                        decoration: BoxDecoration(
+                          color: active ? p.accent : Colors.transparent,
+                          borderRadius: BorderRadius.circular(999),
                         ),
                       ),
                     ),
+                  ),
+                  const SizedBox(height: 6),
+                  TweenAnimationBuilder<Color?>(
+                    duration: duration,
+                    tween: ColorTween(end: active ? p.accent : p.muted),
+                    builder: (context, color, _) =>
+                        Icon(_tabIcon(tab), size: 20, color: color),
+                  ),
+                  const SizedBox(height: 4),
+                  AnimatedDefaultTextStyle(
+                    duration: duration,
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 11,
+                      height: 1,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                      color: active ? p.accent : p.muted,
+                    ),
+                    child: Text(
+                      _tabName(tab),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -750,80 +793,90 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     );
   }
 
-  Widget _toolbar() => Row(
-    children: [
-      if (_inside || _selection)
-        IconButton(
-          onPressed: _back,
-          tooltip: t('Retour', 'Back'),
-          icon: Icon(_selection ? LucideIcons.x : LucideIcons.arrowLeft),
-        ),
-      Expanded(
-        child: Text(
-          _selection
-              ? amount(context, _selected.length, 'élément', 'item')
-              : _title(),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            fontSize: 28,
-            height: 1.18,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -1.1,
+  Widget _toolbar() {
+    final p = Palette.of(context);
+    Widget? controls;
+    if ((_tab == TabPage.files || _tab == TabPage.spaces) && _folder != null) {
+      controls = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_selection) ...[
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 16),
+              child: Text(
+                '${_selected.length}',
+                textAlign: TextAlign.right,
+                style: TextStyle(color: p.muted, fontSize: 12),
+              ),
+            ),
+            const SizedBox(width: 5),
+          ],
+          ToolGroup(
+            children: [
+              FoliraIconButton(
+                icon: LucideIcons.squareCheckBig,
+                tooltip: t('Sélectionner', 'Select'),
+                active: _selection,
+                width: 32,
+                height: 32,
+                iconSize: 18,
+                onPressed: () => setState(() {
+                  _selection = !_selection;
+                  _selected.clear();
+                }),
+              ),
+              FoliraIconButton(
+                icon: LucideIcons.listFilter,
+                tooltip: t('Trier', 'Sort'),
+                width: 32,
+                height: 32,
+                iconSize: 18,
+                onPressed: _sort,
+              ),
+              FoliraIconButton(
+                icon: _grid ? LucideIcons.list : LucideIcons.layoutGrid,
+                tooltip: _grid
+                    ? t('Passer en liste', 'Switch to list')
+                    : t('Passer en grille', 'Switch to grid'),
+                width: 32,
+                height: 32,
+                iconSize: 18,
+                onPressed: () => _prefs.put('layout', _grid ? 'list' : 'grid'),
+              ),
+            ],
           ),
-        ),
-      ),
-      if (_selection) ...[
-        IconButton(
-          tooltip: t('Tout sélectionner', 'Select all'),
-          onPressed: () => setState(
-            () => _selected.addAll(_visibleFiles().map((file) => file.key)),
-          ),
-          icon: const Icon(LucideIcons.listChecks),
-        ),
-        IconButton(
-          tooltip: t('Actions groupées', 'Bulk actions'),
-          onPressed: _selected.isEmpty ? null : _bulk,
-          icon: const Icon(LucideIcons.ellipsis),
-        ),
-      ] else if (_folder != null || _tab == TabPage.favorites) ...[
-        if (_space != null && _stack.length == 1)
-          IconButton(
-            tooltip: t('Informations de l’espace', 'Space information'),
-            onPressed: () => _spaceMenu(_space!),
-            icon: const Icon(LucideIcons.info, size: 20),
-          ),
-        IconButton(
-          tooltip: t('Trier', 'Sort'),
-          onPressed: _sort,
-          icon: const Icon(LucideIcons.arrowDownUp, size: 20),
-        ),
-        IconButton(
-          tooltip: _grid ? t('Liste', 'List') : t('Grille', 'Grid'),
-          onPressed: () => _prefs.put('layout', _grid ? 'list' : 'grid'),
-          icon: Icon(
-            _grid ? LucideIcons.list : LucideIcons.layoutGrid,
-            size: 20,
-          ),
-        ),
-      ] else if (_tab == TabPage.spaces && _createSpaces)
-        IconButton(
-          tooltip: t('Créer un espace', 'Create space'),
-          onPressed: _newSpace,
-          icon: const Icon(LucideIcons.plus),
-        ),
-      if (_tab == TabPage.transfers &&
-          _store?.transfers.any((item) => item.finished) == true)
-        IconButton(
-          tooltip: t(
-            'Effacer les transferts terminés',
-            'Clear completed transfers',
-          ),
-          onPressed: () => _guard(() => _store!.clearCompleted()),
-          icon: const Icon(LucideIcons.trash2, size: 20),
-        ),
-    ],
-  );
+        ],
+      );
+    } else if (_tab == TabPage.shares) {
+      controls = PageFilters(
+        [
+          t('Tous', 'All'),
+          t('Reçus', 'Received'),
+          t('Envoyés', 'Sent'),
+          t('Liens', 'Links'),
+        ],
+        _shareFilter,
+        (index) => setState(() => _shareFilter = index),
+      );
+    } else if (_tab == TabPage.favorites && _folder == null) {
+      controls = PageFilters(
+        [t('Tous', 'All'), t('Hors ligne', 'Offline')],
+        _favoriteFilter,
+        (index) => setState(() => _favoriteFilter = index),
+      );
+    } else if (_tab == TabPage.transfers) {
+      controls = PageFilters(
+        [
+          t('Tous', 'All'),
+          t('En cours', 'In progress'),
+          t('Terminés', 'Completed'),
+        ],
+        _transferFilter,
+        (index) => setState(() => _transferFilter = index),
+      );
+    }
+    return PageHead(_title(), controls: controls);
+  }
 
   Widget _entry(
     CloudFile file, {
@@ -919,46 +972,62 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           ),
       ],
     );
-    final more = IconButton(
+    final more = FoliraIconButton(
       tooltip: t('Actions pour ${file.name}', 'Actions for ${file.name}'),
       onPressed: menu ?? () => _fileMenu(file),
-      icon: const Icon(LucideIcons.ellipsis, size: 19),
+      icon: LucideIcons.ellipsisVertical,
+      width: 32,
+      height: 34,
+      iconSize: 19,
+      radius: 9,
     );
     final icon = TypeIcon(file, image: image, expand: grid);
     return Material(
-      color: selected ? p.soft : p.surface,
+      color: p.surface,
       child: InkWell(
         onTap: open ?? () => _selection ? _toggleSelected(file) : _open(file),
         onLongPress:
             menu ?? () => _selection ? _toggleSelected(file) : _fileMenu(file),
+        hoverColor: p.soft,
         child: Padding(
-          padding: EdgeInsets.fromLTRB(10, grid ? 10 : 8, 3, grid ? 4 : 8),
+          padding: grid
+              ? const EdgeInsets.all(13)
+              : const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
           child: grid
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              ? Stack(
                   children: [
-                    icon,
-                    Expanded(
-                      child: Row(
-                        children: [
-                          Expanded(child: content),
-                          if (!_selection || search) more,
-                        ],
-                      ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        icon,
+                        const SizedBox(height: 8),
+                        Padding(
+                          padding: EdgeInsets.only(
+                            right: !_selection || search ? 35 : 0,
+                          ),
+                          child: content,
+                        ),
+                      ],
                     ),
+                    if (_selection && !search)
+                      Positioned(
+                        top: 5,
+                        left: 5,
+                        child: SelectionCheck(selected),
+                      ),
+                    if (!_selection || search)
+                      Positioned(right: -5, bottom: -1, child: more),
                   ],
                 )
               : ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 48),
+                  constraints: const BoxConstraints(minHeight: 43),
                   child: Row(
                     children: [
-                      if (_selection && !search)
-                        Checkbox(
-                          value: selected,
-                          onChanged: (_) => _toggleSelected(file),
-                        )
-                      else
-                        icon,
+                      if (_selection && !search) ...[
+                        SelectionCheck(selected),
+                        const SizedBox(width: 12),
+                      ],
+                      icon,
                       const SizedBox(width: 12),
                       Expanded(child: content),
                       if (!_selection || search) more,
@@ -1018,7 +1087,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       if (_inside && _stack.length > 1)
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.only(top: 5, bottom: 12),
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               reverse: true,
@@ -1026,23 +1095,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 children: [
                   for (var index = 0; index < _stack.length; index++) ...[
                     if (index > 0)
-                      Icon(LucideIcons.chevronRight, size: 13, color: p.muted),
-                    TextButton(
-                      onPressed: index == _stack.length - 1
-                          ? null
-                          : () {
-                              final from = index + 1;
-                              setState(
-                                () => _stack.removeRange(from, _stack.length),
-                              );
-                              unawaited(_loadFolder());
-                            },
-                      child: Text(
-                        _stack[index].$2.isEmpty
-                            ? _tabName(_tab)
-                            : _stack[index].$2,
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 7),
+                        child: Icon(
+                          LucideIcons.chevronRight,
+                          size: 13,
+                          color: p.muted,
+                        ),
                       ),
-                    ),
+                    _crumb(index),
                   ],
                 ],
               ),
@@ -1052,7 +1113,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       if (readme != null && !_selection && _store != null)
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.only(bottom: 14),
+            padding: const EdgeInsets.only(bottom: 17),
             child: ReadmeCard(
               key: ValueKey(readme.key),
               file: readme,
@@ -1062,18 +1123,20 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             ),
           ),
         ),
+      if (_selection && _selected.isNotEmpty)
+        SliverToBoxAdapter(child: _bulkChips()),
       if (files.isEmpty && !_loading && _error == null)
         SliverToBoxAdapter(
           child: EmptyNotice(
-            t('Aucun élément', 'No items'),
-            icon: LucideIcons.folderOpen,
+            t('Aucun fichier à afficher.', 'No files to display.'),
+            icon: LucideIcons.folder,
           ),
         ),
       if (files.isNotEmpty && _grid)
         SliverGrid.builder(
-          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-            maxCrossAxisExtent: 235,
-            mainAxisExtent: 133,
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 2,
+            mainAxisExtent: 136,
             mainAxisSpacing: 10,
             crossAxisSpacing: 10,
           ),
@@ -1087,26 +1150,107 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           itemBuilder: (context, index) {
             final first = index == 0;
             final last = index == files.length - 1;
-            final radius = BorderRadius.vertical(
-              top: Radius.circular(first ? 15 : 0),
-              bottom: Radius.circular(last ? 15 : 0),
-            );
+            final side = BorderSide(color: p.line);
             return Container(
               clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(
-                borderRadius: radius,
+                borderRadius: BorderRadius.vertical(
+                  top: Radius.circular(first ? 15 : 0),
+                  bottom: Radius.circular(last ? 15 : 0),
+                ),
                 color: p.surface,
-                border: Border.all(color: p.line),
+                border: Border(
+                  top: first ? side : BorderSide.none,
+                  bottom: side,
+                  left: side,
+                  right: side,
+                ),
               ),
               child: _entry(files[index], grid: false),
             );
           },
         ),
-      if (!_loading && (_error == null || files.isNotEmpty))
+      if (_tab != TabPage.favorites &&
+          !_loading &&
+          (_error == null || files.isNotEmpty))
         SliverToBoxAdapter(
-          child: _count(amount(context, files.length, 'élément', 'item')),
+          child: _count(
+            t('${files.length} élément(s)', '${files.length} item(s)'),
+          ),
         ),
     ];
+  }
+
+  Widget _crumb(int index) {
+    final p = Palette.of(context);
+    final last = index == _stack.length - 1;
+    final label = _stack[index].$2.isEmpty
+        ? t('Mes fichiers', 'My files')
+        : _stack[index].$2;
+    final text = Text(
+      label,
+      style: TextStyle(fontSize: 12, color: last ? p.muted : p.accent),
+    );
+    if (last) return text;
+    return InkWell(
+      onTap: () {
+        final from = index + 1;
+        setState(() => _stack.removeRange(from, _stack.length));
+        unawaited(_loadFolder());
+      },
+      child: text,
+    );
+  }
+
+  Widget _bulkChips() {
+    final p = Palette.of(context);
+    Widget chip(IconData icon, String label, String action) => Padding(
+      padding: const EdgeInsets.only(right: 7),
+      child: Material(
+        color: p.surface,
+        shape: RoundedRectangleBorder(
+          side: BorderSide(color: p.line),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => unawaited(_bulk(action)),
+          child: SizedBox(
+            height: 36,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 21, color: p.ink),
+                  const SizedBox(width: 5),
+                  Text(
+                    label,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 17),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            chip(LucideIcons.download, t('Exporter', 'Export'), 'export'),
+            chip(LucideIcons.share2, t('Partager', 'Share'), 'share'),
+            chip(LucideIcons.trash2, t('Supprimer', 'Delete'), 'delete'),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _count(String label) => Padding(
@@ -1118,10 +1262,18 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   );
 
   Widget _spaceIcon(Space space) {
-    final icon = Icon(
-      LucideIcons.users,
-      color: Palette.of(context).accent,
-      size: 20,
+    final icon = Container(
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(
+        color: Palette.of(context).soft,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Icon(
+        LucideIcons.users,
+        color: Palette.of(context).accent,
+        size: 20,
+      ),
     );
     final image = space.illustration;
     final cloud = _cloud;
@@ -1160,31 +1312,44 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         Panel(
           child: Column(
             children: [
-              for (final space in _projects)
-                ListTile(
-                  leading: _spaceIcon(space),
-                  title: Text(space.name),
-                  subtitle: space.description.isEmpty
-                      ? null
-                      : Text(
-                          space.description,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                  trailing: IconButton(
-                    icon: const Icon(LucideIcons.ellipsis),
-                    tooltip: t('Actions', 'Actions'),
-                    onPressed: () => _spaceMenu(space),
-                  ),
-                  onTap: () =>
-                      space.disabled ? _spaceMenu(space) : _selectSpace(space),
-                ),
+              for (var index = 0; index < _projects.length; index++)
+                _spaceRow(_projects[index], index < _projects.length - 1),
             ],
           ),
         ),
       _count(amount(context, _projects.length, 'espace', 'space')),
     ],
   );
+
+  Widget _spaceRow(Space space, bool divider) {
+    final p = Palette.of(context);
+    return Container(
+      decoration: BoxDecoration(
+        border: divider ? Border(bottom: BorderSide(color: p.line)) : null,
+      ),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+        leading: _spaceIcon(space),
+        title: Text(
+          space.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+        subtitle: space.description.isEmpty
+            ? null
+            : Text(
+                space.description,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: p.muted, fontSize: 11.5),
+              ),
+        trailing: Icon(LucideIcons.chevronRight, size: 21, color: p.muted),
+        onTap: () => space.disabled ? _spaceMenu(space) : _selectSpace(space),
+        onLongPress: () => _spaceMenu(space),
+      ),
+    );
+  }
 
   String _transferStatus(TransferStatus status) => switch (status) {
     TransferStatus.waiting => t('En attente', 'Queued'),
@@ -1204,45 +1369,97 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       )
       .toList();
 
-  Widget _transferRow(Transfer item) => ListTile(
-    leading: Icon(
-      item.kind == TransferKind.upload
-          ? LucideIcons.upload
-          : LucideIcons.download,
-      size: 20,
-      color: Palette.of(context).accent,
-    ),
-    title: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-    subtitle: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          [
-            _transferStatus(item.status),
-            if (item.speed > 0) '${units(context, item.speed.round())}/s',
-            if (item.status == TransferStatus.failed && item.error != null)
-              _message(item.error!),
-            if (item.status == TransferStatus.failed &&
-                item.error == null &&
-                [409, 412].contains(item.failureStatus))
-              t('Conflit de version ou de nom', 'Version or name conflict'),
-            if (item.status == TransferStatus.waiting && item.retryAt != null)
-              t('Nouvelle tentative prévue', 'Retry scheduled'),
-          ].join(' · '),
+  Widget _transferRow(Transfer item) {
+    final p = Palette.of(context);
+    final progress =
+        item.progress ?? (item.status == TransferStatus.done ? 1.0 : 0.0);
+    return InkWell(
+      onTap: () => _transferMenu(item),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 65),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: p.soft,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                item.kind == TransferKind.upload
+                    ? LucideIcons.upload
+                    : LucideIcons.download,
+                size: 20,
+                color: p.accent,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    [
+                      _transferStatus(item.status),
+                      if (item.speed > 0)
+                        '${units(context, item.speed.round())}/s',
+                      if (item.status == TransferStatus.failed &&
+                          item.error != null)
+                        _message(item.error!),
+                      if (item.status == TransferStatus.failed &&
+                          item.error == null &&
+                          [409, 412].contains(item.failureStatus))
+                        t(
+                          'Conflit de version ou de nom',
+                          'Version or name conflict',
+                        ),
+                      if (item.status == TransferStatus.waiting &&
+                          item.retryAt != null)
+                        t('Nouvelle tentative prévue', 'Retry scheduled'),
+                    ].join(' · '),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: p.muted, fontSize: 11.5),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 9, bottom: 3),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(9),
+                      child: LinearProgressIndicator(
+                        value:
+                            item.status == TransferStatus.running &&
+                                item.progress == null
+                            ? null
+                            : progress,
+                        minHeight: 5,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Text(
+              '${(progress * 100).round()}%',
+              style: TextStyle(color: p.muted, fontSize: 12),
+            ),
+          ],
         ),
-        if (item.status == TransferStatus.running)
-          Padding(
-            padding: const EdgeInsets.only(top: 7),
-            child: LinearProgressIndicator(value: item.progress),
-          ),
-      ],
-    ),
-    trailing: IconButton(
-      tooltip: t('Actions', 'Actions'),
-      icon: const Icon(LucideIcons.ellipsis),
-      onPressed: () => _transferMenu(item),
-    ),
-  );
+      ),
+    );
+  }
 
   Future<void> _transferMenu(Transfer item) async {
     final store = _store!;
@@ -1312,6 +1529,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Widget _body() {
+    final p = Palette.of(context);
     final cloud = _cloud;
     final transfers = _tab == TabPage.transfers
         ? _transfers
@@ -1335,7 +1553,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         slivers: [
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.only(bottom: 11),
+              padding: const EdgeInsets.only(bottom: 12),
               child: _toolbar(),
             ),
           ),
@@ -1357,17 +1575,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               ),
             ),
           if (_folder != null || _tab == TabPage.favorites) ...[
-            if (_tab == TabPage.favorites && _folder == null)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 9),
-                  child: ChipStrip(
-                    [t('Tous', 'All'), t('Hors ligne', 'Offline')],
-                    _favoriteFilter,
-                    (index) => setState(() => _favoriteFilter = index),
-                  ),
-                ),
-              ),
             ..._fileSlivers(),
           ] else if (_tab == TabPage.spaces)
             SliverToBoxAdapter(child: _spaceList())
@@ -1378,37 +1585,52 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 cloud: cloud,
                 open: (file) => _open(file),
                 errorText: _message,
+                filter: _shareFilter,
               ),
             )
           else if (_tab == TabPage.transfers) ...[
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 9),
-                child: ChipStrip(
-                  [
-                    t('Tous', 'All'),
-                    t('En cours', 'In progress'),
-                    t('Terminés', 'Completed'),
-                  ],
-                  _transferFilter,
-                  (index) => setState(() => _transferFilter = index),
-                ),
-              ),
-            ),
             if (transfers.isEmpty)
               SliverToBoxAdapter(
-                child: EmptyNotice(
-                  t('Aucun transfert', 'No transfers'),
-                  icon: LucideIcons.arrowDownUp,
+                child: Panel(
+                  child: EmptyNotice(t('Aucun transfert.', 'No transfers.')),
+                ),
+              )
+            else
+              SliverToBoxAdapter(
+                child: Panel(
+                  child: Column(
+                    children: [
+                      for (var index = 0; index < transfers.length; index++)
+                        Container(
+                          decoration: BoxDecoration(
+                            border: index < transfers.length - 1
+                                ? Border(bottom: BorderSide(color: p.line))
+                                : null,
+                          ),
+                          child: _transferRow(transfers[index]),
+                        ),
+                    ],
+                  ),
                 ),
               ),
-            SliverList.builder(
-              itemCount: transfers.length,
-              itemBuilder: (context, index) =>
-                  Panel(child: _transferRow(transfers[index])),
-            ),
+            if (_store?.transfers.any((item) => item.finished) == true)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: OutlinedButton(
+                    style: sheetSecondaryStyle(context),
+                    onPressed: () => _guard(() => _store!.clearCompleted()),
+                    child: Text(
+                      t(
+                        'Effacer les transferts terminés',
+                        'Clear completed transfers',
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ],
-          const SliverToBoxAdapter(child: SizedBox(height: 120)),
+          const SliverToBoxAdapter(child: SizedBox(height: 160)),
         ],
       ),
     );
@@ -1434,70 +1656,119 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         if (!didPop) unawaited(_back());
       },
       child: Scaffold(
+        extendBody: true,
         bottomNavigationBar: _nav(),
-        floatingActionButton: _store == null || _selection
+        floatingActionButton:
+            _store == null || (_tab != TabPage.files && _tab != TabPage.spaces)
             ? null
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Semantics(
-                    button: true,
-                    child: FloatingActionButton(
-                      heroTag: 'search',
-                      tooltip: t('Rechercher', 'Search'),
-                      onPressed: _search,
-                      shape: CircleBorder(side: BorderSide(color: p.line)),
-                      backgroundColor: p.surface,
-                      foregroundColor: p.accent,
-                      elevation: 2,
-                      child: const Icon(LucideIcons.search, size: 23),
-                    ),
-                  ),
-                  if (_canAdd) ...[
-                    const SizedBox(height: 9),
-                    FloatingActionButton(
-                      heroTag: 'add',
-                      tooltip: t('Ajouter', 'Add'),
-                      onPressed: _add,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(17),
+            : Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: Transform.translate(
+                  offset: const Offset(0, 3),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Tooltip(
+                        message: t('Rechercher', 'Search'),
+                        child: Material(
+                          color: p.surface,
+                          elevation: 2,
+                          shadowColor: const Color(0x1817231f),
+                          shape: CircleBorder(side: BorderSide(color: p.line)),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: _search,
+                            customBorder: const CircleBorder(),
+                            child: SizedBox(
+                              width: 48,
+                              height: 48,
+                              child: Icon(
+                                LucideIcons.search,
+                                size: 22,
+                                color: p.accent,
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
-                      backgroundColor: p.accent,
-                      foregroundColor: p.onAccent,
-                      elevation: 2,
-                      child: const Icon(LucideIcons.plus),
-                    ),
-                  ],
-                ],
+                      if (_canAdd) ...[
+                        const SizedBox(height: 12),
+                        Tooltip(
+                          message: t('Ajouter', 'Add'),
+                          child: Material(
+                            color: p.accent,
+                            elevation: 4,
+                            shadowColor: const Color(0x1517231f),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(17),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: _add,
+                              child: SizedBox(
+                                width: 53,
+                                height: 53,
+                                child: Icon(
+                                  LucideIcons.plus,
+                                  size: 25,
+                                  color: p.onAccent,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ),
         body: SafeArea(
           bottom: false,
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 700),
+              constraints: const BoxConstraints(maxWidth: 440),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 19),
                 child: Column(
                   children: [
                     SizedBox(
-                      height: 62,
-                      child: Row(
-                        children: [
-                          const Wordmark(),
-                          const SizedBox(width: 11),
-                          Expanded(
-                            child: Text(
-                              account.server.host,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: p.muted, fontSize: 12),
+                      height: 71,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 20, bottom: 12),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  if ((_tab == TabPage.files ||
+                                          _tab == TabPage.spaces) &&
+                                      _inside) ...[
+                                    Transform.translate(
+                                      offset: const Offset(-8, 0),
+                                      child: FoliraIconButton(
+                                        icon: LucideIcons.arrowLeft,
+                                        tooltip: t('Retour', 'Back'),
+                                        iconSize: 24,
+                                        onPressed: _back,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                  ],
+                                  const Wordmark(),
+                                ],
+                              ),
                             ),
-                          ),
-                          _avatarButton(),
-                        ],
+                            _avatarButton(),
+                          ],
+                        ),
                       ),
                     ),
-                    Expanded(child: _body()),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 16),
+                        child: _body(),
+                      ),
+                    ),
                   ],
                 ),
               ),

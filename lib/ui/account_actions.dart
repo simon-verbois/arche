@@ -29,60 +29,137 @@ extension _AccountActions on _HomeState {
     if (mounted) await _activate();
   }
 
+  Widget _accountRow(
+    Account item,
+    bool active,
+    bool divider,
+    VoidCallback onTap,
+  ) {
+    final p = Palette.of(context);
+    final words = item.name
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((word) => word.isNotEmpty);
+    return Container(
+      decoration: BoxDecoration(
+        border: divider ? Border(bottom: BorderSide(color: p.line)) : null,
+      ),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+        leading: CircleAvatar(
+          radius: 19.5,
+          backgroundColor: const Color(0xffc9e6d5),
+          foregroundColor: const Color(0xff16543d),
+          child: Text(
+            words
+                .take(2)
+                .map((word) => word.characters.first.toUpperCase())
+                .join(),
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+          ),
+        ),
+        title: Text(
+          item.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+        subtitle: Text(
+          item.server.host,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 11.5, color: p.muted),
+        ),
+        trailing: Icon(
+          active ? LucideIcons.check : LucideIcons.chevronRight,
+          size: 21,
+          color: active ? p.accent : p.muted,
+        ),
+        onTap: onTap,
+      ),
+    );
+  }
+
   Future<void> _accounts() async {
     final account = _account;
-    final choice = await actionSheet<Object>(
+    final choice = await foliraSheet<Object>(
       context,
       t('Comptes et instances', 'Accounts and instances'),
-      [
-        for (final item in widget.sessions.accounts)
-          SheetAction(
-            item,
-            item.id == account?.id ? LucideIcons.circleCheck : LucideIcons.user,
-            item.name,
-            detail: item.server.host,
-          ),
-        SheetAction(
-          'add',
-          LucideIcons.plus,
-          t('Ajouter un compte', 'Add account'),
-        ),
-        if (account != null)
-          SheetAction(
-            'reconnect',
-            LucideIcons.logIn,
-            t('Reconnecter ce compte', 'Reconnect this account'),
-          ),
-        if (_createSpaces)
-          SheetAction(
-            'newSpace',
-            LucideIcons.folderPlus,
-            t('Créer un espace', 'Create space'),
-          ),
-        if (_personal != null)
-          SheetAction(
-            'quota',
-            LucideIcons.hardDrive,
-            t('Quota de stockage', 'Storage quota'),
-          ),
-        SheetAction(
-          'settings',
-          LucideIcons.settings,
-          t('Paramètres', 'Settings'),
-        ),
-        if (account != null && _cloud != null)
-          SheetAction('trash', LucideIcons.trash2, t('Corbeille', 'Trash')),
-        if (account != null)
-          SheetAction(
-            'remove',
-            LucideIcons.logOut,
-            t(
-              'Déconnecter et supprimer le compte',
-              'Sign out and remove account',
+      (sheetContext) {
+        Widget action(
+          Object value,
+          IconData icon,
+          String label, {
+          bool danger = false,
+        }) => ActionRow(
+          icon: icon,
+          label: label,
+          danger: danger,
+          onTap: () => Navigator.pop(sheetContext, value),
+        );
+        final accounts = widget.sessions.accounts;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 10, bottom: 17),
+              child: Panel(
+                child: Column(
+                  children: [
+                    for (var index = 0; index < accounts.length; index++)
+                      _accountRow(
+                        accounts[index],
+                        accounts[index].id == account?.id,
+                        index < accounts.length - 1,
+                        () => Navigator.pop(sheetContext, accounts[index]),
+                      ),
+                  ],
+                ),
+              ),
             ),
-            danger: true,
-          ),
-      ],
+            action(
+              'add',
+              LucideIcons.plus,
+              t('Ajouter une instance', 'Add an instance'),
+            ),
+            action(
+              'settings',
+              LucideIcons.settings,
+              t('Paramètres', 'Settings'),
+            ),
+            if (account != null && _cloud != null)
+              action('trash', LucideIcons.trash2, t('Corbeille', 'Trash')),
+            if (account != null)
+              action(
+                'reconnect',
+                LucideIcons.logIn,
+                t('Reconnecter ce compte', 'Reconnect this account'),
+              ),
+            if (_createSpaces)
+              action(
+                'newSpace',
+                LucideIcons.folderPlus,
+                t('Créer un espace', 'Create space'),
+              ),
+            if (_personal != null)
+              action(
+                'quota',
+                LucideIcons.hardDrive,
+                t('Quota de stockage', 'Storage quota'),
+              ),
+            if (account != null)
+              action(
+                'remove',
+                LucideIcons.logOut,
+                t(
+                  'Déconnecter et supprimer le compte',
+                  'Sign out and remove account',
+                ),
+                danger: true,
+              ),
+          ],
+        );
+      },
     );
     if (!mounted) return;
     await _guard(() async {

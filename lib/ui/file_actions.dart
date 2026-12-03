@@ -8,7 +8,7 @@ extension _FileActions on _HomeState {
     final action = await actionSheet(context, t('Ajouter', 'Add'), [
       SheetAction(
         'folder',
-        LucideIcons.folderPlus,
+        LucideIcons.folder,
         t('Nouveau dossier', 'New folder'),
       ),
       SheetAction(
@@ -18,8 +18,8 @@ extension _FileActions on _HomeState {
       ),
       SheetAction(
         'photos',
-        LucideIcons.image,
-        t('Importer des photos et vidéos', 'Import photos and videos'),
+        LucideIcons.camera,
+        t('Importer une photo', 'Import a photo'),
       ),
     ]);
     if (!mounted || !identical(store, _store)) return;
@@ -58,6 +58,9 @@ extension _FileActions on _HomeState {
     title,
     initial: initial,
     label: t('Nom', 'Name'),
+    submitLabel: title == t('Nouveau dossier', 'New folder')
+        ? t('Créer', 'Create')
+        : t('Enregistrer', 'Save'),
     validate: (name) =>
         name.isEmpty ||
             name == '.' ||
@@ -118,7 +121,7 @@ extension _FileActions on _HomeState {
       if (file.folder || file.downloadable)
         SheetAction(
           'offline',
-          LucideIcons.cloudDownload,
+          LucideIcons.circleArrowDown,
           store.available(file)
               ? t('Retirer la copie hors ligne', 'Remove offline copy')
               : t('Disponible hors ligne', 'Make available offline'),
@@ -295,40 +298,65 @@ extension _FileActions on _HomeState {
 
   void _select(CloudFile file) => _selectItems([file.key]);
 
-  Future<void> _fileInfo(CloudFile file) => showDialog<void>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text(t('Informations', 'Information')),
-      content: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
+  Future<void> _fileInfo(CloudFile file) async {
+    final parts = file.uri.pathSegments
+        .skipWhile((part) => part != 'spaces')
+        .skip(2)
+        .toList();
+    if (parts.isNotEmpty) parts.removeLast();
+    final location = parts.isEmpty
+        ? t('Mes fichiers', 'My files')
+        : parts.join('/');
+    Widget row(String label, String value, bool divider) {
+      final p = Palette.of(context);
+      return Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          border: divider ? Border(bottom: BorderSide(color: p.line)) : null,
+        ),
+        child: Row(
           children: [
-            Text(
-              file.name,
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            if (fileMeta(context, file).isNotEmpty)
-              Text(fileMeta(context, file)),
-            if (!file.folder) Text(file.contentType),
-            const SizedBox(height: 10),
-            SelectableText(
-              file.uri.pathSegments
-                  .skipWhile((part) => part != 'spaces')
-                  .skip(2)
-                  .join('/'),
+            Text(label),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                value,
+                textAlign: TextAlign.right,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
           ],
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(t('Fermer', 'Close')),
+      );
+    }
+
+    await foliraSheet<void>(
+      context,
+      t('Informations', 'Information'),
+      (context) => Panel(
+        child: Column(
+          children: [
+            row(t('Nom', 'Name'), file.name, true),
+            row(
+              t('Taille', 'Size'),
+              file.folder
+                  ? (file.count == null
+                        ? '—'
+                        : amount(context, file.count!, 'élément', 'item'))
+                  : (file.size == null ? '—' : units(context, file.size!)),
+              true,
+            ),
+            row(
+              t('Modifié', 'Modified'),
+              file.modified == null ? '—' : dateLabel(context, file.modified!),
+              true,
+            ),
+            row(t('Emplacement', 'Location'), location, false),
+          ],
         ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 
   Future<void> _refreshAfter(AccountStorage store) async {
     if (!mounted || !identical(store, _store)) return;
@@ -340,10 +368,16 @@ extension _FileActions on _HomeState {
     if (!await confirm(
       context,
       t('Supprimer', 'Delete'),
-      t(
-        'Déplacer ${files.length} élément(s) vers la corbeille ?',
-        'Move ${files.length} item(s) to trash?',
-      ),
+      files.length == 1
+          ? t(
+              'Placer ${files.single.name} dans la corbeille ?',
+              'Move ${files.single.name} to trash?',
+            )
+          : t(
+              'Déplacer ${files.length} élément(s) vers la corbeille ?',
+              'Move ${files.length} item(s) to trash?',
+            ),
+      confirmLabel: t('Placer dans la corbeille', 'Move to trash'),
     )) {
       return;
     }
@@ -394,41 +428,54 @@ extension _FileActions on _HomeState {
     }
   }
 
-  Future<void> _bulk() async {
+  Future<void> _bulk([String? requested]) async {
     final store = _store;
     if (store == null) return;
     final files = _visibleFiles()
         .where((file) => _selected.contains(file.key))
         .toList();
-    final action = await actionSheet(
-      context,
-      amount(context, files.length, 'élément', 'item'),
-      [
-        if (files.every((file) => file.downloadable))
-          SheetAction(
-            'download',
-            LucideIcons.download,
-            t('Télécharger', 'Download'),
-          ),
-        if (files.every((file) => file.downloadable || file.folder))
-          SheetAction(
-            'offline',
-            LucideIcons.cloudDownload,
-            t('Disponible hors ligne', 'Make available offline'),
-          ),
-        if (files.every((file) => file.downloadable || file.folder))
-          SheetAction('copy', LucideIcons.copy, t('Copier', 'Copy')),
-        if (files.every((file) => file.allows('V')))
-          SheetAction('move', LucideIcons.folderInput, t('Déplacer', 'Move')),
-        if (files.every((file) => file.allows('D')))
-          SheetAction(
-            'delete',
-            LucideIcons.trash2,
-            t('Supprimer', 'Delete'),
-            danger: true,
-          ),
-      ],
-    );
+    final action =
+        requested ??
+        await actionSheet(
+          context,
+          amount(context, files.length, 'élément', 'item'),
+          [
+            if (files.every((file) => file.downloadable)) ...[
+              SheetAction(
+                'export',
+                LucideIcons.download,
+                t('Exporter', 'Export'),
+              ),
+              SheetAction('share', LucideIcons.share2, t('Partager', 'Share')),
+              SheetAction(
+                'download',
+                LucideIcons.arrowDownToLine,
+                t('Télécharger', 'Download'),
+              ),
+            ],
+            if (files.every((file) => file.downloadable || file.folder))
+              SheetAction(
+                'offline',
+                LucideIcons.circleArrowDown,
+                t('Disponible hors ligne', 'Make available offline'),
+              ),
+            if (files.every((file) => file.downloadable || file.folder))
+              SheetAction('copy', LucideIcons.copy, t('Copier', 'Copy')),
+            if (files.every((file) => file.allows('V')))
+              SheetAction(
+                'move',
+                LucideIcons.folderInput,
+                t('Déplacer', 'Move'),
+              ),
+            if (files.every((file) => file.allows('D')))
+              SheetAction(
+                'delete',
+                LucideIcons.trash2,
+                t('Supprimer', 'Delete'),
+                danger: true,
+              ),
+          ],
+        );
     if (!mounted || action == null || !identical(store, _store)) return;
     await _guard(() async {
       switch (action) {
@@ -436,6 +483,15 @@ extension _FileActions on _HomeState {
           await _deleteFiles(store, files);
         case 'copy' || 'move':
           await _relocate(store, files, copy: action == 'copy');
+        case 'export' || 'share':
+          for (final file in files) {
+            await Phone.document(
+              await store.fileFor(file),
+              file.contentType,
+              action,
+            );
+          }
+          if (mounted) _clearSelection();
         case 'download' || 'offline':
           for (final file in files) {
             if (action == 'download') {
@@ -492,10 +548,26 @@ extension _FileActions on _HomeState {
       context: context,
       barrierDismissible: true,
       barrierLabel: t('Fermer la recherche', 'Close search'),
-      barrierColor: Colors.black38,
+      barrierColor: const Color(0x52000000),
       transitionDuration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
           : const Duration(milliseconds: 180),
+      transitionBuilder: (context, animation, _, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOut,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(
+            position: Tween(
+              begin: const Offset(0, -.025),
+              end: Offset.zero,
+            ).animate(curved),
+            child: child,
+          ),
+        );
+      },
       pageBuilder: (context, _, _) => _SearchOverlay(
         cloud: cloud,
         errorText: _message,
@@ -596,118 +668,210 @@ class _SearchOverlayState extends State<_SearchOverlay> {
   }
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-    child: Align(
-      alignment: Alignment.topCenter,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          14,
-          14,
-          14,
-          MediaQuery.viewInsetsOf(context).bottom + 14,
-        ),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 670),
-          child: Material(
-            color: Palette.of(context).surface,
-            borderRadius: BorderRadius.circular(24),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(10),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        tooltip: tr(context, 'Fermer', 'Close'),
-                        onPressed: () => Navigator.pop(context),
-                        icon: const Icon(LucideIcons.arrowLeft, size: 20),
-                      ),
-                      Expanded(
-                        child: TextField(
-                          controller: _query,
-                          autofocus: true,
-                          onChanged: _schedule,
-                          textInputAction: TextInputAction.search,
-                          decoration: InputDecoration(
-                            labelText: tr(context, 'Rechercher', 'Search'),
-                            prefixIcon: const Icon(
-                              LucideIcons.search,
-                              size: 20,
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final hasQuery = _query.text.trim().isNotEmpty;
+    return SafeArea(
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            14,
+            16,
+            14,
+            MediaQuery.viewInsetsOf(context).bottom + 110,
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 412),
+            child: Material(
+              color: p.surface,
+              elevation: 12,
+              shadowColor: p.dark ? Colors.black54 : const Color(0x1517231f),
+              shape: RoundedRectangleBorder(
+                side: BorderSide(color: p.line),
+                borderRadius: BorderRadius.circular(24),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+                    decoration: BoxDecoration(
+                      border: Border(bottom: BorderSide(color: p.line)),
+                    ),
+                    child: Row(
+                      children: [
+                        FoliraIconButton(
+                          tooltip: tr(
+                            context,
+                            'Fermer la recherche',
+                            'Close search',
+                          ),
+                          onPressed: () => Navigator.pop(context),
+                          icon: LucideIcons.arrowLeft,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            decoration: BoxDecoration(
+                              color: p.bg,
+                              border: Border.all(color: p.line),
+                              borderRadius: BorderRadius.circular(14),
                             ),
-                            suffixIcon: _query.text.isEmpty
-                                ? null
-                                : IconButton(
-                                    icon: const Icon(LucideIcons.x, size: 18),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  LucideIcons.search,
+                                  size: 21,
+                                  color: p.muted,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: TextField(
+                                    controller: _query,
+                                    autofocus: true,
+                                    onChanged: _schedule,
+                                    textInputAction: TextInputAction.search,
+                                    decoration: InputDecoration(
+                                      hintText: tr(
+                                        context,
+                                        'Rechercher dans ce compte',
+                                        'Search this account',
+                                      ),
+                                      border: InputBorder.none,
+                                      enabledBorder: InputBorder.none,
+                                      focusedBorder: InputBorder.none,
+                                      filled: false,
+                                      isCollapsed: true,
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                            vertical: 13,
+                                          ),
+                                    ),
+                                  ),
+                                ),
+                                if (_query.text.isNotEmpty)
+                                  FoliraIconButton(
+                                    icon: LucideIcons.x,
                                     tooltip: tr(context, 'Effacer', 'Clear'),
+                                    width: 30,
+                                    height: 34,
+                                    iconSize: 18,
                                     onPressed: () {
                                       _query.clear();
                                       _schedule('');
                                     },
                                   ),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (_pending) const LinearProgressIndicator(minHeight: 2),
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Text(widget.errorText(_error!)),
-                  ),
-                if (!_pending &&
-                        _error == null &&
-                        _query.text.trim().isNotEmpty ||
-                    _results.isNotEmpty)
-                  Flexible(
-                    child: ListView.builder(
-                      shrinkWrap: true,
-                      itemCount: _results.length + 2,
-                      itemBuilder: (context, index) {
-                        if (index == 0) {
-                          return Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                            child: Text(
-                              amount(context, _total, 'résultat', 'result'),
-                              style: TextStyle(
-                                color: Palette.of(context).muted,
-                                fontSize: 12,
-                              ),
-                            ),
-                          );
-                        }
-                        if (index == _results.length + 1) {
-                          return _results.length < _total
-                              ? TextButton(
-                                  onPressed: _pending ? null : _load,
-                                  child: Text(
-                                    tr(
-                                      context,
-                                      'Afficher la suite',
-                                      'Show more',
-                                    ),
-                                  ),
-                                )
-                              : const SizedBox(height: 12);
-                        }
-                        final file = _results[index - 1];
-                        return widget.tile(
-                          file,
-                          () => Navigator.pop(context, (file, _results)),
-                        );
-                      },
+                      ],
                     ),
                   ),
-              ],
+                  if (_pending) const LinearProgressIndicator(minHeight: 2),
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: (MediaQuery.sizeOf(context).height * .7)
+                            .clamp(0.0, 620.0),
+                      ),
+                      child: _resultsView(context, hasQuery),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
+
+  Widget _resultsView(BuildContext context, bool hasQuery) {
+    final p = Palette.of(context);
+    if (_error != null) {
+      return EmptyNotice(widget.errorText(_error!));
+    }
+    if (!hasQuery) {
+      return EmptyNotice(
+        tr(
+          context,
+          'Commencez à taper pour rechercher un fichier ou un dossier.',
+          'Start typing to search for a file or folder.',
+        ),
+      );
+    }
+    if (_results.isEmpty && !_pending) {
+      return EmptyNotice(
+        tr(
+          context,
+          'Aucun résultat pour cette recherche.',
+          'No results for this search.',
+        ),
+      );
+    }
+    return ListView.builder(
+      shrinkWrap: true,
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+      itemCount: _results.length + 2,
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(4, 10, 4, 8),
+            child: Text(
+              tr(
+                context,
+                '$_total résultat(s)',
+                '$_total result(s)',
+              ).toUpperCase(),
+              style: TextStyle(
+                color: p.muted,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1,
+              ),
+            ),
+          );
+        }
+        if (index == _results.length + 1) {
+          return _results.length < _total
+              ? TextButton(
+                  onPressed: _pending ? null : _load,
+                  child: Text(tr(context, 'Afficher la suite', 'Show more')),
+                )
+              : const SizedBox.shrink();
+        }
+        final fileIndex = index - 1;
+        final file = _results[fileIndex];
+        final side = BorderSide(color: p.line);
+        return Container(
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: BorderRadius.vertical(
+              top: Radius.circular(fileIndex == 0 ? 15 : 0),
+              bottom: Radius.circular(
+                fileIndex == _results.length - 1 ? 15 : 0,
+              ),
+            ),
+            border: Border(
+              top: fileIndex == 0 ? side : BorderSide.none,
+              bottom: side,
+              left: side,
+              right: side,
+            ),
+          ),
+          child: widget.tile(
+            file,
+            () => Navigator.pop(context, (file, _results)),
+          ),
+        );
+      },
+    );
+  }
 }
 
 class DestinationPage extends StatefulWidget {

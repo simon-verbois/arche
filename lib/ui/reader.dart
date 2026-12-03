@@ -68,68 +68,81 @@ class _ReadmeCardState extends State<ReadmeCard> {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     return Panel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ListTile(
-            leading: Icon(LucideIcons.fileText, size: 18, color: p.accent),
-            title: Text(
-              'README',
-              style: TextStyle(
-                color: p.accent,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
+      radius: 14,
+      child: Padding(
+        padding: const EdgeInsets.all(15),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InkWell(
+              onTap: () => setState(() => expanded = !expanded),
+              onLongPress: widget.open,
+              child: Row(
+                children: [
+                  Icon(LucideIcons.fileText, size: 21, color: p.accent),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      'README.md',
+                      style: TextStyle(
+                        color: p.accent,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: .5,
+                      ),
+                    ),
+                  ),
+                  AnimatedRotation(
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 160),
+                    turns: expanded ? .25 : 0,
+                    child: Icon(
+                      LucideIcons.chevronRight,
+                      size: 21,
+                      color: p.accent,
+                    ),
+                  ),
+                ],
               ),
             ),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  onPressed: widget.open,
-                  tooltip: tr(context, 'Ouvrir le fichier', 'Open file'),
-                  icon: const Icon(LucideIcons.externalLink, size: 17),
-                ),
-                IconButton(
-                  onPressed: () => setState(() => expanded = !expanded),
-                  tooltip: expanded
-                      ? tr(context, 'Réduire', 'Collapse')
-                      : tr(context, 'Développer', 'Expand'),
-                  icon: Icon(
-                    expanded ? LucideIcons.chevronUp : LucideIcons.chevronDown,
-                    size: 19,
-                  ),
-                ),
-              ],
-            ),
-            onTap: () => setState(() => expanded = !expanded),
-          ),
-          if (expanded)
-            FutureBuilder(
-              future: _data,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
+            if (expanded)
+              FutureBuilder(
+                future: _data,
+                builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 13),
+                      child: Text(
+                        tr(
+                          context,
+                          'README indisponible',
+                          'README unavailable',
+                        ),
+                        style: TextStyle(color: p.muted, fontSize: 13),
+                      ),
+                    );
+                  }
+                  if (!snapshot.hasData) {
+                    return const Padding(
+                      padding: EdgeInsets.only(top: 13),
+                      child: LinearProgressIndicator(minHeight: 2),
+                    );
+                  }
                   return Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Text(
-                      tr(context, 'README indisponible', 'README unavailable'),
+                    padding: const EdgeInsets.only(top: 13),
+                    child: MarkdownContent(
+                      storage: widget.storage,
+                      file: widget.file,
+                      source: snapshot.data!,
+                      open: widget.openLink,
+                      compact: true,
                     ),
                   );
-                }
-                if (!snapshot.hasData) {
-                  return const LinearProgressIndicator(minHeight: 2);
-                }
-                return Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-                  child: MarkdownContent(
-                    storage: widget.storage,
-                    file: widget.file,
-                    source: snapshot.data!,
-                    open: widget.openLink,
-                  ),
-                );
-              },
-            ),
-        ],
+                },
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -144,6 +157,7 @@ class MarkdownContent extends StatelessWidget {
     this.open,
     this.headings,
     this.onAnchor,
+    this.compact = false,
   });
   final AccountStorage storage;
   final CloudFile file;
@@ -151,6 +165,7 @@ class MarkdownContent extends StatelessWidget {
   final Future<void> Function(CloudFile)? open;
   final List<GlobalKey>? headings;
   final ValueChanged<String>? onAnchor;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -167,6 +182,33 @@ class MarkdownContent extends StatelessWidget {
       },
       styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
         a: TextStyle(color: p.accent, decoration: TextDecoration.underline),
+        p: compact
+            ? TextStyle(color: p.muted, fontSize: 13, height: 1.55)
+            : null,
+        h1: compact
+            ? const TextStyle(
+                fontSize: 17,
+                height: 1.35,
+                fontWeight: FontWeight.w700,
+              )
+            : null,
+        h2: compact
+            ? const TextStyle(
+                fontSize: 17,
+                height: 1.35,
+                fontWeight: FontWeight.w700,
+              )
+            : null,
+        h3: compact
+            ? const TextStyle(
+                fontSize: 17,
+                height: 1.35,
+                fontWeight: FontWeight.w700,
+              )
+            : null,
+        listBullet: compact
+            ? TextStyle(color: p.ink, fontSize: 13, height: 1.7)
+            : null,
         codeblockDecoration: BoxDecoration(
           color: p.soft,
           borderRadius: BorderRadius.circular(9),
@@ -387,6 +429,8 @@ class _ReaderPageState extends State<ReaderPage> {
       )
       .toList();
   final _zoom = TransformationController();
+  final _pdfKey = GlobalKey<_PdfReaderState>();
+  final _textKey = GlobalKey<_TextReaderState>();
   final _photoPointers = <int>{};
   Offset? _swipeStart;
   bool _chrome = true;
@@ -475,7 +519,11 @@ class _ReaderPageState extends State<ReaderPage> {
     final collabora = office && await widget.storage.cloud.hasCollabora(_file);
     if (!mounted) return;
     final editable = canEditText(_file);
-    if (!_isImage && !collabora && !editable) {
+    final category = categoryFor(_file.extension);
+    final readerTools =
+        ['pdf', 'markdown', 'text'].contains(category) ||
+        _file.contentType.startsWith('text/');
+    if (!_isImage && !collabora && !editable && !readerTools) {
       await widget.onMenu(_file);
       return;
     }
@@ -487,6 +535,18 @@ class _ReaderPageState extends State<ReaderPage> {
           t('Modifier le texte', 'Edit text'),
         ),
       if (_isImage) ...[
+        if (_photos.length > 1) ...[
+          SheetAction(
+            'previous',
+            LucideIcons.chevronLeft,
+            t('Image précédente', 'Previous image'),
+          ),
+          SheetAction(
+            'next',
+            LucideIcons.chevronRight,
+            t('Image suivante', 'Next image'),
+          ),
+        ],
         SheetAction('rotate', LucideIcons.rotateCw, t('Rotation', 'Rotate')),
         SheetAction(
           'exif',
@@ -494,6 +554,12 @@ class _ReaderPageState extends State<ReaderPage> {
           t('Métadonnées EXIF', 'EXIF metadata'),
         ),
       ],
+      if (readerTools)
+        SheetAction(
+          'readerTools',
+          LucideIcons.slidersHorizontal,
+          t('Outils de lecture', 'Reading tools'),
+        ),
       if (collabora)
         SheetAction(
           'office',
@@ -531,10 +597,20 @@ class _ReaderPageState extends State<ReaderPage> {
             );
           }
 
+        case 'previous':
+          _navigatePhoto(-1);
+        case 'next':
+          _navigatePhoto(1);
         case 'rotate':
           setState(() => _rotation = (_rotation + 1) % 4);
         case 'exif':
           await _imageInfo();
+        case 'readerTools':
+          if (category == 'pdf') {
+            await _pdfKey.currentState?.showTools();
+          } else {
+            await _textKey.currentState?.showTools();
+          }
         case 'file':
           await widget.onMenu(_file);
         case 'office':
@@ -600,20 +676,23 @@ class _ReaderPageState extends State<ReaderPage> {
             },
             child: GestureDetector(
               onTap: () => setState(() => _chrome = !_chrome),
-              child: Center(
-                child: InteractiveViewer(
-                  key: ValueKey(_file.key),
-                  transformationController: _zoom,
-                  minScale: 1,
-                  maxScale: 6,
-                  panEnabled: true,
-                  child: RotatedBox(
-                    quarterTurns: _rotation,
-                    child: Image.file(
-                      file,
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, _, _) => EmptyNotice(
-                        t('Image indisponible', 'Image unavailable'),
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Center(
+                  child: InteractiveViewer(
+                    key: ValueKey(_file.key),
+                    transformationController: _zoom,
+                    minScale: 1,
+                    maxScale: 6,
+                    panEnabled: true,
+                    child: RotatedBox(
+                      quarterTurns: _rotation,
+                      child: Image.file(
+                        file,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, _, _) => EmptyNotice(
+                          t('Image indisponible', 'Image unavailable'),
+                        ),
                       ),
                     ),
                   ),
@@ -621,39 +700,19 @@ class _ReaderPageState extends State<ReaderPage> {
               ),
             ),
           ),
-          if (_chrome && _photos.length > 1)
-            Align(
-              alignment: Alignment.bottomCenter,
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      tooltip: t('Précédente', 'Previous'),
-                      onPressed: () => _navigatePhoto(-1),
-                      icon: const Icon(LucideIcons.chevronLeft),
-                    ),
-                    IconButton(
-                      tooltip: t('Suivante', 'Next'),
-                      onPressed: () => _navigatePhoto(1),
-                      icon: const Icon(LucideIcons.chevronRight),
-                    ),
-                  ],
-                ),
-              ),
-            ),
         ],
       );
     }
     return switch (category) {
       'pdf' => _PdfReader(
+        key: _pdfKey,
         file: file,
         preferences: widget.preferences,
         positionKey: _positionKey,
         remember: _remember,
       ),
       'markdown' || 'text' => _TextReader(
+        key: _textKey,
         source: file,
         file: _file,
         storage: widget.storage,
@@ -667,6 +726,7 @@ class _ReaderPageState extends State<ReaderPage> {
       ),
       'archives' when _file.extension == 'zip' => _ArchiveReader(file: file),
       _ when _file.contentType.startsWith('text/') => _TextReader(
+        key: _textKey,
         source: file,
         file: _file,
         storage: widget.storage,
@@ -703,11 +763,24 @@ class _ReaderPageState extends State<ReaderPage> {
     final p = Palette.of(context);
     final size = _file.size;
     return Scaffold(
+      backgroundColor: p.bg,
       appBar: _chrome
           ? AppBar(
               backgroundColor: p.surface,
+              toolbarHeight: 66,
+              leadingWidth: 48,
               titleSpacing: 0,
+              shape: Border(bottom: BorderSide(color: p.line)),
+              leading: Padding(
+                padding: const EdgeInsets.only(left: 10),
+                child: FoliraIconButton(
+                  icon: LucideIcons.arrowLeft,
+                  tooltip: t('Retour', 'Back'),
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+              ),
               title: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
@@ -715,22 +788,28 @@ class _ReaderPageState extends State<ReaderPage> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                   if (size != null)
-                    Text(
-                      units(context, size),
-                      style: TextStyle(fontSize: 11, color: p.muted),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        units(context, size),
+                        style: TextStyle(fontSize: 11.5, color: p.muted),
+                      ),
                     ),
                 ],
               ),
               actions: [
-                IconButton(
-                  onPressed: _menu,
-                  tooltip: t('Actions', 'Actions'),
-                  icon: const Icon(LucideIcons.ellipsis),
+                Padding(
+                  padding: const EdgeInsets.only(right: 10),
+                  child: FoliraIconButton(
+                    onPressed: _menu,
+                    tooltip: t('Actions', 'Actions'),
+                    icon: LucideIcons.ellipsisVertical,
+                  ),
                 ),
               ],
             )
@@ -849,7 +928,6 @@ class _OfficePreviewState extends State<_OfficePreview> {
               ),
             ),
           ),
-          _openButton(context),
         ],
       );
     },
@@ -858,6 +936,7 @@ class _OfficePreviewState extends State<_OfficePreview> {
 
 class _PdfReader extends StatefulWidget {
   const _PdfReader({
+    super.key,
     required this.file,
     required this.preferences,
     required this.positionKey,
@@ -900,6 +979,50 @@ class _PdfReaderState extends State<_PdfReader> {
     }
   }
 
+  Future<void> showTools() async {
+    final action = await actionSheet(
+      context,
+      tr(context, 'Outils de lecture', 'Reading tools'),
+      [
+        SheetAction(
+          'search',
+          LucideIcons.search,
+          tr(context, 'Rechercher dans le fichier', 'Find in file'),
+        ),
+        if (_total > 0)
+          SheetAction(
+            'jump',
+            LucideIcons.fileText,
+            '${tr(context, 'Aller à la page', 'Go to page')} · $_page / $_total',
+          ),
+        if (_searching && _search.matches.isNotEmpty) ...[
+          SheetAction(
+            'previous',
+            LucideIcons.chevronUp,
+            tr(context, 'Résultat précédent', 'Previous result'),
+          ),
+          SheetAction(
+            'next',
+            LucideIcons.chevronDown,
+            tr(context, 'Résultat suivant', 'Next result'),
+          ),
+        ],
+      ],
+    );
+    if (!mounted) return;
+    switch (action) {
+      case 'search':
+        setState(() => _searching = !_searching);
+        if (!_searching) _search.resetTextSearch();
+      case 'jump':
+        await _jump();
+      case 'previous':
+        await _search.goToPrevMatch();
+      case 'next':
+        await _search.goToNextMatch();
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Column(
     children: [
@@ -917,7 +1040,7 @@ class _PdfReaderState extends State<_PdfReader> {
           controller: _controller,
           initialPageNumber: _page,
           params: PdfViewerParams(
-            backgroundColor: Palette.of(context).bg,
+            backgroundColor: const Color(0xffe9edeb),
             underflowAnchor: PdfPageAnchor.center,
             textSelectionParams: const PdfTextSelectionParams(),
             pagePaintCallbacks: [_search.pageTextMatchPaintCallback],
@@ -939,43 +1062,6 @@ class _PdfReaderState extends State<_PdfReader> {
           ),
         ),
       ),
-      if (_total > 0)
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            IconButton(
-              tooltip: tr(context, 'Rechercher', 'Search'),
-              onPressed: () => setState(() => _searching = !_searching),
-              icon: const Icon(LucideIcons.search, size: 20),
-            ),
-            TextButton(onPressed: _jump, child: Text('$_page / $_total')),
-            if (_searching)
-              ListenableBuilder(
-                listenable: _search,
-                builder: (context, _) => Row(
-                  children: [
-                    Text(
-                      '${(_search.currentIndex ?? -1) + 1}/${_search.matches.length}',
-                    ),
-                    IconButton(
-                      onPressed: _search.matches.isEmpty
-                          ? null
-                          : _search.goToPrevMatch,
-                      tooltip: tr(context, 'Précédent', 'Previous'),
-                      icon: const Icon(LucideIcons.chevronUp, size: 18),
-                    ),
-                    IconButton(
-                      onPressed: _search.matches.isEmpty
-                          ? null
-                          : _search.goToNextMatch,
-                      tooltip: tr(context, 'Suivant', 'Next'),
-                      icon: const Icon(LucideIcons.chevronDown, size: 18),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
     ],
   );
 }
@@ -1005,6 +1091,7 @@ class _ReaderSearch extends StatelessWidget {
 
 class _TextReader extends StatefulWidget {
   const _TextReader({
+    super.key,
     required this.source,
     required this.file,
     required this.storage,
@@ -1267,37 +1354,44 @@ class _TextReaderState extends State<_TextReader> {
       _revealHeading();
       return ListView(
         controller: _scroll,
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(16),
         children: [
           Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760),
-              child: MarkdownContent(
-                storage: widget.storage,
-                file: widget.file,
-                source: snapshot.data!,
-                open: widget.open,
-                headings: _headingKeys,
-                onAnchor: (anchor) {
-                  final String key;
-                  try {
-                    key = Uri.decodeComponent(anchor).toLowerCase();
-                  } on FormatException {
-                    return;
-                  }
-                  final index = _headings.indexWhere(
-                    (heading) =>
-                        heading
-                            .toLowerCase()
-                            .replaceAll(
-                              RegExp(r'[^\p{L}\p{N} _-]', unicode: true),
-                              '',
-                            )
-                            .replaceAll(' ', '-') ==
-                        key,
-                  );
-                  _heading(index);
-                },
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Panel(
+                radius: 14,
+                child: Padding(
+                  padding: const EdgeInsets.all(15),
+                  child: MarkdownContent(
+                    storage: widget.storage,
+                    file: widget.file,
+                    source: snapshot.data!,
+                    open: widget.open,
+                    headings: _headingKeys,
+                    compact: true,
+                    onAnchor: (anchor) {
+                      final String key;
+                      try {
+                        key = Uri.decodeComponent(anchor).toLowerCase();
+                      } on FormatException {
+                        return;
+                      }
+                      final index = _headings.indexWhere(
+                        (heading) =>
+                            heading
+                                .toLowerCase()
+                                .replaceAll(
+                                  RegExp(r'[^\p{L}\p{N} _-]', unicode: true),
+                                  '',
+                                )
+                                .replaceAll(' ', '-') ==
+                            key,
+                      );
+                      _heading(index);
+                    },
+                  ),
+                ),
               ),
             ),
           ),
@@ -1356,6 +1450,95 @@ class _TextReaderState extends State<_TextReader> {
     );
   }
 
+  Future<void> showTools() async {
+    final pages = await _pages;
+    if (!mounted) return;
+    final render = _markdown && !_source && !_search;
+    final action = await actionSheet(
+      context,
+      t('Outils de lecture', 'Reading tools'),
+      [
+        if (_markdown) ...[
+          SheetAction(
+            'source',
+            _source ? LucideIcons.bookOpen : LucideIcons.code,
+            _source ? t('Rendu', 'Rendered') : t('Code source', 'Source'),
+          ),
+          if (_headings.isNotEmpty)
+            SheetAction(
+              'contents',
+              LucideIcons.list,
+              t('Sommaire', 'Contents'),
+            ),
+        ],
+        SheetAction('search', LucideIcons.search, t('Rechercher', 'Search')),
+        if (!render && !_search) ...[
+          SheetAction(
+            'smaller',
+            LucideIcons.minus,
+            t('Réduire le texte', 'Smaller text'),
+          ),
+          SheetAction(
+            'larger',
+            LucideIcons.plus,
+            t('Agrandir le texte', 'Larger text'),
+          ),
+        ],
+        if (pages.length > 1 || _firstVisibleLine > 0) ...[
+          SheetAction(
+            'previous',
+            LucideIcons.chevronLeft,
+            t('Bloc précédent', 'Previous block'),
+          ),
+          SheetAction(
+            'go',
+            LucideIcons.fileText,
+            '${t('Aller au bloc', 'Go to block')} · ${_page + 1} / ${pages.length}',
+          ),
+          SheetAction(
+            'next',
+            LucideIcons.chevronRight,
+            t('Bloc suivant', 'Next block'),
+          ),
+        ],
+      ],
+    );
+    if (!mounted) return;
+    switch (action) {
+      case 'source':
+        _searchFor('');
+        setState(() {
+          _source = !_source;
+          _search = false;
+        });
+      case 'contents':
+        await _contents();
+      case 'search':
+        _toggleSearch();
+      case 'smaller':
+        if (_font > 10) setState(() => _font -= 1);
+      case 'larger':
+        if (_font < 25) setState(() => _font += 1);
+      case 'previous':
+        _go(pages, _page - 1);
+      case 'next':
+        _go(pages, _page + 1);
+      case 'go':
+        final value = await askText(
+          context,
+          t('Aller au bloc', 'Go to block'),
+          initial: '${_page + 1}',
+          validate: (text) {
+            final index = int.tryParse(text) ?? 0;
+            return index > 0 && index <= pages.length
+                ? null
+                : '1–${pages.length}';
+          },
+        );
+        if (mounted && value != null) _go(pages, int.parse(value) - 1);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => FutureBuilder(
     future: _pages,
@@ -1392,93 +1575,6 @@ class _TextReaderState extends State<_TextReader> {
                       return _plain(snapshot.data!, pages[_page]);
                     },
                   ),
-          ),
-          Wrap(
-            alignment: WrapAlignment.center,
-            children: [
-              if (_markdown) ...[
-                IconButton(
-                  onPressed: () {
-                    _searchFor('');
-                    setState(() {
-                      _source = !_source;
-                      _search = false;
-                    });
-                  },
-                  tooltip: _source
-                      ? t('Rendu', 'Rendered')
-                      : t('Code source', 'Source'),
-                  icon: Icon(
-                    _source ? LucideIcons.bookOpen : LucideIcons.code,
-                    size: 20,
-                  ),
-                ),
-                FutureBuilder(
-                  future: _markdownData,
-                  builder: (context, snapshot) => IconButton(
-                    onPressed: snapshot.hasData && _headings.isNotEmpty
-                        ? _contents
-                        : null,
-                    tooltip: t('Sommaire', 'Contents'),
-                    icon: const Icon(LucideIcons.list, size: 20),
-                  ),
-                ),
-              ],
-              IconButton(
-                onPressed: _toggleSearch,
-                tooltip: t('Rechercher', 'Search'),
-                icon: const Icon(LucideIcons.search, size: 20),
-              ),
-              if (!render && !_search) ...[
-                IconButton(
-                  onPressed: _font <= 10
-                      ? null
-                      : () => setState(() => _font -= 1),
-                  tooltip: t('Réduire le texte', 'Smaller text'),
-                  icon: const Icon(LucideIcons.minus, size: 19),
-                ),
-                IconButton(
-                  onPressed: _font >= 25
-                      ? null
-                      : () => setState(() => _font += 1),
-                  tooltip: t('Agrandir le texte', 'Larger text'),
-                  icon: const Icon(LucideIcons.plus, size: 19),
-                ),
-                if (pages.length > 1 || _firstVisibleLine > 0) ...[
-                  IconButton(
-                    onPressed: _page > 0 ? () => _go(pages, _page - 1) : null,
-                    tooltip: t('Précédent', 'Previous'),
-                    icon: const Icon(LucideIcons.chevronLeft, size: 19),
-                  ),
-                  TextButton(
-                    onPressed: () async {
-                      final value = await askText(
-                        context,
-                        t('Aller au bloc', 'Go to block'),
-                        initial: '${_page + 1}',
-                        validate: (text) {
-                          final index = int.tryParse(text) ?? 0;
-                          return index > 0 && index <= pages.length
-                              ? null
-                              : '1–${pages.length}';
-                        },
-                      );
-                      if (mounted && value != null) {
-                        _go(pages, int.parse(value) - 1);
-                      }
-                    },
-                    child: Text('${_page + 1} / ${pages.length}'),
-                  ),
-                  IconButton(
-                    onPressed: _page + 1 < pages.length
-                        ? () => _go(pages, _page + 1)
-                        : null,
-                    tooltip: t('Suivant', 'Next'),
-                    icon: const Icon(LucideIcons.chevronRight, size: 19),
-                  ),
-                ],
-              ],
-            ],
           ),
         ],
       );
