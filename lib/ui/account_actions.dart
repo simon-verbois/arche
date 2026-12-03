@@ -799,7 +799,6 @@ class _TrashPageState extends State<TrashPage> {
                 },
               ),
             ),
-          if (busy) const LinearProgressIndicator(),
           Expanded(
             child: FutureBuilder(
               future: files,

@@ -180,7 +180,6 @@ class _TextEditorState extends State<_TextEditor> {
             return SafeArea(
               child: Column(
                 children: [
-                  if (_saving) const LinearProgressIndicator(minHeight: 2),
                   Expanded(
                     child: Center(
                       child: ConstrainedBox(

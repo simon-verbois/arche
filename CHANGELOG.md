@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [2026.49.6] - 2026-12-03
+
+### Fixed
+
+- Reduce launcher icon zoom and strengthen the green contrast while preserving the original logo.
+- Keep the wordmark and tab titles stable during folder navigation, place Back beside the title, remove tool-group backgrounds and hide loading bars.
+
 ## [2026.49.5] - 2026-12-03
 
 ### Fixed

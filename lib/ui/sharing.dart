@@ -203,7 +203,7 @@ class _SharesPanelState extends State<SharesPanel> {
           future: shares,
           builder: (context, snapshot) {
             if (snapshot.connectionState != ConnectionState.done) {
-              return const LinearProgressIndicator(minHeight: 2);
+              return const SizedBox.shrink();
             }
             if (snapshot.hasError) {
               return EmptyNotice(
@@ -511,7 +511,6 @@ class _PermissionsPageState extends State<PermissionsPage> {
                       ),
                   ],
                 ),
-              if (busy) const LinearProgressIndicator(minHeight: 2),
               if (permissions.isEmpty)
                 EmptyNotice(
                   t('Aucun accès supplémentaire', 'No additional access'),
@@ -1029,7 +1028,6 @@ class _LinkFormState extends State<_LinkForm> {
             onPressed: _busy ? null : _submit,
             child: Text(t('Enregistrer', 'Save')),
           ),
-          if (_busy) const LinearProgressIndicator(),
         ],
       ),
     );

@@ -500,11 +500,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     TabPage.transfers => LucideIcons.arrowDownUp,
   };
 
-  String _title() => _stack.lastOrNull?.$2.isNotEmpty == true
-      ? _stack.last.$2
-      : _tab == TabPage.files
-      ? t('Fichiers', 'Files')
-      : _tabName(_tab);
+  String _title() => _tabName(_tab);
 
   String _message(Object error) {
     if (error is FlutterAppAuthUserCancelledException) {
@@ -870,7 +866,20 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         (index) => setState(() => _transferFilter = index),
       );
     }
-    return PageHead(_title(), controls: controls);
+    return PageHead(
+      _title(),
+      titleTrailing:
+          _inside && (_tab == TabPage.files || _tab == TabPage.spaces)
+          ? FoliraIconButton(
+              icon: LucideIcons.arrowLeft,
+              tooltip: t('Retour', 'Back'),
+              width: 32,
+              iconSize: 22,
+              onPressed: _back,
+            )
+          : null,
+      controls: controls,
+    );
   }
 
   Widget _entry(
@@ -1538,10 +1547,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          if (_loading)
-            const SliverToBoxAdapter(
-              child: LinearProgressIndicator(minHeight: 2),
-            ),
           if (_error != null)
             SliverToBoxAdapter(
               child: EmptyNotice(
@@ -1717,27 +1722,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      Expanded(
-                        child: Row(
-                          children: [
-                            if ((_tab == TabPage.files ||
-                                    _tab == TabPage.spaces) &&
-                                _inside) ...[
-                              Transform.translate(
-                                offset: const Offset(-8, 0),
-                                child: FoliraIconButton(
-                                  icon: LucideIcons.arrowLeft,
-                                  tooltip: t('Retour', 'Back'),
-                                  iconSize: 24,
-                                  onPressed: _back,
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                            ],
-                            const Wordmark(),
-                          ],
-                        ),
-                      ),
+                      const Expanded(child: Wordmark()),
                       _avatarButton(),
                     ],
                   ),

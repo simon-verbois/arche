@@ -123,12 +123,7 @@ class _ReadmeCardState extends State<ReadmeCard> {
                       ),
                     );
                   }
-                  if (!snapshot.hasData) {
-                    return const Padding(
-                      padding: EdgeInsets.only(top: 13),
-                      child: LinearProgressIndicator(minHeight: 2),
-                    );
-                  }
+                  if (!snapshot.hasData) return const SizedBox.shrink();
                   return Padding(
                     padding: const EdgeInsets.only(top: 13),
                     child: MarkdownContent(

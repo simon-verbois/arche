@@ -789,7 +789,6 @@ class _SearchOverlayState extends State<_SearchOverlay> {
                       ],
                     ),
                   ),
-                  if (_pending) const LinearProgressIndicator(minHeight: 2),
                   Flexible(
                     child: ConstrainedBox(
                       constraints: BoxConstraints(

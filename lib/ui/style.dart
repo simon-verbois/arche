@@ -337,15 +337,9 @@ class ToolGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = Palette.of(context);
     return Container(
       height: 44,
       padding: const EdgeInsets.all(5),
-      decoration: BoxDecoration(
-        color: p.surface,
-        border: Border.all(color: p.line),
-        borderRadius: BorderRadius.circular(18),
-      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -360,8 +354,9 @@ class ToolGroup extends StatelessWidget {
 }
 
 class PageHead extends StatelessWidget {
-  const PageHead(this.title, {super.key, this.controls});
+  const PageHead(this.title, {super.key, this.titleTrailing, this.controls});
   final String title;
+  final Widget? titleTrailing;
   final Widget? controls;
 
   @override
@@ -370,16 +365,26 @@ class PageHead extends StatelessWidget {
     child: Row(
       children: [
         Expanded(
-          child: Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 28,
-              height: 1.15,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -1.1,
-            ),
+          child: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 28,
+                    height: 1.15,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -1.1,
+                  ),
+                ),
+              ),
+              if (titleTrailing != null) ...[
+                const SizedBox(width: 4),
+                titleTrailing!,
+              ],
+            ],
           ),
         ),
         if (controls != null) ...[

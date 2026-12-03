@@ -96,8 +96,47 @@ void main() {
         ),
       ),
     );
-    expect(tester.getSize(find.byType(ToolGroup)), const Size(120, 44));
+    expect(tester.getSize(find.byType(ToolGroup)), const Size(118, 44));
+    expect(
+      tester
+          .widget<Container>(
+            find
+                .descendant(
+                  of: find.byType(ToolGroup),
+                  matching: find.byType(Container),
+                )
+                .first,
+          )
+          .decoration,
+      isNull,
+    );
     expect(find.byType(FoliraIconButton), findsNWidgets(3));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('page back action stays directly beside the title', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: const Palette(false).theme(),
+        home: Scaffold(
+          body: PageHead(
+            'Fichiers',
+            titleTrailing: FoliraIconButton(
+              icon: LucideIcons.arrowLeft,
+              tooltip: 'Retour',
+              onPressed: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      tester.getTopLeft(find.byTooltip('Retour')).dx,
+      greaterThan(tester.getTopRight(find.text('Fichiers')).dx),
+    );
     expect(tester.takeException(), isNull);
   });
 
