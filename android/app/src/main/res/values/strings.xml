@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Folira</string>
+    <string name="notification_downloads">Downloads</string>
+    <string name="notification_transfers">Transfers</string>
+    <string name="notification_sync">Background synchronization</string>
+</resources>

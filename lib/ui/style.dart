@@ -2,9 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../cloud/opencloud.dart';
+import 'localizations.dart';
 
-String tr(BuildContext context, String fr, String en) =>
-    Localizations.localeOf(context).languageCode == 'fr' ? fr : en;
+String tr(BuildContext context, String fr, String en) {
+  final code = Localizations.localeOf(context).languageCode;
+  return code == 'fr'
+      ? fr
+      : code == 'en'
+      ? en
+      : translate(code, en);
+}
 
 class Palette {
   const Palette(this.dark);
@@ -142,9 +149,9 @@ String units(BuildContext context, int bytes) {
     size /= 1024;
     unit++;
   }
-  final f = Localizations.localeOf(context).languageCode == 'fr';
+  final code = Localizations.localeOf(context).languageCode;
   final value = size.toStringAsFixed(unit == 0 || size >= 10 ? 0 : 1);
-  return '${f ? value.replaceAll('.', ',') : value} ${f ? labels[unit] : english[unit]}';
+  return '${code == 'en' ? value : value.replaceAll('.', ',')} ${code == 'fr' ? labels[unit] : english[unit]}';
 }
 
 String dateLabel(BuildContext context, DateTime date) {
@@ -183,8 +190,60 @@ String fileMeta(BuildContext context, CloudFile file) => [
   if (file.modified != null) dateLabel(context, file.modified!),
 ].join(' · ');
 
-String amount(BuildContext context, int count, String fr, String en) =>
-    '$count ${tr(context, fr, en)}${count > 1 ? 's' : ''}';
+const _amountSingular = {
+  'item': {
+    'de': 'Element',
+    'es': 'elemento',
+    'it': 'elemento',
+    'nl': 'item',
+    'pt': 'item',
+  },
+  'space': {
+    'de': 'Bereich',
+    'es': 'espacio',
+    'it': 'spazio',
+    'nl': 'ruimte',
+    'pt': 'espaço',
+  },
+  'matching line': {
+    'de': 'passende Zeile',
+    'es': 'línea coincidente',
+    'it': 'riga corrispondente',
+    'nl': 'overeenkomende regel',
+    'pt': 'linha correspondente',
+  },
+};
+const _amountPlural = {
+  'item': {
+    'de': 'Elemente',
+    'es': 'elementos',
+    'it': 'elementi',
+    'nl': 'items',
+    'pt': 'itens',
+  },
+  'space': {
+    'de': 'Bereiche',
+    'es': 'espacios',
+    'it': 'spazi',
+    'nl': 'ruimten',
+    'pt': 'espaços',
+  },
+  'matching line': {
+    'de': 'passende Zeilen',
+    'es': 'líneas coincidentes',
+    'it': 'righe corrispondenti',
+    'nl': 'overeenkomende regels',
+    'pt': 'linhas correspondentes',
+  },
+};
+
+String amount(BuildContext context, int count, String fr, String en) {
+  final code = Localizations.localeOf(context).languageCode;
+  if (code == 'fr') return '$count $fr${count == 1 ? '' : 's'}';
+  if (code == 'en') return '$count $en${count == 1 ? '' : 's'}';
+  final labels = count == 1 ? _amountSingular : _amountPlural;
+  return '$count ${labels[en]?[code] ?? translate(code, en)}';
+}
 
 class TypeIcon extends StatelessWidget {
   const TypeIcon(this.file, {super.key, this.image, this.expand = false});
@@ -800,48 +859,92 @@ Future<String?> askText(
   String? submitLabel,
   bool obscure = false,
   bool allowEmpty = false,
+  bool popup = false,
   String? Function(String)? validate,
 }) async {
   final controller = TextEditingController(text: initial);
   final form = GlobalKey<FormState>();
-  final result = await foliraSheet<String>(context, title, (context) {
-    void submit() {
-      if (form.currentState!.validate()) {
-        Navigator.pop(context, controller.text.trim());
-      }
-    }
+  final result = popup
+      ? await showDialog<String>(
+          context: context,
+          builder: (context) {
+            void submit() {
+              if (form.currentState!.validate()) {
+                Navigator.pop(context, controller.text.trim());
+              }
+            }
 
-    return Form(
-      key: form,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            label ?? title,
-            style: TextStyle(color: Palette.of(context).muted, fontSize: 12),
-          ),
-          const SizedBox(height: 6),
-          TextFormField(
-            controller: controller,
-            autofocus: true,
-            obscureText: obscure,
-            validator: (value) =>
-                validate?.call(value?.trim() ?? '') ??
-                (!allowEmpty && (value?.trim().isEmpty ?? true)
-                    ? tr(context, 'Champ requis', 'Required')
-                    : null),
-            onFieldSubmitted: (_) => submit(),
-          ),
-          const SizedBox(height: 12),
-          FilledButton(
-            style: sheetPrimaryStyle(context),
-            onPressed: submit,
-            child: Text(submitLabel ?? tr(context, 'Valider', 'Confirm')),
-          ),
-        ],
-      ),
-    );
-  });
+            return AlertDialog(
+              title: Text(title),
+              content: Form(
+                key: form,
+                child: TextFormField(
+                  controller: controller,
+                  autofocus: true,
+                  obscureText: obscure,
+                  decoration: InputDecoration(labelText: label ?? title),
+                  validator: (value) =>
+                      validate?.call(value?.trim() ?? '') ??
+                      (!allowEmpty && (value?.trim().isEmpty ?? true)
+                          ? tr(context, 'Champ requis', 'Required')
+                          : null),
+                  onFieldSubmitted: (_) => submit(),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(tr(context, 'Annuler', 'Cancel')),
+                ),
+                FilledButton(
+                  onPressed: submit,
+                  child: Text(submitLabel ?? tr(context, 'Valider', 'Confirm')),
+                ),
+              ],
+            );
+          },
+        )
+      : await foliraSheet<String>(context, title, (context) {
+          void submit() {
+            if (form.currentState!.validate()) {
+              Navigator.pop(context, controller.text.trim());
+            }
+          }
+
+          return Form(
+            key: form,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  label ?? title,
+                  style: TextStyle(
+                    color: Palette.of(context).muted,
+                    fontSize: 12,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                TextFormField(
+                  controller: controller,
+                  autofocus: true,
+                  obscureText: obscure,
+                  validator: (value) =>
+                      validate?.call(value?.trim() ?? '') ??
+                      (!allowEmpty && (value?.trim().isEmpty ?? true)
+                          ? tr(context, 'Champ requis', 'Required')
+                          : null),
+                  onFieldSubmitted: (_) => submit(),
+                ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  style: sheetPrimaryStyle(context),
+                  onPressed: submit,
+                  child: Text(submitLabel ?? tr(context, 'Valider', 'Confirm')),
+                ),
+              ],
+            ),
+          );
+        });
   // Keep the controller alive until the reverse sheet transition completes.
   Future<void>.delayed(const Duration(seconds: 1), controller.dispose);
   return result;

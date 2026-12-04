@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [2026.49.12] - 2026-12-04
+
+### Added
+
+- Add German, Spanish, Italian, Dutch and European Portuguese interface translations while keeping documentation in English.
+- Add a seven-language static presentation website for GitHub Pages with local assets and a validated deployment workflow.
+- Show Folira’s interface in the README and website using screenshots generated with fictional accounts and files.
+
+### Fixed
+
+- Choose the Android download destination before starting the network request and stream directly into it without a full internal copy.
+- Show direct-download progress, completion and failure in Android notifications.
+- Add separate Android notification channels for downloads, transfers and background synchronization, with a shortcut from Settings.
+- Use a keyboard-safe dialog for new folders and allow folder creation inside the destination picker.
+- Group extracted archives into one transfer and one notification with aggregate progress.
+- Paginate transfers in batches of 50 and move completed-transfer cleanup into a floating action.
+
 ## [2026.49.11] - 2026-12-04
 
 ### Fixed

@@ -33,6 +33,7 @@ class Transfer {
     this.etag,
     this.editingKey,
     this.textEdit = false,
+    this.batch,
   });
   factory Transfer.fromJson(Json json) {
     final transfer = Transfer(
@@ -45,6 +46,7 @@ class Transfer {
       etag: json['etag'] as String?,
       editingKey: json['editingKey'] as String?,
       textEdit: json['textEdit'] == true,
+      batch: json['batch'] as String?,
     );
     transfer.uploadSession = Uri.tryParse(
       json['uploadSession'] as String? ?? '',
@@ -68,7 +70,7 @@ class Transfer {
   String name;
   final TransferKind kind;
   Uri uri;
-  final String? source, editingKey;
+  final String? source, editingKey, batch;
   final bool textEdit;
   String? etag;
   Uri? uploadSession;
@@ -95,6 +97,7 @@ class Transfer {
     'etag': etag,
     'editingKey': editingKey,
     'textEdit': textEdit,
+    'batch': batch,
     'uploadSession': uploadSession?.toString(),
     'failureStatus': lastFailureStatus,
     'attempts': attempts,
@@ -103,6 +106,74 @@ class Transfer {
     'received': received,
     'total': total,
   };
+}
+
+class TransferBatch {
+  const TransferBatch(this.items);
+  final List<Transfer> items;
+
+  String get id => items.first.id;
+  String get name => items.first.batch ?? items.first.name;
+  TransferKind get kind => items.first.kind;
+  Transfer? get single => items.length == 1 ? items.first : null;
+  bool get finished => items.every((item) => item.finished);
+  double get speed => items.fold(0, (total, item) => total + item.speed);
+  Object? get error => items
+      .where((item) => item.status == TransferStatus.failed)
+      .firstOrNull
+      ?.error;
+  int? get failureStatus => items
+      .where((item) => item.status == TransferStatus.failed)
+      .firstOrNull
+      ?.failureStatus;
+  DateTime? get retryAt => items
+      .where((item) => item.status == TransferStatus.waiting)
+      .firstOrNull
+      ?.retryAt;
+  TransferStatus get status {
+    if (items.every((item) => item.status == TransferStatus.done)) {
+      return TransferStatus.done;
+    }
+    if (items.every((item) => item.status == TransferStatus.canceled)) {
+      return TransferStatus.canceled;
+    }
+    if (items.any((item) => item.status == TransferStatus.running)) {
+      return TransferStatus.running;
+    }
+    if (items.any((item) => item.status == TransferStatus.waiting)) {
+      return TransferStatus.waiting;
+    }
+    if (items.any((item) => item.status == TransferStatus.failed)) {
+      return TransferStatus.failed;
+    }
+    if (items.any((item) => item.status == TransferStatus.paused)) {
+      return TransferStatus.paused;
+    }
+    return TransferStatus.waiting;
+  }
+
+  double? get progress {
+    if (items.every((item) => item.status == TransferStatus.done)) return 1;
+    final total = items.fold<int>(
+      0,
+      (sum, item) => sum + (item.total > 0 ? item.total : 0),
+    );
+    if (total > 0) {
+      final received = items.fold<int>(0, (sum, item) => sum + item.received);
+      return (received / total).clamp(0, 1);
+    }
+    if (items.any((item) => item.status == TransferStatus.running)) return null;
+    final complete = items.where((item) => item.finished).length;
+    return complete / items.length;
+  }
+}
+
+List<TransferBatch> groupTransfers(Iterable<Transfer> items) {
+  final groups = <String, List<Transfer>>{};
+  for (final item in items) {
+    groups.putIfAbsent(item.batch ?? item.id, () => []).add(item);
+  }
+  return [for (final items in groups.values) TransferBatch(items)];
 }
 
 class AccountStorage extends ChangeNotifier {
@@ -389,6 +460,7 @@ class AccountStorage extends ChangeNotifier {
     CloudFile? replacement,
     String? editingKey,
     bool textEdit = false,
+    String? batch,
   }) async {
     if (_closed) return;
     final uri = replacement?.uri ?? childUri(directory, [name]);
@@ -441,7 +513,9 @@ class AccountStorage extends ChangeNotifier {
       etag: replacement?.etag,
       editingKey: editingKey,
       textEdit: textEdit,
+      batch: batch,
     );
+    upload.total = await source.length();
     transfers.insert(0, upload);
     try {
       await _changed();

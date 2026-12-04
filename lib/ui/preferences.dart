@@ -11,6 +11,7 @@ import '../cloud/opencloud.dart';
 import '../cloud/storage.dart';
 import '../platform.dart';
 import 'changelog.dart';
+import 'localizations.dart';
 import 'style.dart';
 
 class Preferences extends ChangeNotifier {
@@ -24,6 +25,11 @@ class Preferences extends ChangeNotifier {
   Locale? get locale => switch (value('language', 'system')) {
     'fr' => const Locale('fr'),
     'en' => const Locale('en'),
+    'de' => const Locale('de'),
+    'es' => const Locale('es'),
+    'it' => const Locale('it'),
+    'nl' => const Locale('nl'),
+    'pt' => const Locale('pt'),
     _ => null,
   };
   bool get lock => enabled('lock');
@@ -200,8 +206,10 @@ class SettingsPage extends StatelessWidget {
                     }),
                     choose('language', t('Langue', 'Language'), {
                       'system': t('Système', 'System'),
-                      'fr': 'Français',
-                      'en': 'English',
+                      for (final code in appLocales.map(
+                        (locale) => locale.languageCode,
+                      ))
+                        code: languageNames[code]!,
                     }),
                   ]),
                   group(t('Navigation et fichiers', 'Navigation and files'), [
@@ -283,14 +291,27 @@ class SettingsPage extends StatelessWidget {
                       'notifications',
                       'Notifications',
                       check: (value) async {
-                        if (value && Platform.isAndroid) {
-                          await Phone.channel.invokeMethod<void>(
-                            'requestNotifications',
-                          );
-                        }
+                        if (value) await Phone.requestNotifications();
                         return true;
                       },
                     ),
+                    if (Platform.isAndroid)
+                      ListTile(
+                        title: Text(
+                          t('Catégories Android', 'Android categories'),
+                        ),
+                        subtitle: Text(
+                          t(
+                            'Téléchargements, transferts et synchronisation',
+                            'Downloads, transfers and synchronization',
+                          ),
+                        ),
+                        trailing: const Icon(
+                          LucideIcons.chevronRight,
+                          size: 18,
+                        ),
+                        onTap: Phone.openNotificationSettings,
+                      ),
                   ]),
                   if (files != null || showStorage != null)
                     group(t('Stockage', 'Storage'), [

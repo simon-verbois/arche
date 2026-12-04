@@ -2,6 +2,16 @@
 
 Client mobile indépendant pour OpenCloud. Folira utilise directement l’instance de chaque compte.
 
+## Aperçu
+
+| Fichiers | Espaces | Choix de la destination | Transferts |
+| --- | --- | --- | --- |
+| <img src="docs/illustrations/files.png" alt="Liste des fichiers et dossiers" width="200"> | <img src="docs/illustrations/spaces.png" alt="Liste des espaces de projet" width="200"> | <img src="docs/illustrations/share.png" alt="Création d’un dossier dans le sélecteur de destination" width="200"> | <img src="docs/illustrations/transfers.png" alt="Suivi des transferts et de leur progression" width="200"> |
+
+Captures de Folira en anglais réalisées avec un compte et des fichiers fictifs.
+
+Le [site vitrine](https://simon-verbois.github.io/folira/) présente également les lecteurs, le partage Android et le fonctionnement hors ligne dans les sept langues de l’application.
+
 ## Développement
 
 Prérequis Android : Flutter 3.47, JDK 17 ou supérieur, SDK Android 36 et un appareil ou un émulateur.
@@ -46,6 +56,6 @@ Le certificat de test est chargé uniquement par le test d’intégration. Utili
 
 Le menu d’un fichier TXT modifiable donne accès à l’éditeur intégré. Il accepte le texte UTF-8 jusqu’à 4 Mo. Un enregistrement rejoint la file de transferts et conserve la version de départ comme condition côté serveur. En cas de conflit, la modification locale peut être envoyée sous un autre nom depuis l’onglet Transferts.
 
-Android planifie la reprise des transferts et l’actualisation des copies épinglées après la fin du processus, selon la disponibilité du réseau et les contraintes du système. Après un arrêt forcé dans les paramètres Android, il faut rouvrir Folira pour réactiver les tâches.
+Android planifie la reprise des transferts et l’actualisation des copies épinglées après la fin du processus, selon la disponibilité du réseau et les contraintes du système. Après un arrêt forcé dans les paramètres Android, il faut rouvrir Folira pour réactiver les tâches. Les téléchargements directs, les transferts et la synchronisation utilisent des canaux de notification distincts, réglables depuis les paramètres de Folira ou d’Android.
 
 Les partages reçus d’autres applications Android sont limités à 50 fichiers, 2 Gio par fichier et 2 Gio au total. Cette limite ne concerne pas l’import depuis le sélecteur de fichiers.

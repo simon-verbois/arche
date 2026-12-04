@@ -60,6 +60,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   bool _transferService = false;
   bool _loading = false, _online = false, _selection = false;
   int _revision = 0, _favoriteFilter = 0, _shareFilter = 0, _transferFilter = 0;
+  int _transferLimit = 50;
   Object? _error;
   Future<Uint8List>? _avatar;
 
@@ -382,6 +383,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       _favoriteFilter = 0;
       _shareFilter = 0;
       _transferFilter = 0;
+      _transferLimit = 50;
       if (tab == TabPage.files && _personal != null) {
         _stack.add((_personal!.root, ''));
       }
@@ -866,7 +868,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           t('Terminés', 'Completed'),
         ],
         _transferFilter,
-        (index) => setState(() => _transferFilter = index),
+        (index) => setState(() {
+          _transferFilter = index;
+          _transferLimit = 50;
+        }),
       );
     }
     return PageHead(_title(), controls: controls);
@@ -1298,16 +1303,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     TransferStatus.canceled => t('Annulé', 'Canceled'),
   };
 
-  List<Transfer> get _transfers => (_store?.transfers ?? const <Transfer>[])
-      .where(
-        (item) =>
-            _transferFilter == 0 ||
-            (_transferFilter == 1 && !item.finished) ||
-            (_transferFilter == 2 && item.finished),
-      )
-      .toList();
+  List<TransferBatch> get _filteredTransfers => groupTransfers(
+    (_store?.transfers ?? const <Transfer>[]).where(
+      (item) =>
+          _transferFilter == 0 ||
+          (_transferFilter == 1 && !item.finished) ||
+          (_transferFilter == 2 && item.finished),
+    ),
+  );
 
-  Widget _transferRow(Transfer item) {
+  List<TransferBatch> get _transfers =>
+      _filteredTransfers.take(_transferLimit).toList();
+
+  Widget _transferRow(TransferBatch item) {
     final p = Palette.of(context);
     final progress =
         item.progress ?? (item.status == TransferStatus.done ? 1.0 : 0.0);
@@ -1399,38 +1407,41 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _transferMenu(Transfer item) async {
+  Future<void> _transferMenu(TransferBatch batch) async {
     final store = _store!;
-    final action = await actionSheet(context, item.name, [
-      if (item.status == TransferStatus.running ||
-          item.status == TransferStatus.waiting)
+    final single = batch.single;
+    final action = await actionSheet(context, batch.name, [
+      if (batch.status == TransferStatus.running ||
+          batch.status == TransferStatus.waiting)
         SheetAction('pause', LucideIcons.pause, t('Mettre en pause', 'Pause')),
-      if (item.status == TransferStatus.paused ||
-          item.status == TransferStatus.failed)
+      if (batch.status == TransferStatus.paused ||
+          batch.status == TransferStatus.failed)
         SheetAction(
           'resume',
           LucideIcons.play,
-          item.status == TransferStatus.paused
+          batch.status == TransferStatus.paused
               ? t('Reprendre', 'Resume')
               : t('Relancer', 'Retry'),
         ),
-      if (item.kind == TransferKind.upload &&
-          item.status == TransferStatus.failed &&
-          [409, 412].contains(item.failureStatus))
+      if (single != null &&
+          single.kind == TransferKind.upload &&
+          single.status == TransferStatus.failed &&
+          [409, 412].contains(single.failureStatus))
         SheetAction(
           'rename',
           LucideIcons.pencil,
           t('Importer sous un autre nom', 'Upload under another name'),
         ),
-      if (!item.finished)
+      if (batch.items.any((item) => !item.finished))
         SheetAction(
           'cancel',
           LucideIcons.x,
           t('Annuler le transfert', 'Cancel transfer'),
           danger: true,
         ),
-      if (item.status == TransferStatus.done &&
-          item.kind == TransferKind.download)
+      if (single != null &&
+          single.status == TransferStatus.done &&
+          single.kind == TransferKind.download)
         SheetAction(
           'save',
           LucideIcons.download,
@@ -1441,23 +1452,37 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     await _guard(() async {
       switch (action) {
         case 'pause':
-          await store.setStatus(item, TransferStatus.paused);
+          for (final item in batch.items.where(
+            (item) =>
+                item.status == TransferStatus.running ||
+                item.status == TransferStatus.waiting,
+          )) {
+            await store.setStatus(item, TransferStatus.paused);
+          }
         case 'resume':
-          await store.setStatus(item, TransferStatus.waiting);
+          for (final item in batch.items.where(
+            (item) =>
+                item.status == TransferStatus.paused ||
+                item.status == TransferStatus.failed,
+          )) {
+            await store.setStatus(item, TransferStatus.waiting);
+          }
         case 'rename':
           final name = await _fileName(
             t('Importer sous un autre nom', 'Upload under another name'),
-            initial: item.name,
+            initial: single!.name,
           );
-          if (name != null) await store.resolveUploadConflict(item, name);
+          if (name != null) await store.resolveUploadConflict(single, name);
         case 'cancel':
-          await store.setStatus(item, TransferStatus.canceled);
+          for (final item in batch.items.where((item) => !item.finished)) {
+            await store.setStatus(item, TransferStatus.canceled);
+          }
         case 'save':
           await Phone.document(
-            File(item.path),
+            File(single!.path),
             CloudFile(
-              uri: item.uri,
-              name: item.name,
+              uri: single.uri,
+              name: single.name,
               folder: false,
             ).contentType,
             'export',
@@ -1471,7 +1496,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final cloud = _cloud;
     final transfers = _tab == TabPage.transfers
         ? _transfers
-        : const <Transfer>[];
+        : const <TransferBatch>[];
     return IgnorePointer(
       ignoring: _loading,
       child: RefreshIndicator(
@@ -1545,25 +1570,57 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
-              if (_store?.transfers.any((item) => item.finished) == true)
+              if (_filteredTransfers.length > _transferLimit)
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: OutlinedButton(
                       style: sheetSecondaryStyle(context),
-                      onPressed: () => _guard(() => _store!.clearCompleted()),
-                      child: Text(
-                        t(
-                          'Effacer les transferts terminés',
-                          'Clear completed transfers',
-                        ),
-                      ),
+                      onPressed: () => setState(() => _transferLimit += 50),
+                      child: Text(t('Afficher la suite', 'Show more')),
                     ),
                   ),
                 ),
             ],
             const SliverToBoxAdapter(child: SizedBox(height: 160)),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget? _cleanupButton() {
+    if (_store?.transfers.any((item) => item.finished) != true) return null;
+    return Padding(
+      padding: const EdgeInsets.only(right: 4),
+      child: Transform.translate(
+        offset: const Offset(0, 3),
+        child: Tooltip(
+          message: t(
+            'Effacer les transferts terminés',
+            'Clear completed transfers',
+          ),
+          child: Material(
+            color: Palette.of(context).accent,
+            elevation: 4,
+            shadowColor: const Color(0x1517231f),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(17),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => _guard(() => _store!.clearCompleted()),
+              child: SizedBox(
+                width: 53,
+                height: 53,
+                child: Icon(
+                  LucideIcons.trash2,
+                  size: 23,
+                  color: Palette.of(context).onAccent,
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -1591,8 +1648,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       child: Scaffold(
         extendBody: true,
         bottomNavigationBar: _nav(),
-        floatingActionButton:
-            _store == null || (_tab != TabPage.files && _tab != TabPage.spaces)
+        floatingActionButton: _store == null
+            ? null
+            : _tab == TabPage.transfers
+            ? _cleanupButton()
+            : (_tab != TabPage.files && _tab != TabPage.spaces)
             ? null
             : Padding(
                 padding: const EdgeInsets.only(right: 4),

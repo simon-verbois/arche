@@ -1,0 +1,92 @@
+package eu.folira.folira
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+
+internal const val DOWNLOADS_CHANNEL = "folira_downloads"
+internal const val TRANSFERS_CHANNEL = "folira_transfers"
+internal const val SYNC_CHANNEL = "folira_transfer_service"
+
+internal fun configureNotifications(context: Context) {
+    if (Build.VERSION.SDK_INT < 26) return
+    val manager = context.getSystemService(NotificationManager::class.java)
+    manager.createNotificationChannel(NotificationChannel(
+        DOWNLOADS_CHANNEL, context.getString(R.string.notification_downloads), NotificationManager.IMPORTANCE_DEFAULT
+    ))
+    manager.createNotificationChannel(NotificationChannel(
+        TRANSFERS_CHANNEL, context.getString(R.string.notification_transfers), NotificationManager.IMPORTANCE_LOW
+    ))
+    manager.createNotificationChannel(NotificationChannel(
+        SYNC_CHANNEL, context.getString(R.string.notification_sync), NotificationManager.IMPORTANCE_LOW
+    ))
+}
+
+private fun notificationBuilder(context: Context, channel: String): Notification.Builder {
+    configureNotifications(context)
+    return if (Build.VERSION.SDK_INT >= 26) {
+        Notification.Builder(context, channel)
+    } else {
+        @Suppress("DEPRECATION")
+        Notification.Builder(context)
+    }
+}
+
+private fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
+    context, 0,
+    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+)
+
+internal fun syncNotification(context: Context, label: String?): Notification =
+    notificationBuilder(context, SYNC_CHANNEL)
+        .setSmallIcon(android.R.drawable.stat_sys_download)
+        .setContentTitle(context.getString(R.string.app_name))
+        .setContentText(label)
+        .setContentIntent(openApp(context))
+        .setOngoing(true)
+        .setOnlyAlertOnce(true)
+        .setVisibility(Notification.VISIBILITY_SECRET)
+        .setProgress(0, 0, true)
+        .build()
+
+internal fun notifyTransfer(context: Context, id: Int, name: String, status: String, progress: Int?) {
+    val manager = context.getSystemService(NotificationManager::class.java)
+    if (status.isEmpty()) {
+        manager.cancel(id)
+        return
+    }
+    val builder = notificationBuilder(context, TRANSFERS_CHANNEL)
+        .setSmallIcon(android.R.drawable.stat_sys_download)
+        .setContentTitle(name)
+        .setContentText(status)
+        .setContentIntent(openApp(context))
+        .setOnlyAlertOnce(true)
+        .setLocalOnly(true)
+        .setVisibility(Notification.VISIBILITY_SECRET)
+    if (progress != null) builder.setProgress(100, progress.coerceIn(0, 100), progress < 0)
+    if (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+        manager.notify(id, builder.build())
+    }
+}
+
+internal fun notifyDownload(context: Context, id: Int, name: String, status: String, progress: Int?, terminal: Boolean) {
+    if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+    val builder = notificationBuilder(context, DOWNLOADS_CHANNEL)
+        .setSmallIcon(if (terminal) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_sys_download)
+        .setContentTitle(name)
+        .setContentText(status)
+        .setContentIntent(openApp(context))
+        .setOnlyAlertOnce(true)
+        .setLocalOnly(true)
+        .setVisibility(Notification.VISIBILITY_SECRET)
+        .setOngoing(!terminal)
+        .setAutoCancel(terminal)
+    if (!terminal && progress != null) builder.setProgress(100, progress.coerceIn(0, 100), progress < 0)
+    context.getSystemService(NotificationManager::class.java).notify(id, builder.build())
+}

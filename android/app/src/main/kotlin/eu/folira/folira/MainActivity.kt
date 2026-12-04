@@ -1,15 +1,13 @@
 package eu.folira.folira
 
 import android.app.Activity
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import com.ryanheise.audioservice.AudioServiceFragmentActivity
@@ -20,6 +18,9 @@ import java.io.IOException
 import java.util.concurrent.Executors
 
 class MainActivity : AudioServiceFragmentActivity() {
+    private data class PendingDownload(val name: String, val mime: String, val result: MethodChannel.Result)
+    private data class DownloadTarget(val descriptor: ParcelFileDescriptor, val uri: Uri)
+
     companion object {
         private const val MAX_INCOMING_FILES = 50
         private const val MAX_INCOMING_FILE_BYTES = 2L * 1024 * 1024 * 1024
@@ -30,8 +31,12 @@ class MainActivity : AudioServiceFragmentActivity() {
     private var channel: MethodChannel? = null
     private var export: Pair<File, MethodChannel.Result>? = null
     private var pendingShare: Intent? = null
+    private var pendingDownload: PendingDownload? = null
+    private val downloads = mutableMapOf<Int, DownloadTarget>()
+    private var nextDownloadId = 1
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        configureNotifications(this)
         pendingShare = intent.takeIf { isShare(it) }
         TransferRecoveryJob.foregroundStarting()
         val engine = com.ryanheise.audioservice.AudioServicePlugin.getFlutterEngine(this)
@@ -59,6 +64,24 @@ class MainActivity : AudioServiceFragmentActivity() {
                             call.argument<Boolean>("offline") == true,
                             call.argument<Boolean>("wifi") == true
                         )
+                        result.success(null)
+                    }
+                    "downloadDocument" -> {
+                        createDownloadDocument(
+                            call.argument<String>("name")!!,
+                            call.argument<String>("mime") ?: "application/octet-stream",
+                            result
+                        )
+                    }
+                    "closeDownload" -> {
+                        val id = call.argument<Int>("id")!!
+                        val target = downloads.remove(id)
+                        if (target != null) {
+                            runCatching { target.descriptor.close() }
+                            if (call.argument<Boolean>("keep") != true) {
+                                runCatching { contentResolver.delete(target.uri, null, null) }
+                            }
+                        }
                         result.success(null)
                     }
                     "document" -> {
@@ -118,6 +141,23 @@ class MainActivity : AudioServiceFragmentActivity() {
                     }
                     "requestNotifications" -> {
                         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 71)
+                        result.success(null)
+                    }
+                    "notificationSettings" -> {
+                        startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                            putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+                        })
+                        result.success(null)
+                    }
+                    "notifyDownload" -> {
+                        notifyDownload(
+                            this,
+                            call.argument<Int>("id") ?: 0,
+                            call.argument<String>("name").orEmpty(),
+                            call.argument<String>("status").orEmpty(),
+                            call.argument<Int>("progress"),
+                            call.argument<Boolean>("terminal") == true
+                        )
                         result.success(null)
                     }
                     "notify" -> {
@@ -219,6 +259,21 @@ class MainActivity : AudioServiceFragmentActivity() {
 
     private fun fileUri(file: File): Uri = FileProvider.getUriForFile(this, "${packageName}.documents", file)
 
+    private fun createDownloadDocument(name: String, mime: String, result: MethodChannel.Result) {
+        check(pendingDownload == null)
+        pendingDownload = PendingDownload(name, mime, result)
+        try {
+            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = mime
+                putExtra(Intent.EXTRA_TITLE, name)
+            }, 72)
+        } catch (error: Exception) {
+            pendingDownload = null
+            throw error
+        }
+    }
+
     private fun createDocument(file: File, mime: String, result: MethodChannel.Result) {
         check(export == null)
         export = file to result
@@ -236,6 +291,24 @@ class MainActivity : AudioServiceFragmentActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 72) {
+            val pending = pendingDownload ?: return
+            pendingDownload = null
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                pending.result.success(null)
+                return
+            }
+            try {
+                val descriptor = requireNotNull(contentResolver.openFileDescriptor(uri, "w"))
+                val id = nextDownloadId++
+                downloads[id] = DownloadTarget(descriptor, uri)
+                pending.result.success(mapOf("id" to id, "fd" to descriptor.fd, "uri" to uri.toString()))
+            } catch (error: Exception) {
+                pending.result.error("download", error.localizedMessage, null)
+            }
+            return
+        }
         if (requestCode != 70) return
         val (file, result) = export ?: return
         export = null
@@ -253,6 +326,12 @@ class MainActivity : AudioServiceFragmentActivity() {
                 runOnUiThread { result.error("export", error.localizedMessage, null) }
             }
         }
+    }
+
+    override fun onDestroy() {
+        downloads.values.forEach { target -> runCatching { target.descriptor.close() } }
+        downloads.clear()
+        super.onDestroy()
     }
 
 }

@@ -25,7 +25,10 @@ extension _FileActions on _HomeState {
     if (!mounted || !identical(store, _store)) return;
     await _guard(() async {
       if (action == 'folder') {
-        final name = await _fileName(t('Nouveau dossier', 'New folder'));
+        final name = await _fileName(
+          t('Nouveau dossier', 'New folder'),
+          popup: true,
+        );
         if (name == null) return;
         await store.cloud.mkdir(folder, name);
         if (mounted && identical(store, _store) && _folder == folder) {
@@ -53,10 +56,15 @@ extension _FileActions on _HomeState {
     return localName(name);
   }
 
-  Future<String?> _fileName(String title, {String initial = ''}) => askText(
+  Future<String?> _fileName(
+    String title, {
+    String initial = '',
+    bool popup = false,
+  }) => askText(
     context,
     title,
     initial: initial,
+    popup: popup,
     label: t('Nom', 'Name'),
     submitLabel: title == t('Nouveau dossier', 'New folder')
         ? t('Créer', 'Create')
@@ -142,11 +150,7 @@ extension _FileActions on _HomeState {
             action!,
           );
         case 'download':
-          await Phone.document(
-            await store.fileFor(file),
-            file.contentType,
-            'export',
-          );
+          await _downloadFile(store, file);
         case 'extract':
           await _extractArchive(store, file);
         case 'editText':
@@ -247,6 +251,89 @@ extension _FileActions on _HomeState {
           }
       }
     });
+  }
+
+  Future<void> _downloadFile(AccountStorage store, CloudFile file) async {
+    if (!Platform.isAndroid) {
+      await Phone.document(
+        await store.fileFor(file),
+        file.contentType,
+        'export',
+      );
+      return;
+    }
+    final download = await Phone.createDownload(file.name, file.contentType);
+    if (download == null || !mounted) return;
+    final notifications = _prefs.enabled('notifications');
+    final notificationId = 700000 + download.id;
+    void notify(String status, {int? progress, bool terminal = false}) {
+      if (!notifications) return;
+      unawaited(
+        Phone.notifyDownload(
+          id: notificationId,
+          name: file.name,
+          status: status,
+          progress: progress,
+          terminal: terminal,
+        ).catchError((Object _) {}),
+      );
+    }
+
+    if (notifications) {
+      await Phone.requestNotifications().catchError((Object _) {});
+      notify(t('Téléchargement', 'Downloading'), progress: -1);
+    }
+    if (!mounted) {
+      await Phone.closeDownload(download, false);
+      return;
+    }
+    final messenger = ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: Text(t('Téléchargement…', 'Downloading…'))),
+            ],
+          ),
+          duration: const Duration(minutes: 2),
+        ),
+      );
+    var complete = false;
+    var lastProgress = -2;
+    try {
+      await store.cloud.downloadToSink(
+        file.uri,
+        download.file.openWrite(),
+        CancelToken(),
+        (received, total) {
+          final current = total > 0 ? received * 100 ~/ total : -1;
+          final progress = current < 0 ? -1 : current ~/ 5 * 5;
+          if (progress != lastProgress) {
+            lastProgress = progress;
+            notify(t('Téléchargement', 'Downloading'), progress: progress);
+          }
+        },
+      );
+      complete = true;
+    } finally {
+      if (mounted) messenger.hideCurrentSnackBar();
+      await Phone.closeDownload(download, complete);
+      notify(
+        complete
+            ? t('Téléchargement terminé', 'Download complete')
+            : t('Échec du téléchargement', 'Download failed'),
+        progress: complete ? 100 : null,
+        terminal: true,
+      );
+    }
+    if (mounted) _toast(t('Téléchargement terminé', 'Download complete'));
   }
 
   Future<String?> _sharingActions(CloudFile file) =>
@@ -383,6 +470,7 @@ extension _FileActions on _HomeState {
           folder,
           _safeName(parts.last),
           File(entry.path).openRead(),
+          batch: file.name,
         );
       }
     } catch (_) {
@@ -1021,6 +1109,37 @@ class _DestinationPageState extends State<DestinationPage> {
     });
   }
 
+  Future<void> createFolder() async {
+    final name = await askText(
+      context,
+      tr(context, 'Nouveau dossier', 'New folder'),
+      label: tr(context, 'Nom', 'Name'),
+      submitLabel: tr(context, 'Créer', 'Create'),
+      popup: true,
+      validate: (name) =>
+          name.isEmpty ||
+              name == '.' ||
+              name == '..' ||
+              name.contains('/') ||
+              name.contains('\\')
+          ? tr(context, 'Nom invalide', 'Invalid name')
+          : null,
+    );
+    if (name == null || !mounted || stack.isEmpty) return;
+    try {
+      await widget.store.cloud.mkdir(stack.last.$1, name);
+      if (!mounted || stack.isEmpty) return;
+      setState(() {
+        listing = widget.store.cloud.list(stack.last.$1);
+      });
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(widget.errorText(error))));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: stack.isEmpty,
@@ -1106,11 +1225,35 @@ class _DestinationPageState extends State<DestinationPage> {
                   top: false,
                   child: Padding(
                     padding: const EdgeInsets.all(16),
-                    child: FilledButton(
-                      onPressed: () => Navigator.pop(context, stack.last.$1),
-                      child: Text(
-                        tr(context, 'Choisir ce dossier', 'Choose this folder'),
-                      ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: sheetSecondaryStyle(context),
+                            onPressed: createFolder,
+                            icon: const Icon(LucideIcons.plus, size: 18),
+                            label: Text(
+                              tr(context, 'Nouveau dossier', 'New folder'),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: FilledButton(
+                            onPressed: () =>
+                                Navigator.pop(context, stack.last.$1),
+                            child: Text(
+                              tr(
+                                context,
+                                'Choisir ce dossier',
+                                'Choose this folder',
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),

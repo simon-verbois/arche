@@ -633,6 +633,39 @@ class OpenCloud {
   Future<String> readText(Uri uri) async =>
       utf8.decode(await bytes(uri), allowMalformed: true);
 
+  Future<void> downloadToSink(
+    Uri uri,
+    IOSink output,
+    CancelToken cancel,
+    ProgressCallback tick,
+  ) async {
+    final response = await request<ResponseBody>(
+      'GET',
+      uri,
+      type: ResponseType.stream,
+      cancel: cancel,
+      redirectDownload: true,
+      headers: const {'Accept-Encoding': 'identity'},
+    );
+    final total = int.tryParse(response.headers.value('content-length') ?? '');
+    var received = 0;
+    try {
+      await output.addStream(
+        response.data!.stream.map((chunk) {
+          if (cancel.isCancelled) throw cancel.cancelError!;
+          received += chunk.length;
+          tick(received, total ?? -1);
+          return chunk;
+        }),
+      );
+      if (total != null && received != total) {
+        throw const FileSystemException('Incomplete download');
+      }
+    } finally {
+      await output.close();
+    }
+  }
+
   Future<void> download(
     Uri uri,
     File file,

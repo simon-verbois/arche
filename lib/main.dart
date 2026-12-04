@@ -12,12 +12,14 @@ import 'cloud/session.dart';
 import 'cloud/recovery.dart';
 import 'platform.dart';
 import 'ui/home.dart';
+import 'ui/localizations.dart';
 import 'ui/preferences.dart';
 import 'ui/style.dart';
 
 @pragma('vm:entry-point')
 Future<void> transferRecoveryMain() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await loadTranslations();
   await recoverTransfers();
 }
 
@@ -44,6 +46,7 @@ Future<void> main() async {
     ], await rootBundle.loadString('assets/fonts/OFL.txt'));
   });
   await _awaitRecovery();
+  await loadTranslations();
   final preferences = Preferences(await SharedPreferences.getInstance());
   final sessions = Sessions();
   await sessions.load();
@@ -147,7 +150,7 @@ class _FoliraState extends State<Folira> with WidgetsBindingObserver {
         darkTheme: const Palette(true).theme(),
         themeMode: widget.preferences.theme,
         locale: widget.preferences.locale,
-        supportedLocales: const [Locale('en'), Locale('fr')],
+        supportedLocales: appLocales,
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         home: Home(widget.sessions, widget.preferences),
         builder: (context, child) {

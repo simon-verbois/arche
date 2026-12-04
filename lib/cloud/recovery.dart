@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../ui/localizations.dart';
 import 'opencloud.dart';
 import 'session.dart';
 import 'storage.dart';
@@ -21,17 +22,27 @@ Future<void> recoverTransfers() async {
     final preferences = await SharedPreferences.getInstance();
     final wifi = preferences.getBool('wifiOnly') ?? false;
     final notices = TransferNotices();
-    final language = preferences.getString('language');
-    final french =
-        language == 'fr' ||
-        (language != 'en' &&
-            PlatformDispatcher.instance.locale.languageCode == 'fr');
-    String label(TransferStatus status) => switch (status) {
-      TransferStatus.running => french ? 'En cours' : 'In progress',
-      TransferStatus.done => french ? 'Terminé' : 'Completed',
-      TransferStatus.failed => french ? 'Échec' : 'Failed',
-      _ => '',
-    };
+    final configured = preferences.getString('language');
+    final language = configured == null || configured == 'system'
+        ? PlatformDispatcher.instance.locale.languageCode
+        : configured;
+    String label(TransferStatus status) {
+      final english = switch (status) {
+        TransferStatus.running => 'In progress',
+        TransferStatus.done => 'Completed',
+        TransferStatus.failed => 'Failed',
+        _ => '',
+      };
+      return language == 'fr'
+          ? switch (status) {
+              TransferStatus.running => 'En cours',
+              TransferStatus.done => 'Terminé',
+              TransferStatus.failed => 'Échec',
+              _ => '',
+            }
+          : translate(language, english);
+    }
+
     final sessions = Sessions();
     await sessions.load();
     for (final account in sessions.accounts) {
@@ -75,28 +86,28 @@ class TransferNotices {
     MethodChannel channel,
     String Function(TransferStatus) label,
   ) {
-    for (final item in items) {
-      final progress = item.status == TransferStatus.running
-          ? item.progress == null
+    for (final batch in groupTransfers(items)) {
+      final progress = batch.status == TransferStatus.running
+          ? batch.progress == null
                 ? -1
-                : (item.progress! * 20).floor() * 5
+                : (batch.progress! * 20).floor() * 5
           : null;
-      final state = (item.status, progress);
-      final previous = _last[item.id];
+      final state = (batch.status, progress);
+      final previous = _last[batch.id];
       if (previous == state) continue;
-      _last[item.id] = state;
-      if (previous == null && item.status != TransferStatus.running) continue;
+      _last[batch.id] = state;
+      if (previous == null && batch.status != TransferStatus.running) continue;
       final visible = [
         TransferStatus.running,
         TransferStatus.done,
         TransferStatus.failed,
-      ].contains(item.status);
+      ].contains(batch.status);
       unawaited(
         channel
             .invokeMethod<void>('notify', {
-              'id': int.parse(item.id.substring(0, 7), radix: 16),
-              'name': item.name,
-              'status': visible ? label(item.status) : '',
+              'id': int.parse(batch.id.substring(0, 7), radix: 16),
+              'name': batch.name,
+              'status': visible ? label(batch.status) : '',
               'progress': progress,
             })
             .catchError((Object _) {}),
