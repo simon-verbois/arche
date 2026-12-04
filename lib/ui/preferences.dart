@@ -285,7 +285,7 @@ class SettingsPage extends StatelessWidget {
                       t('Images Markdown externes', 'External Markdown images'),
                     ),
                   ]),
-                  group(t('Transferts', 'Transfers'), [
+                  group(t('Tâches', 'Tasks'), [
                     toggle('wifiOnly', t('Wi-Fi uniquement', 'Wi-Fi only')),
                     toggle(
                       'notifications',

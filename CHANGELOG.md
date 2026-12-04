@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [2026.49.13] - 2026-12-04
+
+### Changed
+
+- Rename the Transfers tab to Tasks.
+
+### Fixed
+
+- Track each ZIP extraction as one task from download to publication, with overall progress and options to minimize or cancel.
+- Keep minimized extractions running in the background and reopen their progress from Tasks.
+
 ## [2026.49.12] - 2026-12-04
 
 ### Added

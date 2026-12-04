@@ -8,8 +8,11 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'archive.dart';
 import 'opencloud.dart';
 import 'session.dart';
+
+part 'archive_tasks.dart';
 
 String localName(String name) {
   final clean = name.replaceAll(RegExp(r'[/\\\x00-\x1f]'), '_');
@@ -20,7 +23,9 @@ String digest(String value) => sha256.convert(utf8.encode(value)).toString();
 
 enum TransferStatus { waiting, running, paused, done, failed, canceled }
 
-enum TransferKind { upload, offline, download }
+enum TransferKind { upload, offline, download, extract }
+
+enum ArchivePhase { downloading, extracting, uploading, publishing }
 
 class Transfer {
   Transfer(
@@ -34,6 +39,7 @@ class Transfer {
     this.editingKey,
     this.textEdit = false,
     this.batch,
+    this.archive,
   });
   factory Transfer.fromJson(Json json) {
     final transfer = Transfer(
@@ -47,7 +53,11 @@ class Transfer {
       editingKey: json['editingKey'] as String?,
       textEdit: json['textEdit'] == true,
       batch: json['batch'] as String?,
+      archive: json['archive'] is Json
+          ? CloudFile.fromJson(json['archive'] as Json)
+          : null,
     );
+    transfer.archiveFolderId = json['archiveFolderId'] as String?;
     transfer.uploadSession = Uri.tryParse(
       json['uploadSession'] as String? ?? '',
     );
@@ -71,6 +81,10 @@ class Transfer {
   final TransferKind kind;
   Uri uri;
   final String? source, editingKey, batch;
+  final CloudFile? archive;
+  String? archiveFolderId;
+  ArchivePhase? archivePhase;
+  bool _archiveCancelRequested = false;
   final bool textEdit;
   String? etag;
   Uri? uploadSession;
@@ -98,6 +112,8 @@ class Transfer {
     'editingKey': editingKey,
     'textEdit': textEdit,
     'batch': batch,
+    if (archive != null) 'archive': archive!.toJson(),
+    if (archiveFolderId != null) 'archiveFolderId': archiveFolderId,
     'uploadSession': uploadSession?.toString(),
     'failureStatus': lastFailureStatus,
     'attempts': attempts,
@@ -339,6 +355,10 @@ class AccountStorage extends ChangeNotifier {
 
   Future<void> _changed() async {
     await _save();
+    _notify();
+  }
+
+  void _notify() {
     if (!_closed) notifyListeners();
   }
 
@@ -716,7 +736,15 @@ class AccountStorage extends ChangeNotifier {
     await _changed();
   }
 
-  Future<File> fileFor(CloudFile file, {bool allowStale = true}) async {
+  Future<File> fileFor(CloudFile file, {bool allowStale = true}) =>
+      _fileFor(file, allowStale: allowStale);
+
+  Future<File> _fileFor(
+    CloudFile file, {
+    bool allowStale = true,
+    CancelToken? cancel,
+    ProgressCallback? progress,
+  }) async {
     final offline = localCopy(file);
     final path = _file(
       'view/${digest('${file.key}:${file.etag ?? file.modified}')}/${localName(file.name)}',
@@ -736,10 +764,20 @@ class AccountStorage extends ChangeNotifier {
       );
       try {
         try {
-          await cloud.download(file.uri, stage, CancelToken(), (_, _) {});
+          await cloud.download(
+            file.uri,
+            stage,
+            cancel ?? CancelToken(),
+            progress ?? (_, _) {},
+          );
           await stage.rename(path.path);
         } on DioException catch (error) {
-          if (!allowStale || offline == null || error.response != null) rethrow;
+          if (!allowStale ||
+              offline == null ||
+              error.response != null ||
+              CancelToken.isCancel(error)) {
+            rethrow;
+          }
           return offline;
         }
       } finally {
@@ -981,6 +1019,11 @@ class AccountStorage extends ChangeNotifier {
   }
 
   Future<void> setStatus(Transfer transfer, TransferStatus status) async {
+    if (transfer.kind == TransferKind.extract &&
+        status == TransferStatus.canceled) {
+      await cancelArchive(transfer);
+      return;
+    }
     transfer.status = status;
     transfer.error = null;
     transfer.lastFailureStatus = null;
@@ -1077,7 +1120,10 @@ class AccountStorage extends ChangeNotifier {
     item.cancellation = cancel;
     item.error = null;
     item.retryAt = null;
-    await _changed();
+    if (item.kind == TransferKind.extract) {
+      item.received = 0;
+      item.archivePhase = ArchivePhase.downloading;
+    }
     final stopwatch = Stopwatch()..start();
     var lastUpdate = 0, lastAmount = 0;
     void tick(int amount, int total) {
@@ -1096,7 +1142,12 @@ class AccountStorage extends ChangeNotifier {
 
     File? stage;
     try {
-      if (item.kind == TransferKind.upload) {
+      await _changed();
+      if (item.kind == TransferKind.extract) {
+        await _runArchive(item, cancel);
+        item.received = item.total;
+        item.status = TransferStatus.done;
+      } else if (item.kind == TransferKind.upload) {
         final source = File(item.source!);
         await cloud.upload(
           item.uri,
@@ -1164,7 +1215,9 @@ class AccountStorage extends ChangeNotifier {
         item.status = TransferStatus.done;
       }
     } catch (error) {
-      if (item.status == TransferStatus.running) {
+      if (item._archiveCancelRequested) {
+        item.status = TransferStatus.canceled;
+      } else if (item.status == TransferStatus.running) {
         item.error = error;
         item.lastFailureStatus = error is DioException
             ? error.response?.statusCode
@@ -1203,6 +1256,8 @@ class AccountStorage extends ChangeNotifier {
         if (item.etag == null) await cloud.discardUpload(item.uri, item.id);
       }
       item.cancellation = null;
+      item.archivePhase = null;
+      item._archiveCancelRequested = false;
       item.speed = 0;
       await _changed();
     }

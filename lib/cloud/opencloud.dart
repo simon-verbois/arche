@@ -462,15 +462,19 @@ class OpenCloud {
     return items;
   }
 
-  Future<List<CloudFile>> propfind(Uri uri, {String depth = '1'}) async =>
-      parseDav(
-        (await _dav(
-          'PROPFIND',
-          uri,
-          '<d:propfind $_namespaces>$_props</d:propfind>',
-          depth: depth,
-        )).data!,
-      );
+  Future<List<CloudFile>> propfind(
+    Uri uri, {
+    String depth = '1',
+    CancelToken? cancel,
+  }) async => parseDav(
+    (await _dav(
+      'PROPFIND',
+      uri,
+      '<d:propfind $_namespaces>$_props</d:propfind>',
+      depth: depth,
+      cancel: cancel,
+    )).data!,
+  );
 
   // Resolve the original resource after a path changes, even if a different
   // object has taken the old name.
@@ -890,7 +894,7 @@ class OpenCloud {
       return;
     }
     try {
-      final existing = await propfind(uri, depth: '0');
+      final existing = await propfind(uri, depth: '0', cancel: cancel);
       if (existing.isNotEmpty) {
         final options = RequestOptions(path: uri.toString(), method: 'PUT');
         throw DioException.badResponse(
@@ -917,7 +921,7 @@ class OpenCloud {
       var alreadyStaged = false;
       if (uploadSession != null) {
         try {
-          final current = await propfind(staging, depth: '0');
+          final current = await propfind(staging, depth: '0', cancel: cancel);
           alreadyStaged = current.firstOrNull?.size == length;
         } on DioException catch (error) {
           if (error.response?.statusCode != 404) rethrow;

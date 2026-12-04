@@ -44,9 +44,7 @@ extension _FileActions on _HomeState {
           await store.queueUpload(folder, _safeName(file.name), stream);
         }
         if (mounted) {
-          _toast(
-            t('Import ajouté aux transferts', 'Import added to transfers'),
-          );
+          _toast(t('Import ajouté aux tâches', 'Import added to tasks'));
         }
       }
     });
@@ -157,10 +155,7 @@ extension _FileActions on _HomeState {
           final saved = await editTextFile(context, store, file);
           if (saved && mounted) {
             _toast(
-              t(
-                'Modification ajoutée aux transferts',
-                'Change added to transfers',
-              ),
+              t('Modification ajoutée aux tâches', 'Change added to tasks'),
             );
           }
         case 'editExternal':
@@ -180,9 +175,7 @@ extension _FileActions on _HomeState {
             replacement: file,
           );
           if (mounted) {
-            _toast(
-              t('Version ajoutée aux transferts', 'Version added to transfers'),
-            );
+            _toast(t('Version ajoutée aux tâches', 'Version added to tasks'));
           }
         case 'offline':
           if (store.available(file)) {
@@ -407,85 +400,110 @@ extension _FileActions on _HomeState {
       store,
       [_personal, ..._projects].whereType<Space>().toList(),
     );
-    if (destination == null || !mounted) return;
-    final messenger = ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Row(
-            children: [
-              const SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-              const SizedBox(width: 12),
-              Expanded(child: Text(t('Décompression…', 'Extracting archive…'))),
-            ],
-          ),
-          duration: const Duration(minutes: 2),
-        ),
-      );
-    final temporary = await Directory.systemTemp.createTemp('folira-unzip-');
-    Uri? root;
-    try {
-      final source = await store.fileFor(file);
-      final result = await compute(extractZipArchive, (
-        source.path,
-        temporary.path,
-      ));
-      if (!mounted || !identical(store, _store)) return;
-      if (result.files.isEmpty && result.directories.isEmpty) {
-        throw const FormatException('Empty archive');
-      }
-      final baseName = file.name.replaceFirst(
-        RegExp(r'\.zip$', caseSensitive: false),
-        '',
-      );
-      final rootName = baseName.isEmpty ? 'Archive' : _safeName(baseName);
-      await store.cloud.mkdir(destination, rootName);
-      root = childUri(destination, [rootName]);
-      final directories = result.directories.toList()
-        ..sort((a, b) {
-          final depth = a.split('/').length.compareTo(b.split('/').length);
-          return depth == 0 ? a.compareTo(b) : depth;
-        });
-      final createdDirectories = <String>{};
-      for (final directory in directories) {
-        var parent = root;
-        var path = '';
-        for (final part in directory.split('/')) {
-          path = path.isEmpty ? part : '$path/$part';
-          if (createdDirectories.add(path)) {
-            await store.cloud.mkdir(parent, part);
-          }
-          parent = childUri(parent, [part]);
-        }
-      }
-      for (final entry in result.files) {
-        if (!mounted || !identical(store, _store)) return;
-        final parts = entry.name.split('/');
-        final folder = childUri(root, parts.take(parts.length - 1));
-        await store.queueUpload(
-          folder,
-          _safeName(parts.last),
-          File(entry.path).openRead(),
-          batch: file.name,
-        );
-      }
-    } catch (_) {
-      if (root != null) {
-        await store.cloud.delete(root).catchError((Object _) {});
-      }
-      rethrow;
-    } finally {
-      if (mounted) messenger.hideCurrentSnackBar();
-      if (await temporary.exists()) await temporary.delete(recursive: true);
-    }
-    if (mounted) {
-      _toast(t('Archive ajoutée aux transferts', 'Archive added to transfers'));
+    if (destination == null || !mounted || !identical(store, _store)) return;
+    final task = await store.queueArchive(file, destination);
+    if (task != null && mounted && identical(store, _store)) {
+      await _archiveProgress(store, task);
     }
   }
+
+  String _archiveStatus(Transfer task) {
+    if (task.status == TransferStatus.waiting && task.retryAt != null) {
+      return t('Nouvelle tentative prévue', 'Retry scheduled');
+    }
+    if (task.status != TransferStatus.running) {
+      return _transferStatus(task.status);
+    }
+    if (task.cancellation?.isCancelled == true &&
+        task.archivePhase != ArchivePhase.publishing) {
+      return t('Annulation…', 'Canceling…');
+    }
+    return switch (task.archivePhase) {
+      ArchivePhase.downloading => t(
+        'Téléchargement de l’archive…',
+        'Downloading archive…',
+      ),
+      ArchivePhase.extracting => t('Décompression…', 'Extracting archive…'),
+      ArchivePhase.uploading => t('Envoi des fichiers…', 'Uploading files…'),
+      ArchivePhase.publishing => t('Finalisation…', 'Finalizing…'),
+      null => _transferStatus(task.status),
+    };
+  }
+
+  Future<void> _archiveProgress(
+    AccountStorage store,
+    Transfer task,
+  ) => showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (dialogContext) => ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        final active =
+            task.status == TransferStatus.waiting ||
+            task.status == TransferStatus.running;
+        final failed = task.status == TransferStatus.failed;
+        final canCancel =
+            active &&
+            task.archivePhase != ArchivePhase.publishing &&
+            (task.status == TransferStatus.waiting ||
+                task.cancellation?.isCancelled != true);
+        final percentage = '${task.received}%';
+        return AlertDialog(
+          scrollable: true,
+          title: Text(t('Décompression', 'Archive extraction')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(task.name, maxLines: 2, overflow: TextOverflow.ellipsis),
+              const SizedBox(height: 16),
+              Text(
+                _archiveStatus(task),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              if (failed && task.error != null) ...[
+                const SizedBox(height: 4),
+                Text(_message(task.error!)),
+              ],
+              const SizedBox(height: 8),
+              LinearProgressIndicator(
+                value: task.progress ?? 0,
+                semanticsLabel: t('Progression globale', 'Overall progress'),
+                semanticsValue: percentage,
+              ),
+              const SizedBox(height: 8),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: ExcludeSemantics(child: Text(percentage)),
+              ),
+            ],
+          ),
+          actions: [
+            if (active)
+              TextButton(
+                onPressed: canCancel
+                    ? () => _guard(() => store.cancelArchive(task))
+                    : null,
+                child: Text(t('Annuler', 'Cancel')),
+              ),
+            if (failed)
+              TextButton(
+                onPressed: () =>
+                    _guard(() => store.setStatus(task, TransferStatus.waiting)),
+                child: Text(t('Relancer', 'Retry')),
+              ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(
+                active ? t('Réduire', 'Minimize') : t('Fermer', 'Close'),
+              ),
+            ),
+          ],
+        );
+      },
+    ),
+  );
 
   Future<void> _fileInfo(CloudFile file) async {
     final parts = file.uri.pathSegments

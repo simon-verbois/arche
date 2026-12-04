@@ -4,13 +4,11 @@ import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_appauth/flutter_appauth.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../cloud/archive.dart';
 import '../cloud/opencloud.dart';
 import '../cloud/recovery.dart';
 import '../cloud/session.dart';
@@ -204,7 +202,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       var refresh = false;
       for (final item in storage.transfers.where(
         (item) =>
-            item.kind == TransferKind.upload &&
+            (item.kind == TransferKind.upload ||
+                item.kind == TransferKind.extract) &&
             item.status == TransferStatus.done,
       )) {
         if (!_finishedUploads.add(item.id) || folder == null) continue;
@@ -235,7 +234,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           Phone.channel
               .invokeMethod<void>('transferService', {
                 'label': active
-                    ? t('Transferts en cours', 'Transfers in progress')
+                    ? t('Tâches en cours', 'Tasks in progress')
                     : null,
               })
               .catchError((Object _) {
@@ -494,7 +493,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     TabPage.spaces => t('Espaces', 'Spaces'),
     TabPage.shares => t('Partages', 'Shares'),
     TabPage.favorites => t('Favoris', 'Favorites'),
-    TabPage.transfers => t('Transferts', 'Transfers'),
+    TabPage.transfers => t('Tâches', 'Tasks'),
   };
 
   IconData _tabIcon(TabPage tab) => switch (tab) {
@@ -863,9 +862,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     } else if (_tab == TabPage.transfers) {
       controls = PageFilters(
         [
-          t('Tous', 'All'),
+          t('Toutes', 'All'),
           t('En cours', 'In progress'),
-          t('Terminés', 'Completed'),
+          t('Terminées', 'Completed'),
         ],
         _transferFilter,
         (index) => setState(() {
@@ -1317,10 +1316,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   Widget _transferRow(TransferBatch item) {
     final p = Palette.of(context);
+    final archive = item.kind == TransferKind.extract ? item.single : null;
     final progress =
         item.progress ?? (item.status == TransferStatus.done ? 1.0 : 0.0);
     return InkWell(
-      onTap: () => _transferMenu(item),
+      onTap: () => archive == null
+          ? _transferMenu(item)
+          : _archiveProgress(_store!, archive),
       child: Container(
         constraints: const BoxConstraints(minHeight: 65),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
@@ -1334,9 +1336,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Icon(
-                item.kind == TransferKind.upload
-                    ? LucideIcons.upload
-                    : LucideIcons.download,
+                switch (item.kind) {
+                  TransferKind.extract => LucideIcons.archiveRestore,
+                  TransferKind.upload => LucideIcons.upload,
+                  _ => LucideIcons.download,
+                },
                 size: 20,
                 color: p.accent,
               ),
@@ -1358,7 +1362,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   const SizedBox(height: 4),
                   Text(
                     [
-                      _transferStatus(item.status),
+                      if (archive != null)
+                        t('Décompression', 'Archive extraction'),
+                      archive == null
+                          ? _transferStatus(item.status)
+                          : _archiveStatus(archive),
                       if (item.speed > 0)
                         '${units(context, item.speed.round())}/s',
                       if (item.status == TransferStatus.failed &&
@@ -1372,7 +1380,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                           'Version or name conflict',
                         ),
                       if (item.status == TransferStatus.waiting &&
-                          item.retryAt != null)
+                          item.retryAt != null &&
+                          archive == null)
                         t('Nouvelle tentative prévue', 'Retry scheduled'),
                     ].join(' · '),
                     maxLines: 2,
@@ -1549,7 +1558,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               if (transfers.isEmpty)
                 SliverToBoxAdapter(
                   child: Panel(
-                    child: EmptyNotice(t('Aucun transfert.', 'No transfers.')),
+                    child: EmptyNotice(t('Aucune tâche.', 'No tasks.')),
                   ),
                 )
               else
@@ -1596,10 +1605,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       child: Transform.translate(
         offset: const Offset(0, 3),
         child: Tooltip(
-          message: t(
-            'Effacer les transferts terminés',
-            'Clear completed transfers',
-          ),
+          message: t('Effacer les tâches terminées', 'Clear completed tasks'),
           child: Material(
             color: Palette.of(context).accent,
             elevation: 4,

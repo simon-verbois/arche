@@ -1,15 +1,19 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
+import 'package:dio/dio.dart';
 
 const maxArchiveFiles = 1000;
 const maxArchiveBytes = 2 * 1024 * 1024 * 1024;
 
 class ExtractedArchiveFile {
-  const ExtractedArchiveFile(this.name, this.path);
+  const ExtractedArchiveFile(this.name, this.path, this.size);
   final String name;
   final String path;
+  final int size;
 }
 
 class ExtractedArchive {
@@ -32,7 +36,68 @@ List<String> _safeParts(String name) {
   return parts;
 }
 
-ExtractedArchive extractZipArchive((String, String) inputs) {
+Future<ExtractedArchive> extractZipInBackground(
+  String source,
+  String destination,
+  CancelToken cancel,
+  void Function(double) progress,
+) async {
+  if (cancel.isCancelled) throw cancel.cancelError!;
+  final messages = ReceivePort();
+  final result = Completer<ExtractedArchive>();
+  final exited = Completer<void>();
+  final subscription = messages.listen((message) {
+    if (message == null) {
+      exited.complete();
+      if (!result.isCompleted) {
+        result.completeError(
+          const FormatException('Archive extraction stopped'),
+        );
+      }
+    } else if (message is ExtractedArchive) {
+      result.complete(message);
+    } else if (message is double) {
+      if (!cancel.isCancelled) progress(message);
+    } else if (message is List && !result.isCompleted) {
+      result.completeError(FormatException(message.first.toString()));
+    }
+  });
+  final operation = Future.any([
+    result.future,
+    cancel.whenCancel.then<ExtractedArchive>((error) => throw error),
+  ]);
+  // Observe cancellation even while the worker is starting.
+  unawaited(operation.then<void>((_) {}, onError: (Object _) {}));
+  Isolate? worker;
+  try {
+    worker = await Isolate.spawn(
+      _extractZipWorker,
+      (source, destination, messages.sendPort),
+      onError: messages.sendPort,
+      onExit: messages.sendPort,
+    );
+    return await operation;
+  } finally {
+    if (worker != null) {
+      worker.kill(priority: Isolate.immediate);
+      await exited.future;
+    }
+    await subscription.cancel();
+    messages.close();
+  }
+}
+
+void _extractZipWorker((String, String, SendPort) input) {
+  Isolate.exit(
+    input.$3,
+    extractZipArchive((input.$1, input.$2), onProgress: input.$3.send),
+  );
+}
+
+ExtractedArchive extractZipArchive(
+  (String, String) inputs, {
+  void Function(double)? onProgress,
+}) {
   final input = InputFileStream(inputs.$1);
   try {
     final zip = ZipDecoder().decodeStream(input);
@@ -78,9 +143,23 @@ ExtractedArchive extractZipArchive((String, String) inputs) {
     }
 
     final files = <ExtractedArchiveFile>[];
+    var processed = 0;
+    var lastPercent = -1;
+    final totalWork = totalBytes + entries.length;
+    void report(int amount) {
+      final percent = amount * 100 ~/ totalWork;
+      if (percent == lastPercent) return;
+      lastPercent = percent;
+      onProgress?.call(percent / 100);
+    }
+
     for (final entry in entries) {
       final file = File(entry.path)..parent.createSync(recursive: true);
-      final output = _LimitedOutputFileStream(file, entry.source.size);
+      final output = _LimitedOutputFileStream(
+        file,
+        entry.source.size,
+        onProgress == null ? null : (written) => report(processed + written),
+      );
       try {
         entry.source.writeContent(output);
       } finally {
@@ -89,7 +168,9 @@ ExtractedArchive extractZipArchive((String, String) inputs) {
       if (file.lengthSync() != entry.source.size) {
         throw const FormatException('Archive member content');
       }
-      files.add(ExtractedArchiveFile(entry.name, file.path));
+      files.add(ExtractedArchiveFile(entry.name, file.path, entry.source.size));
+      processed += entry.source.size + 1;
+      if (onProgress != null) report(processed);
     }
     return ExtractedArchive(files, directories);
   } finally {
@@ -98,17 +179,19 @@ ExtractedArchive extractZipArchive((String, String) inputs) {
 }
 
 class _LimitedOutputFileStream extends OutputStream {
-  _LimitedOutputFileStream(this.file, this.maxLength)
+  _LimitedOutputFileStream(this.file, this.maxLength, this.onWrite)
     : output = OutputFileStream(file.path),
       super(byteOrder: ByteOrder.littleEndian);
   final File file;
   final int maxLength;
+  final void Function(int)? onWrite;
   final OutputFileStream output;
   var written = 0;
 
   void _add(int count) {
     written += count;
     if (written > maxLength) throw const FormatException('Archive member size');
+    onWrite?.call(written);
   }
 
   @override

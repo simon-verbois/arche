@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">Folira</string>
     <string name="notification_downloads">Transferências</string>
-    <string name="notification_transfers">Transferências</string>
+    <string name="notification_transfers">Tarefas</string>
     <string name="notification_sync">Sincronização em segundo plano</string>
 </resources>

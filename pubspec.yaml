@@ -1,7 +1,7 @@
 name: folira
 description: Client mobile indépendant pour OpenCloud.
 publish_to: none
-version: 2026.49.12+2026490012
+version: 2026.49.13+2026490013
 
 environment:
   sdk: ^3.13.5

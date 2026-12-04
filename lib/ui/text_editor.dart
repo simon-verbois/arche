@@ -159,9 +159,8 @@ class _TextEditorState extends State<_TextEditor> {
                       )
                     : error is StateError && error.message == 'Pending edit'
                     ? t(
-                        'Une modification est déjà en cours. Consultez les transferts.',
-                        ' A change is already in progress. Check Transfers.'
-                            .trim(),
+                        'Une modification est déjà en cours. Consultez les tâches.',
+                        'A change is already in progress. Check Tasks.',
                       )
                     : error is FileSystemException && error.message == 'Size'
                     ? t(
