@@ -209,6 +209,8 @@ extension _AccountActions on _HomeState {
   Future<void> _checkIncoming() async {
     if (!Platform.isAndroid || _account == null) return;
     await _guard(() async {
+      await _activation;
+      if (!mounted || _account == null || _store == null) return;
       if (!await Phone.hasIncoming() || !mounted) return;
       final messenger = ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()

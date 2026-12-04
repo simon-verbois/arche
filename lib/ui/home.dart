@@ -37,6 +37,7 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> with WidgetsBindingObserver {
   final _loadingStores = <String, Future<AccountStorage>>{};
+  Future<void> _activation = Future<void>.value();
   bool _storesRestored = false;
   (bool, bool, bool)? _recoverySchedule;
   final _stores = <String, AccountStorage>{};
@@ -115,6 +116,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
+    unawaited(_checkIncoming());
     for (final store in _stores.values) {
       unawaited(store.syncEdits().catchError((Object _) {}));
     }
@@ -249,7 +251,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     setState(() {});
   }
 
-  Future<void> _activate() async {
+  Future<void> _activate() => _activation = _activateNow();
+
+  Future<void> _activateNow() async {
     final account = _account;
     final revision = ++_revision;
     setState(() {

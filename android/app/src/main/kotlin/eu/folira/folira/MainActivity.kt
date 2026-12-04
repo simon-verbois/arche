@@ -32,6 +32,7 @@ class MainActivity : AudioServiceFragmentActivity() {
     private var pendingShare: Intent? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        pendingShare = intent.takeIf { isShare(it) }
         TransferRecoveryJob.foregroundStarting()
         val engine = com.ryanheise.audioservice.AudioServicePlugin.getFlutterEngine(this)
         TransferRecoveryJob.foregroundAttached(engine)
@@ -45,7 +46,6 @@ class MainActivity : AudioServiceFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         TransferRecoveryJob.foregroundAttached(flutterEngine)
-        pendingShare = intent.takeIf { isShare(it) }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "eu.folira/files")
         channel?.setMethodCallHandler { call, result ->
             try {

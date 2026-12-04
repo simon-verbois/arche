@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [2026.49.10] - 2026-12-04
+
+### Fixed
+
+- Reuse the existing Android task for every launch and share instead of stacking duplicate Folira instances.
+- Keep incoming shares pending until account initialization finishes, and retry them when the app resumes so the destination assistant opens reliably.
+
 ## [2026.49.9] - 2026-12-04
 
 ### Fixed
