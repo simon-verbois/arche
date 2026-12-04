@@ -31,54 +31,44 @@ extension _AccountActions on _HomeState {
     if (mounted) await _activate();
   }
 
-  Widget _accountRow(
-    Account item,
-    bool active,
-    bool divider,
-    VoidCallback onTap,
-  ) {
+  Widget _accountRow(Account item, bool active, VoidCallback onTap) {
     final p = Palette.of(context);
     final words = item.name
         .trim()
         .split(RegExp(r'\s+'))
         .where((word) => word.isNotEmpty);
-    return Container(
-      decoration: BoxDecoration(
-        border: divider ? Border(bottom: BorderSide(color: p.line)) : null,
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+      leading: CircleAvatar(
+        radius: 19.5,
+        backgroundColor: const Color(0xffc9e6d5),
+        foregroundColor: const Color(0xff16543d),
+        child: Text(
+          words
+              .take(2)
+              .map((word) => word.characters.first.toUpperCase())
+              .join(),
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+        ),
       ),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-        leading: CircleAvatar(
-          radius: 19.5,
-          backgroundColor: const Color(0xffc9e6d5),
-          foregroundColor: const Color(0xff16543d),
-          child: Text(
-            words
-                .take(2)
-                .map((word) => word.characters.first.toUpperCase())
-                .join(),
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
-          ),
-        ),
-        title: Text(
-          item.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-        ),
-        subtitle: Text(
-          item.server.host,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 11.5, color: p.muted),
-        ),
-        trailing: Icon(
-          active ? LucideIcons.check : LucideIcons.chevronRight,
-          size: 21,
-          color: active ? p.accent : p.muted,
-        ),
-        onTap: onTap,
+      title: Text(
+        item.name,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
       ),
+      subtitle: Text(
+        item.server.host,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 11.5, color: p.muted),
+      ),
+      trailing: Icon(
+        active ? LucideIcons.check : LucideIcons.chevronRight,
+        size: 21,
+        color: active ? p.accent : p.muted,
+      ),
+      onTap: onTap,
     );
   }
 
@@ -106,14 +96,14 @@ extension _AccountActions on _HomeState {
             Padding(
               padding: const EdgeInsets.only(top: 10, bottom: 17),
               child: Panel(
+                radius: 14,
                 child: Column(
                   children: [
-                    for (var index = 0; index < accounts.length; index++)
+                    for (final item in accounts)
                       _accountRow(
-                        accounts[index],
-                        accounts[index].id == account?.id,
-                        index < accounts.length - 1,
-                        () => Navigator.pop(sheetContext, accounts[index]),
+                        item,
+                        item.id == account?.id,
+                        () => Navigator.pop(sheetContext, item),
                       ),
                   ],
                 ),
@@ -161,11 +151,10 @@ extension _AccountActions on _HomeState {
         _prefs,
         storage: _store,
         accountItems: [
-          for (final (index, item) in widget.sessions.accounts.indexed)
+          for (final item in widget.sessions.accounts)
             _accountRow(
               item,
               item.id == _account?.id,
-              index < widget.sessions.accounts.length - 1,
               () => unawaited(
                 _guard(() async {
                   if (item.id != _account?.id) await _activateAccount(item);
@@ -219,9 +208,34 @@ extension _AccountActions on _HomeState {
 
   Future<void> _checkIncoming() async {
     if (!Platform.isAndroid || _account == null) return;
-    final incoming = await Phone.incoming();
-    if (!mounted || incoming.isEmpty) return;
     await _guard(() async {
+      if (!await Phone.hasIncoming() || !mounted) return;
+      final messenger = ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Row(
+              children: [
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    t('Préparation de l’import…', 'Preparing import…'),
+                  ),
+                ),
+              ],
+            ),
+            duration: const Duration(minutes: 2),
+          ),
+        );
+      final incoming = await Phone.incoming().whenComplete(() {
+        if (mounted) messenger.hideCurrentSnackBar();
+      });
+      if (!mounted || incoming.isEmpty) return;
       try {
         if (!mounted || widget.sessions.accounts.isEmpty) return;
         final account = await actionSheet(

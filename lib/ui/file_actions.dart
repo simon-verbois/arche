@@ -689,10 +689,15 @@ class _SearchOverlayState extends State<_SearchOverlay> {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final hasQuery = _query.text.trim().isNotEmpty;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
     return SafeArea(
       child: Align(
         alignment: Alignment.topCenter,
-        child: Padding(
+        child: AnimatedPadding(
+          duration: duration,
+          curve: Curves.easeOut,
           padding: EdgeInsets.fromLTRB(
             10,
             16,
@@ -701,91 +706,99 @@ class _SearchOverlayState extends State<_SearchOverlay> {
           ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 440),
-            child: Material(
-              color: p.surface,
-              elevation: 12,
-              shadowColor: p.dark ? Colors.black54 : const Color(0x1517231f),
-              shape: RoundedRectangleBorder(
-                side: BorderSide(color: p.line),
-                borderRadius: BorderRadius.circular(24),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            decoration: BoxDecoration(
-                              color: p.bg,
-                              border: Border.all(color: p.line),
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  LucideIcons.search,
-                                  size: 21,
-                                  color: p.muted,
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: TextField(
-                                    controller: _query,
-                                    autofocus: true,
-                                    onChanged: _schedule,
-                                    textInputAction: TextInputAction.search,
-                                    decoration: InputDecoration(
-                                      hintText: tr(
-                                        context,
-                                        'Rechercher',
-                                        'Search',
+            child: AnimatedSize(
+              duration: duration,
+              curve: Curves.easeOut,
+              alignment: Alignment.topCenter,
+              child: Material(
+                color: p.surface,
+                elevation: 12,
+                shadowColor: p.dark ? Colors.black54 : const Color(0x1517231f),
+                shape: RoundedRectangleBorder(
+                  side: BorderSide(color: p.line),
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                              decoration: BoxDecoration(
+                                color: p.bg,
+                                border: Border.all(color: p.line),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    LucideIcons.search,
+                                    size: 21,
+                                    color: p.muted,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _query,
+                                      autofocus: true,
+                                      onChanged: _schedule,
+                                      textInputAction: TextInputAction.search,
+                                      decoration: InputDecoration(
+                                        hintText: tr(
+                                          context,
+                                          'Rechercher',
+                                          'Search',
+                                        ),
+                                        border: InputBorder.none,
+                                        enabledBorder: InputBorder.none,
+                                        focusedBorder: InputBorder.none,
+                                        filled: false,
+                                        isCollapsed: true,
+                                        contentPadding:
+                                            const EdgeInsets.symmetric(
+                                              vertical: 13,
+                                            ),
                                       ),
-                                      border: InputBorder.none,
-                                      enabledBorder: InputBorder.none,
-                                      focusedBorder: InputBorder.none,
-                                      filled: false,
-                                      isCollapsed: true,
-                                      contentPadding:
-                                          const EdgeInsets.symmetric(
-                                            vertical: 13,
-                                          ),
                                     ),
                                   ),
-                                ),
-                                if (_query.text.isNotEmpty)
-                                  FoliraIconButton(
-                                    icon: LucideIcons.x,
-                                    tooltip: tr(context, 'Effacer', 'Clear'),
-                                    width: 30,
-                                    height: 34,
-                                    iconSize: 18,
-                                    onPressed: () {
-                                      _query.clear();
-                                      _schedule('');
-                                    },
-                                  ),
-                              ],
+                                  if (_query.text.isNotEmpty)
+                                    FoliraIconButton(
+                                      icon: LucideIcons.x,
+                                      tooltip: tr(context, 'Effacer', 'Clear'),
+                                      width: 44,
+                                      height: 44,
+                                      iconSize: 18,
+                                      onPressed: () {
+                                        _query.clear();
+                                        _schedule('');
+                                      },
+                                    ),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Flexible(
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxHeight: (MediaQuery.sizeOf(context).height * .7)
-                            .clamp(0.0, 620.0),
+                        ],
                       ),
-                      child: _resultsView(context, hasQuery),
                     ),
-                  ),
-                ],
+                    Flexible(
+                      fit: FlexFit.loose,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: (MediaQuery.sizeOf(context).height * .7)
+                              .clamp(0.0, 620.0),
+                        ),
+                        child: _resultsView(context, hasQuery),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

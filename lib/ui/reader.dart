@@ -32,20 +32,20 @@ class ReadmeCard extends StatefulWidget {
     super.key,
     required this.file,
     required this.storage,
-    required this.open,
     required this.openLink,
+    this.externalImages = false,
   });
   final CloudFile file;
   final AccountStorage storage;
-  final VoidCallback open;
   final Future<void> Function(CloudFile) openLink;
+  final bool externalImages;
   @override
   State<ReadmeCard> createState() => _ReadmeCardState();
 }
 
 class _ReadmeCardState extends State<ReadmeCard> {
   late Future<String> _data = _load();
-  bool expanded = true;
+  bool _expanded = false;
 
   Future<String> _load() async {
     final local = widget.storage.localCopy(widget.file);
@@ -68,77 +68,91 @@ class _ReadmeCardState extends State<ReadmeCard> {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    return Panel(
-      radius: 14,
-      child: Padding(
-        padding: const EdgeInsets.all(15),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            InkWell(
-              onTap: () => setState(() => expanded = !expanded),
-              onLongPress: widget.open,
-              child: Row(
-                children: [
-                  Icon(LucideIcons.fileText, size: 21, color: p.accent),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      'README.md',
-                      style: TextStyle(
-                        color: p.accent,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: .5,
-                      ),
-                    ),
-                  ),
-                  AnimatedRotation(
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : const Duration(milliseconds: 160),
-                    turns: expanded ? .25 : 0,
-                    child: Icon(
-                      LucideIcons.chevronRight,
-                      size: 21,
-                      color: p.accent,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (expanded)
-              FutureBuilder(
-                future: _data,
-                builder: (context, snapshot) {
-                  if (snapshot.hasError) {
-                    return Padding(
-                      padding: const EdgeInsets.only(top: 13),
-                      child: Text(
-                        tr(
-                          context,
-                          'README indisponible',
-                          'README unavailable',
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 19),
+      child: FutureBuilder<String>(
+        future: _data,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return Text(
+              tr(context, 'README indisponible', 'README unavailable'),
+              style: TextStyle(color: p.muted, fontSize: 13),
+            );
+          }
+          if (!snapshot.hasData) return const SizedBox.shrink();
+          final content = MarkdownContent(
+            storage: widget.storage,
+            file: widget.file,
+            source: snapshot.data!,
+            open: widget.openLink,
+            externalImages: widget.externalImages,
+            compact: true,
+          );
+          final duration = MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 200);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AnimatedSize(
+                duration: duration,
+                alignment: Alignment.topCenter,
+                child: _expanded
+                    ? content
+                    : LayoutBuilder(
+                        builder: (context, constraints) => SizedBox(
+                          height: MediaQuery.sizeOf(context).height * .30,
+                          child: ShaderMask(
+                            blendMode: BlendMode.dstIn,
+                            shaderCallback: (bounds) => const LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Colors.white,
+                                Colors.white,
+                                Colors.transparent,
+                              ],
+                              stops: [0, .72, 1],
+                            ).createShader(Offset.zero & bounds.size),
+                            child: ClipRect(
+                              child: OverflowBox(
+                                alignment: Alignment.topLeft,
+                                minHeight: 0,
+                                maxHeight: double.infinity,
+                                child: SizedBox(
+                                  width: constraints.maxWidth,
+                                  child: content,
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
-                        style: TextStyle(color: p.muted, fontSize: 13),
                       ),
-                    );
-                  }
-                  if (!snapshot.hasData) return const SizedBox.shrink();
-                  return Padding(
-                    padding: const EdgeInsets.only(top: 13),
-                    child: MarkdownContent(
-                      storage: widget.storage,
-                      file: widget.file,
-                      source: snapshot.data!,
-                      open: widget.openLink,
-                      compact: true,
-                    ),
-                  );
-                },
               ),
-          ],
-        ),
+              Transform.translate(
+                offset: const Offset(0, -6),
+                child: TextButton(
+                  onPressed: () => setState(() => _expanded = !_expanded),
+                  style: TextButton.styleFrom(
+                    alignment: Alignment.center,
+                    minimumSize: const Size(44, 44),
+                    padding: EdgeInsets.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(
+                    _expanded
+                        ? tr(context, 'Réduire', 'Show less')
+                        : tr(context, 'Afficher la suite', 'Show more'),
+                    style: TextStyle(
+                      color: p.accent,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -154,6 +168,7 @@ class MarkdownContent extends StatelessWidget {
     this.headings,
     this.onAnchor,
     this.compact = false,
+    this.externalImages = false,
   });
   final AccountStorage storage;
   final CloudFile file;
@@ -162,6 +177,7 @@ class MarkdownContent extends StatelessWidget {
   final List<GlobalKey>? headings;
   final ValueChanged<String>? onAnchor;
   final bool compact;
+  final bool externalImages;
 
   @override
   Widget build(BuildContext context) {
@@ -215,13 +231,19 @@ class MarkdownContent extends StatelessWidget {
         if (!storage.cloud.trusted(target)) {
           final label =
               alt ?? title ?? tr(context, 'Image externe', 'External image');
-          return target.scheme == 'https' && target.userInfo.isEmpty
-              ? Image.network(
-                  target.toString(),
-                  semanticLabel: label,
-                  errorBuilder: (_, _, _) => Text(label),
-                )
-              : Text(label);
+          if (target.scheme != 'https' || target.userInfo.isNotEmpty) {
+            return Text(label);
+          }
+          if (!externalImages) {
+            return Text(
+              '${tr(context, 'Image externe bloquée', 'External image blocked')} · $label',
+            );
+          }
+          return Image.network(
+            target.toString(),
+            semanticLabel: label,
+            errorBuilder: (_, _, _) => Text(label),
+          );
         }
         return _MarkdownImage(storage, target, alt ?? title);
       },
@@ -1400,6 +1422,9 @@ class _TextReaderState extends State<_TextReader> {
                     file: widget.file,
                     source: snapshot.data!,
                     open: widget.open,
+                    externalImages: widget.preferences.enabled(
+                      'externalImages',
+                    ),
                     headings: _headingKeys,
                     compact: true,
                     onAnchor: (anchor) {

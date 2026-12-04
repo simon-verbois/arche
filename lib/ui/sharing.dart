@@ -854,6 +854,22 @@ class _LinkFormState extends State<_LinkForm> {
           if (expirationChanged) 'expirationDateTime': expires,
         };
         result = permission;
+        Future<void> updatePassword(String value) async {
+          result = await widget.cloud.graph(
+            'POST',
+            '$route/setPassword',
+            beta: true,
+            data: {'password': value},
+          );
+          _savedPermission = result;
+        }
+
+        // A failed request must never leave broader permissions without the
+        // intended password. Adding a password is fail-safe before the patch;
+        // removing one is safe only after the patch has succeeded.
+        if (_type != 'internal' && password.isNotEmpty) {
+          await updatePassword(password);
+        }
         if (patch.isNotEmpty) {
           result = await widget.cloud.graph(
             'PATCH',
@@ -878,14 +894,8 @@ class _LinkFormState extends State<_LinkForm> {
             return;
           }
         }
-        if (_type != 'internal' && (password.isNotEmpty || _removePassword)) {
-          result = await widget.cloud.graph(
-            'POST',
-            '$route/setPassword',
-            beta: true,
-            data: {'password': _removePassword ? '' : password},
-          );
-          _savedPermission = result;
+        if (_type != 'internal' && _removePassword) {
+          await updatePassword('');
         }
       }
       if (mounted) Navigator.pop(context, result);

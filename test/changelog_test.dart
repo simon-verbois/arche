@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:folira/ui/changelog.dart';
 import 'package:folira/ui/preferences.dart';
@@ -64,7 +65,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Changelog'), findsOneWidget);
-    expect(find.textContaining('Align the complete interface'), findsOneWidget);
+    expect(
+      tester.widget<Markdown>(find.byType(Markdown)).data,
+      contains('Align the complete interface'),
+    );
     expect(tester.takeException(), isNull);
   });
 }

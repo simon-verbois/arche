@@ -2,6 +2,41 @@
 
 ## [Unreleased]
 
+## [2026.49.9] - 2026-12-04
+
+### Fixed
+
+- Open the account and destination pickers for Android shares, including ClipData-based files, with visible preparation progress.
+- Restore GitHub publication with the existing Forgejo repository variable while continuing to prefer CI secrets.
+
+## [2026.49.8] - 2026-12-04
+
+### Fixed
+
+- Apply public-link password changes in a fail-safe order and prevent partially exposed permission updates.
+- Block external Markdown images by default and add an explicit setting to enable them.
+- Hide application content from the iOS app switcher with a native privacy screen.
+- Bound thumbnail memory with a 64 MiB LRU cache and serialize audio queue loading.
+- Limit incoming Android shares to 50 files and 2 GiB in total, with cleanup after failed imports.
+- Strengthen secondary-text contrast and increase compact controls to at least 44 dp touch targets.
+- Place a borderless README preview above breadcrumbs, fade it at 30 percent of the screen height and expand it with a centered text action.
+- Tighten the shared header and title spacing so every page starts higher with less empty space.
+- Remove the redundant back button beside page titles while preserving system back navigation.
+- Keep the search overlay content-sized and animate keyboard adjustments smoothly.
+- Keep lists and thumbnails stable during folder and tab navigation, without blank frames or whole-page fades.
+- Center the launcher artwork from its trimmed bounds and reduce its size by another ten percent.
+- Remove action-sheet and account-list dividers, and round the account selector.
+
+### Security
+
+- Update Kotlin to 2.4.20 to address CVE-2026-53914 in the build toolchain.
+- Pin CI actions and the Gradle distribution by immutable hashes and require the publication token from CI secrets.
+
+### Changed
+
+- Run formatting, static analysis and unit/widget tests on pushes to main and pull requests.
+- Include the maintenance scripts in the public source export.
+
 ## [2026.49.7] - 2026-12-03
 
 ### Fixed

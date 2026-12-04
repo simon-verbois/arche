@@ -40,8 +40,19 @@ class FoliraAudio extends BaseAudioHandler with QueueHandler, SeekHandler {
   final player = AudioPlayer();
   String? account;
   List<String> _keys = [];
+  Future<void> _loading = Future.value();
 
   Future<void> load(
+    AccountStorage storage,
+    List<CloudFile> files,
+    CloudFile file,
+  ) {
+    final next = _loading.then((_) => _load(storage, files, file));
+    _loading = next.catchError((Object _) {});
+    return next;
+  }
+
+  Future<void> _load(
     AccountStorage storage,
     List<CloudFile> files,
     CloudFile file,

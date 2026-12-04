@@ -272,6 +272,10 @@ class SettingsPage extends StatelessWidget {
                       t('Mémoriser la lecture', 'Remember reading position'),
                       fallback: true,
                     ),
+                    toggle(
+                      'externalImages',
+                      t('Images Markdown externes', 'External Markdown images'),
+                    ),
                   ]),
                   group(t('Transferts', 'Transfers'), [
                     toggle('wifiOnly', t('Wi-Fi uniquement', 'Wi-Fi only')),

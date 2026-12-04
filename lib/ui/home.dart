@@ -16,6 +16,7 @@ import '../cloud/storage.dart';
 import '../platform.dart';
 import "audio.dart";
 import 'preferences.dart';
+import 'preview_cache.dart';
 import 'reader.dart';
 import 'sharing.dart';
 import 'style.dart';
@@ -41,7 +42,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   final _stores = <String, AccountStorage>{};
   final _stack = <(Uri, String)>[];
   final _selected = <String>{};
-  final _preview = <String, Future<Uint8List>>{};
+  final _preview = PreviewCache();
+  final _scroll = ScrollController();
   final _finishedUploads = <String>{};
   final _notices = TransferNotices();
   List<Space> _spaces = [];
@@ -101,6 +103,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _prefs.removeListener(_preferenceChanged);
+    _scroll.dispose();
     if (Platform.isAndroid) Phone.channel.setMethodCallHandler(null);
     for (final storage in _stores.values) {
       storage.removeListener(_storageChanged);
@@ -332,12 +335,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     setState(() {
       _loading = true;
       _error = null;
-      if (!refresh) {
-        _listing = null;
-        _files = [];
-      }
-      _preview.clear();
     });
+    if (!refresh && _scroll.hasClients) _scroll.jumpTo(0);
     try {
       final listing = await store.list(folder);
       if (!mounted || revision != _revision) return;
@@ -370,8 +369,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       _tab = tab;
       _space = null;
       _stack.clear();
-      _listing = null;
-      _files = [];
       _error = null;
       _loading = false;
       _selection = false;
@@ -618,7 +615,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         tooltip: t('Comptes', 'Accounts'),
         onPressed: _accounts,
         padding: EdgeInsets.zero,
-        constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+        constraints: const BoxConstraints.tightFor(width: 44, height: 44),
         icon: Stack(
           clipBehavior: Clip.none,
           children: [
@@ -808,8 +805,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 icon: LucideIcons.squareCheckBig,
                 tooltip: t('Sélectionner', 'Select'),
                 active: _selection,
-                width: 32,
-                height: 32,
+                width: 44,
+                height: 44,
                 iconSize: 18,
                 onPressed: () => setState(() {
                   _selection = !_selection;
@@ -819,8 +816,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               FoliraIconButton(
                 icon: LucideIcons.listFilter,
                 tooltip: t('Trier', 'Sort'),
-                width: 32,
-                height: 32,
+                width: 44,
+                height: 44,
                 iconSize: 18,
                 onPressed: _sort,
               ),
@@ -829,8 +826,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 tooltip: _grid
                     ? t('Passer en liste', 'Switch to list')
                     : t('Passer en grille', 'Switch to grid'),
-                width: 32,
-                height: 32,
+                width: 44,
+                height: 44,
                 iconSize: 18,
                 onPressed: () => _prefs.put('layout', _grid ? 'list' : 'grid'),
               ),
@@ -866,20 +863,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         (index) => setState(() => _transferFilter = index),
       );
     }
-    return PageHead(
-      _title(),
-      titleTrailing:
-          _inside && (_tab == TabPage.files || _tab == TabPage.spaces)
-          ? FoliraIconButton(
-              icon: LucideIcons.arrowLeft,
-              tooltip: t('Retour', 'Back'),
-              width: 32,
-              iconSize: 22,
-              onPressed: _back,
-            )
-          : null,
-      controls: controls,
-    );
+    return PageHead(_title(), controls: controls);
   }
 
   Widget _entry(
@@ -899,7 +883,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         _prefs.enabled('thumbnails', fallback: true) &&
         store != null) {
       image = FutureBuilder<Uint8List>(
-        future: _preview.putIfAbsent(
+        future: _preview.get(
           '${file.key}:${file.etag}',
           () => store.cloud.bytes(
             store.cloud.previewUri(file),
@@ -980,8 +964,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       tooltip: t('Actions pour ${file.name}', 'Actions for ${file.name}'),
       onPressed: menu ?? () => _fileMenu(file),
       icon: LucideIcons.ellipsisVertical,
-      width: 32,
-      height: 34,
+      width: 44,
+      height: 44,
       iconSize: 19,
       radius: 9,
     );
@@ -1088,6 +1072,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               .firstOrNull
         : null;
     return [
+      if (readme != null && !_selection && _store != null)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 17),
+            child: ReadmeCard(
+              key: ValueKey(readme.key),
+              file: readme,
+              storage: _store!,
+              openLink: (file) => _open(file),
+              externalImages: _prefs.enabled('externalImages'),
+            ),
+          ),
+        ),
       if (_inside && _stack.length > 1)
         SliverToBoxAdapter(
           child: Padding(
@@ -1111,19 +1108,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   ],
                 ],
               ),
-            ),
-          ),
-        ),
-      if (readme != null && !_selection && _store != null)
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 17),
-            child: ReadmeCard(
-              key: ValueKey(readme.key),
-              file: readme,
-              storage: _store!,
-              open: () => _open(readme),
-              openLink: (file) => _open(file),
             ),
           ),
         ),
@@ -1279,8 +1263,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (image == null || cloud == null || !cloud.trusted(image) || !_online) {
       return icon;
     }
-    return FutureBuilder(
-      future: _preview.putIfAbsent(
+    return FutureBuilder<Uint8List>(
+      future: _preview.get(
         'space:${space.id}:$image',
         () => cloud.bytes(
           image.replace(
@@ -1533,95 +1517,99 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final transfers = _tab == TabPage.transfers
         ? _transfers
         : const <Transfer>[];
-    return RefreshIndicator(
-      onRefresh: () async {
-        if (_folder != null) {
-          await _loadFolder(refresh: true);
-        } else if (_tab == TabPage.favorites) {
-          if (_favoriteFilter == 1) {
-            await _store?.refreshOffline();
-          } else {
-            await _loadFavorites();
+    return IgnorePointer(
+      ignoring: _loading,
+      child: RefreshIndicator(
+        onRefresh: () async {
+          if (_folder != null) {
+            await _loadFolder(refresh: true);
+          } else if (_tab == TabPage.favorites) {
+            if (_favoriteFilter == 1) {
+              await _store?.refreshOffline();
+            } else {
+              await _loadFavorites();
+            }
+          } else if (_tab == TabPage.files || _tab == TabPage.spaces) {
+            await _activate();
           }
-        } else if (_tab == TabPage.files || _tab == TabPage.spaces) {
-          await _activate();
-        }
-      },
-      child: CustomScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        slivers: [
-          if (_error != null)
-            SliverToBoxAdapter(
-              child: EmptyNotice(
-                _message(_error!),
-                icon: LucideIcons.cloudOff,
-                action: TextButton(
-                  onPressed: _folder == null
-                      ? _activate
-                      : () => _loadFolder(refresh: true),
-                  child: Text(t('Réessayer', 'Retry')),
-                ),
-              ),
-            ),
-          if (_folder != null || _tab == TabPage.favorites) ...[
-            ..._fileSlivers(),
-          ] else if (_tab == TabPage.spaces)
-            SliverToBoxAdapter(child: _spaceList())
-          else if (_tab == TabPage.shares && cloud != null)
-            SliverToBoxAdapter(
-              child: SharesPanel(
-                key: ValueKey(cloud.account.id),
-                cloud: cloud,
-                open: (file) => _open(file),
-                errorText: _message,
-                filter: _shareFilter,
-                showHidden: _prefs.enabled('hidden'),
-              ),
-            )
-          else if (_tab == TabPage.transfers) ...[
-            if (transfers.isEmpty)
+        },
+        child: CustomScrollView(
+          controller: _scroll,
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            if (_error != null)
               SliverToBoxAdapter(
-                child: Panel(
-                  child: EmptyNotice(t('Aucun transfert.', 'No transfers.')),
-                ),
-              )
-            else
-              SliverToBoxAdapter(
-                child: Panel(
-                  child: Column(
-                    children: [
-                      for (var index = 0; index < transfers.length; index++)
-                        Container(
-                          decoration: BoxDecoration(
-                            border: index < transfers.length - 1
-                                ? Border(bottom: BorderSide(color: p.line))
-                                : null,
-                          ),
-                          child: _transferRow(transfers[index]),
-                        ),
-                    ],
+                child: EmptyNotice(
+                  _message(_error!),
+                  icon: LucideIcons.cloudOff,
+                  action: TextButton(
+                    onPressed: _folder == null
+                        ? _activate
+                        : () => _loadFolder(refresh: true),
+                    child: Text(t('Réessayer', 'Retry')),
                   ),
                 ),
               ),
-            if (_store?.transfers.any((item) => item.finished) == true)
+            if (_folder != null || _tab == TabPage.favorites) ...[
+              ..._fileSlivers(),
+            ] else if (_tab == TabPage.spaces)
+              SliverToBoxAdapter(child: _spaceList())
+            else if (_tab == TabPage.shares && cloud != null)
               SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: OutlinedButton(
-                    style: sheetSecondaryStyle(context),
-                    onPressed: () => _guard(() => _store!.clearCompleted()),
-                    child: Text(
-                      t(
-                        'Effacer les transferts terminés',
-                        'Clear completed transfers',
+                child: SharesPanel(
+                  key: ValueKey(cloud.account.id),
+                  cloud: cloud,
+                  open: (file) => _open(file),
+                  errorText: _message,
+                  filter: _shareFilter,
+                  showHidden: _prefs.enabled('hidden'),
+                ),
+              )
+            else if (_tab == TabPage.transfers) ...[
+              if (transfers.isEmpty)
+                SliverToBoxAdapter(
+                  child: Panel(
+                    child: EmptyNotice(t('Aucun transfert.', 'No transfers.')),
+                  ),
+                )
+              else
+                SliverToBoxAdapter(
+                  child: Panel(
+                    child: Column(
+                      children: [
+                        for (var index = 0; index < transfers.length; index++)
+                          Container(
+                            decoration: BoxDecoration(
+                              border: index < transfers.length - 1
+                                  ? Border(bottom: BorderSide(color: p.line))
+                                  : null,
+                            ),
+                            child: _transferRow(transfers[index]),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              if (_store?.transfers.any((item) => item.finished) == true)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: OutlinedButton(
+                      style: sheetSecondaryStyle(context),
+                      onPressed: () => _guard(() => _store!.clearCompleted()),
+                      child: Text(
+                        t(
+                          'Effacer les transferts terminés',
+                          'Clear completed transfers',
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
+            ],
+            const SliverToBoxAdapter(child: SizedBox(height: 160)),
           ],
-          const SliverToBoxAdapter(child: SizedBox(height: 160)),
-        ],
+        ),
       ),
     );
   }
@@ -1719,9 +1707,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               SizedBox(
-                height: 60,
+                height: 56,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
@@ -1734,7 +1722,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               ColoredBox(
                 color: p.bg,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                   child: _toolbar(),
                 ),
               ),

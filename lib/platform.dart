@@ -35,6 +35,11 @@ class Phone {
         .toList();
   }
 
+  static Future<bool> hasIncoming() async {
+    if (!Platform.isAndroid) return false;
+    return await channel.invokeMethod<bool>('hasIncoming') ?? false;
+  }
+
   static Future<List<Map<String, String>>> incoming() async {
     if (!Platform.isAndroid) return [];
     final values = await channel.invokeListMethod<Object?>('incoming') ?? [];

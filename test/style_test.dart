@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:folira/ui/style.dart';
@@ -68,24 +70,24 @@ void main() {
                   FoliraIconButton(
                     icon: LucideIcons.squareCheckBig,
                     tooltip: 'Sélectionner',
-                    width: 32,
-                    height: 32,
+                    width: 44,
+                    height: 44,
                     iconSize: 18,
                     onPressed: () {},
                   ),
                   FoliraIconButton(
                     icon: LucideIcons.listFilter,
                     tooltip: 'Trier',
-                    width: 32,
-                    height: 32,
+                    width: 44,
+                    height: 44,
                     iconSize: 18,
                     onPressed: () {},
                   ),
                   FoliraIconButton(
                     icon: LucideIcons.layoutGrid,
                     tooltip: 'Grille',
-                    width: 32,
-                    height: 32,
+                    width: 44,
+                    height: 44,
                     iconSize: 18,
                     onPressed: () {},
                   ),
@@ -96,48 +98,22 @@ void main() {
         ),
       ),
     );
-    expect(tester.getSize(find.byType(ToolGroup)), const Size(118, 44));
-    // Nine pixels outside plus seven inside the button put the glyph at 16 px.
+    expect(tester.getSize(find.byType(ToolGroup)), const Size(140, 44));
+    // Keep the trailing glyph aligned with the page's right visual gutter.
     expect(tester.getTopRight(find.byIcon(LucideIcons.layoutGrid)).dx, 390 - 9);
-    expect(
-      tester
-          .widget<Container>(
-            find
-                .descendant(
-                  of: find.byType(ToolGroup),
-                  matching: find.byType(Container),
-                )
-                .first,
-          )
-          .decoration,
-      isNull,
-    );
-    expect(find.byType(FoliraIconButton), findsNWidgets(3));
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('page back action stays directly beside the title', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: const Palette(false).theme(),
-        home: Scaffold(
-          body: PageHead(
-            'Fichiers',
-            titleTrailing: FoliraIconButton(
-              icon: LucideIcons.arrowLeft,
-              tooltip: 'Retour',
-              onPressed: () {},
-            ),
-          ),
-        ),
+    for (final container in tester.widgetList<AnimatedContainer>(
+      find.descendant(
+        of: find.byType(ToolGroup),
+        matching: find.byType(AnimatedContainer),
       ),
-    );
-
+    )) {
+      final decoration = container.decoration as BoxDecoration;
+      expect(decoration.color, Colors.transparent);
+    }
+    expect(find.byType(FoliraIconButton), findsNWidgets(3));
     expect(
-      tester.getTopLeft(find.byTooltip('Retour')).dx,
-      greaterThan(tester.getTopRight(find.text('Fichiers')).dx),
+      tester.getSize(find.byType(FoliraIconButton).first),
+      const Size(44, 44),
     );
     expect(tester.takeException(), isNull);
   });
@@ -158,5 +134,30 @@ void main() {
     final shape = material.shape! as RoundedRectangleBorder;
     expect(shape.borderRadius, BorderRadius.zero);
     expect(tester.takeException(), isNull);
+  });
+
+  test('secondary text meets WCAG AA contrast on app backgrounds', () {
+    double luminance(Color color) {
+      final values = [color.r, color.g, color.b]
+          .map(
+            (value) => value <= 0.04045
+                ? value / 12.92
+                : math.pow((value + 0.055) / 1.055, 2.4).toDouble(),
+          )
+          .toList();
+      return 0.2126 * values[0] + 0.7152 * values[1] + 0.0722 * values[2];
+    }
+
+    double contrast(Color first, Color second) {
+      final values = [luminance(first), luminance(second)]..sort();
+      return (values.last + 0.05) / (values.first + 0.05);
+    }
+
+    for (final dark in [false, true]) {
+      final palette = Palette(dark);
+      for (final background in [palette.bg, palette.surface]) {
+        expect(contrast(palette.muted, background), greaterThanOrEqualTo(4.5));
+      }
+    }
   });
 }

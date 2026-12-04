@@ -16,9 +16,16 @@ import com.ryanheise.audioservice.AudioServiceFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
 
 class MainActivity : AudioServiceFragmentActivity() {
+    companion object {
+        private const val MAX_INCOMING_FILES = 50
+        private const val MAX_INCOMING_FILE_BYTES = 2L * 1024 * 1024 * 1024
+        private const val MAX_INCOMING_TOTAL_BYTES = 2L * 1024 * 1024 * 1024
+    }
+
     private val worker = Executors.newSingleThreadExecutor()
     private var channel: MethodChannel? = null
     private var export: Pair<File, MethodChannel.Result>? = null
@@ -43,6 +50,7 @@ class MainActivity : AudioServiceFragmentActivity() {
         channel?.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
+                    "hasIncoming" -> result.success(pendingShare != null)
                     "incoming" -> readShare(result)
                     "scheduleTransferRecovery" -> {
                         TransferRecoveryJob.schedule(
@@ -130,6 +138,7 @@ class MainActivity : AudioServiceFragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         if (isShare(intent)) {
             pendingShare = intent
             channel?.invokeMethod("shareReady", null)
@@ -144,27 +153,61 @@ class MainActivity : AudioServiceFragmentActivity() {
         }
         pendingShare = null
         @Suppress("DEPRECATION")
-        val uris = if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
-            intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
-        } else listOfNotNull(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+        val uris = linkedSetOf<Uri>().apply {
+            if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+                addAll(intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty())
+            } else {
+                intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let(::add)
+            }
+            intent.clipData?.let { clips ->
+                for (index in 0 until clips.itemCount) clips.getItemAt(index).uri?.let(::add)
+            }
+        }.filter { it.scheme == "content" }
         worker.execute {
+            val directories = mutableListOf<File>()
             try {
-                val files = uris.filter { it.scheme == "content" }.mapNotNull { uri ->
+                require(uris.isNotEmpty()) { "No readable shared content" }
+                require(uris.size <= MAX_INCOMING_FILES) { "Too many shared files" }
+                var totalBytes = 0L
+                val files = uris.map { uri ->
                     val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                         ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null } ?: "Import"
                     val dir = File(cacheDir, "incoming/${java.util.UUID.randomUUID()}").apply { mkdirs() }
+                    directories.add(dir)
                     val file = File(dir, name.substringAfterLast('/').substringAfterLast('\\')
                         .takeUnless { it.isBlank() || it == "." || it == ".." } ?: "Import")
-                    contentResolver.openInputStream(uri)?.use { source ->
-                        file.outputStream().use { source.copyTo(it) }
-                        mapOf("name" to file.name, "path" to file.absolutePath)
+                    val source = contentResolver.openInputStream(uri)
+                        ?: throw IOException("Cannot open shared file")
+                    val bytes = source.use { input ->
+                        file.outputStream().use { output -> copyIncoming(input, output) }
                     }
+                    totalBytes += bytes
+                    if (totalBytes > MAX_INCOMING_TOTAL_BYTES) {
+                        throw IOException("Shared files exceed the import size limit")
+                    }
+                    mapOf("name" to file.name, "path" to file.absolutePath)
                 }
                 runOnUiThread { result.success(files) }
             } catch (error: Exception) {
+                directories.forEach { it.deleteRecursively() }
                 runOnUiThread { result.error("import", error.localizedMessage, null) }
             }
         }
+    }
+
+    private fun copyIncoming(source: java.io.InputStream, target: java.io.OutputStream): Long {
+        val buffer = ByteArray(128 * 1024)
+        var total = 0L
+        while (true) {
+            val count = source.read(buffer)
+            if (count < 0) break
+            total += count
+            if (total > MAX_INCOMING_FILE_BYTES) {
+                throw IOException("Shared file exceeds the import size limit")
+            }
+            target.write(buffer, 0, count)
+        }
+        return total
     }
 
     private fun privateFile(path: String): File {

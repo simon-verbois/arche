@@ -30,6 +30,8 @@ Forgejo exécute les tests, signe l’APK et publie le code et l’APK sur GitHu
 
 Saisissez l’URL HTTPS de l’instance, puis authentifiez-vous dans le navigateur. Folira récupère l’émetteur, l’identifiant client et les scopes via WebFinger et utilise le flux OIDC avec PKCE. L’instance doit autoriser le retour du client Android OpenCloud sur `oc://android.opencloud.eu`. Un jeton d’application OpenCloud peut aussi être utilisé.
 
+Les images externes contenues dans les documents Markdown sont bloquées par défaut. Elles peuvent être autorisées depuis les paramètres des lecteurs. Sur iOS, un écran de confidentialité masque le contenu dans le sélecteur d’applications.
+
 ## Test sur une instance OpenCloud
 
 Le test Android couvre WebDAV, Graph et des parcours d’interface contre une instance de test. Préparez un espace projet et les fichiers `Documents/README.md` et `Notes.txt` dans les fichiers personnels du compte. Préparez un fichier JSON local avec `FOLIRA_TEST_SERVER`, `FOLIRA_TEST_USER`, `FOLIRA_TEST_TOKEN` et `FOLIRA_TEST_CA` (certificat PEM encodé en Base64).
@@ -45,3 +47,5 @@ Le certificat de test est chargé uniquement par le test d’intégration. Utili
 Le menu d’un fichier TXT modifiable donne accès à l’éditeur intégré. Il accepte le texte UTF-8 jusqu’à 4 Mo. Un enregistrement rejoint la file de transferts et conserve la version de départ comme condition côté serveur. En cas de conflit, la modification locale peut être envoyée sous un autre nom depuis l’onglet Transferts.
 
 Android planifie la reprise des transferts et l’actualisation des copies épinglées après la fin du processus, selon la disponibilité du réseau et les contraintes du système. Après un arrêt forcé dans les paramètres Android, il faut rouvrir Folira pour réactiver les tâches.
+
+Les partages reçus d’autres applications Android sont limités à 50 fichiers, 2 Gio par fichier et 2 Gio au total. Cette limite ne concerne pas l’import depuis le sélecteur de fichiers.

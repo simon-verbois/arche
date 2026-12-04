@@ -14,7 +14,7 @@ class Palette {
   Color get bg => dark ? const Color(0xff161e1c) : const Color(0xfff7f8fa);
   Color get surface => dark ? const Color(0xff202b27) : Colors.white;
   Color get ink => dark ? const Color(0xffeef5f0) : const Color(0xff17231f);
-  Color get muted => dark ? const Color(0xffa4b2aa) : const Color(0xff75817d);
+  Color get muted => dark ? const Color(0xffa4b2aa) : const Color(0xff65736d);
   Color get line => dark ? const Color(0xff35443d) : const Color(0xffe4e9e6);
   Color get accent => dark ? const Color(0xff9ee1bb) : const Color(0xff17694f);
   Color get onAccent => dark ? const Color(0xff17231f) : Colors.white;
@@ -279,8 +279,8 @@ class FoliraIconButton extends StatelessWidget {
     required this.tooltip,
     required this.onPressed,
     this.active = false,
-    this.width = 38,
-    this.height = 38,
+    this.width = 44,
+    this.height = 44,
     this.iconSize = 21,
     this.radius = 11,
   });
@@ -338,15 +338,14 @@ class ToolGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Transform.translate(
-      offset: const Offset(12, 0),
-      child: Container(
+      offset: const Offset(7, 0),
+      child: SizedBox(
         height: 44,
-        padding: const EdgeInsets.all(5),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             for (var index = 0; index < children.length; index++) ...[
-              if (index > 0) const SizedBox(width: 6),
+              if (index > 0) const SizedBox(width: 4),
               children[index],
             ],
           ],
@@ -357,9 +356,8 @@ class ToolGroup extends StatelessWidget {
 }
 
 class PageHead extends StatelessWidget {
-  const PageHead(this.title, {super.key, this.titleTrailing, this.controls});
+  const PageHead(this.title, {super.key, this.controls});
   final String title;
-  final Widget? titleTrailing;
   final Widget? controls;
 
   @override
@@ -368,26 +366,16 @@ class PageHead extends StatelessWidget {
     child: Row(
       children: [
         Expanded(
-          child: Row(
-            children: [
-              Flexible(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 28,
-                    height: 1.15,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -1.1,
-                  ),
-                ),
-              ),
-              if (titleTrailing != null) ...[
-                const SizedBox(width: 4),
-                titleTrailing!,
-              ],
-            ],
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 28,
+              height: 1.15,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -1.1,
+            ),
           ),
         ),
         if (controls != null) ...[
@@ -455,35 +443,40 @@ class ChipStrip extends StatelessWidget {
         child: InkWell(
           onTap: () => onSelect(index),
           borderRadius: BorderRadius.circular(999),
-          child: AnimatedContainer(
-            duration: duration,
-            height: compact ? 34 : 36,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: active ? p.soft : p.surface,
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                color: active ? const Color(0xffcfe2d8) : p.line,
+          child: SizedBox(
+            height: 44,
+            child: Center(
+              child: AnimatedContainer(
+                duration: duration,
+                height: compact ? 34 : 36,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: active ? p.soft : p.surface,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: active ? const Color(0xffcfe2d8) : p.line,
+                  ),
+                  boxShadow: active
+                      ? const [
+                          BoxShadow(
+                            color: Color(0xffd7eadf),
+                            blurStyle: BlurStyle.inner,
+                          ),
+                        ]
+                      : null,
+                ),
+                padding: EdgeInsets.symmetric(horizontal: horizontal),
+                child: AnimatedDefaultTextStyle(
+                  duration: duration,
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: fontSize,
+                    fontWeight: FontWeight.w600,
+                    color: active ? p.accent : p.ink,
+                  ),
+                  child: Text(labels[index]),
+                ),
               ),
-              boxShadow: active
-                  ? const [
-                      BoxShadow(
-                        color: Color(0xffd7eadf),
-                        blurStyle: BlurStyle.inner,
-                      ),
-                    ]
-                  : null,
-            ),
-            padding: EdgeInsets.symmetric(horizontal: horizontal),
-            child: AnimatedDefaultTextStyle(
-              duration: duration,
-              style: TextStyle(
-                fontFamily: 'Inter',
-                fontSize: fontSize,
-                fontWeight: FontWeight.w600,
-                color: active ? p.accent : p.ink,
-              ),
-              child: Text(labels[index]),
             ),
           ),
         ),
@@ -506,7 +499,7 @@ class PageFilters extends StatelessWidget {
     final p = Palette.of(context);
     return Container(
       width: 128,
-      height: 38,
+      height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 8),
       decoration: BoxDecoration(
         color: p.surface,
@@ -720,9 +713,6 @@ class ActionRow extends StatelessWidget {
         child: Container(
           width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 13),
-          decoration: BoxDecoration(
-            border: Border(bottom: BorderSide(color: p.line)),
-          ),
           child: Row(
             crossAxisAlignment: detail == null
                 ? CrossAxisAlignment.center
