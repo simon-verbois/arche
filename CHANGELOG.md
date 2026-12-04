@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [2026.49.11] - 2026-12-04
+
+### Fixed
+
+- Skip the destination-account step for Android shares when only one account is configured.
+- Reduce collapsed README previews to 24 percent of the screen height and lower the Show more action slightly.
+- Reduce launcher artwork by 4 percent and enlarge its leaf by 25 percent while preserving the original vector geometry.
+- Remove folder breadcrumbs while preserving folder navigation and system back behavior.
+- Toggle the reading interface with a tap on the document and remove fullscreen buttons from document readers.
+- Simplify file menus with one download action, grouped sharing options and an advanced-actions submenu.
+- Extract ZIP archives into a chosen destination with their folder structure, queued uploads and path-traversal protections.
+
 ## [2026.49.10] - 2026-12-04
 
 ### Fixed

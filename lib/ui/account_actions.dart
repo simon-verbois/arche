@@ -239,20 +239,24 @@ extension _AccountActions on _HomeState {
       });
       if (!mounted || incoming.isEmpty) return;
       try {
-        if (!mounted || widget.sessions.accounts.isEmpty) return;
-        final account = await actionSheet(
-          context,
-          t('Compte de destination', 'Destination account'),
-          [
-            for (final item in widget.sessions.accounts)
-              SheetAction(
-                item,
-                LucideIcons.user,
-                item.name,
-                detail: item.server.host,
-              ),
-          ],
-        );
+        if (!mounted) return;
+        final accounts = widget.sessions.accounts;
+        if (accounts.isEmpty) return;
+        final account = accounts.length == 1
+            ? accounts.single
+            : await actionSheet(
+                context,
+                t('Compte de destination', 'Destination account'),
+                [
+                  for (final item in accounts)
+                    SheetAction(
+                      item,
+                      LucideIcons.user,
+                      item.name,
+                      detail: item.server.host,
+                    ),
+                ],
+              );
         if (account == null || !mounted) return;
         if (account.id != _account?.id) await _activateAccount(account);
         final store = _store;

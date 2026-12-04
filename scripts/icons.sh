@@ -23,27 +23,19 @@ magick "$source" -alpha on \
 magick assets/brand/folira.png -crop 446x361+409+332 +repage \
   -strip assets/brand/folira-mark.png
 
-# Increase launcher contrast without changing the original drawing or its white details.
+# Launcher artwork: original vector geometry, with the leaf enlarged by 25%.
+# The transparent PNG is rendered from folira-launcher.svg at 2100 px for clean resizing.
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-magick assets/brand/folira-mark.png -alpha off \
-  -fx '((g-r)>0.055 && (g-b)>0.01 && g<0.92) ? 1 : 0' "$work/mask.png"
-magick assets/brand/folira-mark.png -modulate 60,125,100 "$work/dark.png"
-magick "$work/dark.png" "$work/mask.png" -alpha off \
-  -compose CopyOpacity -composite "$work/dark-masked.png"
-magick assets/brand/folira-mark.png "$work/dark-masked.png" \
-  -compose over -composite "$work/contrast.png"
-magick "$work/contrast.png" -resize '92%x100%' "$work/narrow.png"
-magick "$work/narrow.png" -trim +repage "$work/centered.png"
 
 magick -size 1024x1024 xc:'#e3ede7' \
-  \( "$work/centered.png" -resize 545x545 \) \
+  \( assets/brand/folira-launcher.png -resize 523x523 \) \
   -gravity center -compose over -composite \
   -alpha off -type TrueColor -strip assets/brand/app-icon.png
 
 foreground="$work/foreground.png"
-magick -background none "$work/centered.png" \
-  -resize 545x545 -gravity center -extent 1024x1024 "$foreground"
+magick -background none assets/brand/folira-launcher.png \
+  -resize 523x523 -gravity center -extent 1024x1024 "$foreground"
 
 for entry in mdpi:48:108 hdpi:72:162 xhdpi:96:216 xxhdpi:144:324 xxxhdpi:192:432; do
   IFS=: read -r density legacy adaptive <<<"$entry"

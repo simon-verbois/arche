@@ -101,7 +101,7 @@ class _ReadmeCardState extends State<ReadmeCard> {
                     ? content
                     : LayoutBuilder(
                         builder: (context, constraints) => SizedBox(
-                          height: MediaQuery.sizeOf(context).height * .30,
+                          height: MediaQuery.sizeOf(context).height * .24,
                           child: ShaderMask(
                             blendMode: BlendMode.dstIn,
                             shaderCallback: (bounds) => const LinearGradient(
@@ -130,7 +130,7 @@ class _ReadmeCardState extends State<ReadmeCard> {
                       ),
               ),
               Transform.translate(
-                offset: const Offset(0, -6),
+                offset: const Offset(0, 2),
                 child: TextButton(
                   onPressed: () => setState(() => _expanded = !_expanded),
                   style: TextButton.styleFrom(
@@ -704,24 +704,21 @@ class _ReaderPageState extends State<ReaderPage> {
                 _navigatePhoto(delta.dx < 0 ? 1 : -1);
               }
             },
-            child: GestureDetector(
-              onTap: () => _showChrome(!_chrome),
-              child: SizedBox.expand(
-                child: InteractiveViewer(
-                  key: ValueKey(_file.key),
-                  transformationController: _zoom,
-                  alignment: Alignment.center,
-                  minScale: 1,
-                  maxScale: 6,
-                  panEnabled: true,
-                  child: RotatedBox(
-                    quarterTurns: _rotation,
-                    child: Image.file(
-                      file,
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, _, _) => EmptyNotice(
-                        t('Image indisponible', 'Image unavailable'),
-                      ),
+            child: SizedBox.expand(
+              child: InteractiveViewer(
+                key: ValueKey(_file.key),
+                transformationController: _zoom,
+                alignment: Alignment.center,
+                minScale: 1,
+                maxScale: 6,
+                panEnabled: true,
+                child: RotatedBox(
+                  quarterTurns: _rotation,
+                  child: Image.file(
+                    file,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) => EmptyNotice(
+                      t('Image indisponible', 'Image unavailable'),
                     ),
                   ),
                 ),
@@ -831,12 +828,6 @@ class _ReaderPageState extends State<ReaderPage> {
                 ],
               ),
               actions: [
-                if (!_isVideo && !_isAudio)
-                  FoliraIconButton(
-                    onPressed: () => _showChrome(false),
-                    tooltip: t('Plein écran', 'Full screen'),
-                    icon: LucideIcons.maximize,
-                  ),
                 Padding(
                   padding: const EdgeInsets.only(right: 10),
                   child: FoliraIconButton(
@@ -886,24 +877,14 @@ class _ReaderPageState extends State<ReaderPage> {
                           ),
                         );
                       }
-                      return _body(snapshot.data!);
+                      return GestureDetector(
+                        key: const Key('readingDocument'),
+                        behavior: HitTestBehavior.deferToChild,
+                        onTap: () => _showChrome(!_chrome),
+                        child: _body(snapshot.data!),
+                      );
                     },
                   ),
-            if (!_chrome)
-              Positioned(
-                top: 8,
-                right: 8,
-                child: Material(
-                  color: p.surface.withValues(alpha: .9),
-                  elevation: 2,
-                  shape: const CircleBorder(),
-                  child: FoliraIconButton(
-                    onPressed: () => _showChrome(true),
-                    tooltip: t('Quitter le plein écran', 'Exit full screen'),
-                    icon: LucideIcons.minimize,
-                  ),
-                ),
-              ),
           ],
         ),
       ),

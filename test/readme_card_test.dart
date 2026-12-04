@@ -52,7 +52,7 @@ class _ReadmeStorage extends AccountStorage {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('README uses a faded 30 percent preview and expands as text', (
+  testWidgets('README uses a faded 24 percent preview and expands as text', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -92,9 +92,10 @@ void main() {
     expect(find.text('README.md'), findsNothing);
     expect(find.byIcon(LucideIcons.chevronRight), findsNothing);
     expect(find.byType(Panel), findsNothing);
-    expect(tester.getSize(find.byType(ShaderMask)).height, 240);
+    expect(tester.getSize(find.byType(ShaderMask)).height, 192);
     expect(find.text('Afficher la suite'), findsOneWidget);
     expect(tester.getCenter(find.text('Afficher la suite')).dx, 195);
+    expect(tester.getTopLeft(find.byType(TextButton)).dy, 194);
 
     await tester.tap(find.text('Afficher la suite'));
     await tester.pump();

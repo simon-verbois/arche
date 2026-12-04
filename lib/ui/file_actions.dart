@@ -74,50 +74,24 @@ extension _FileActions on _HomeState {
   Future<void> _fileMenu(CloudFile file, {bool reader = false}) async {
     final store = _store;
     if (store == null) return;
-    final action = await actionSheet(context, file.name, [
-      if (!reader)
-        SheetAction('open', LucideIcons.externalLink, t('Ouvrir', 'Open')),
+    var action = await actionSheet(context, file.name, [
       if (file.downloadable)
         SheetAction(
           'choose',
           LucideIcons.appWindow,
           t('Ouvrir avec', 'Open with'),
         ),
-      if (file.id.isNotEmpty &&
-          file.allows('R') &&
-          asJson(_capabilities['files_sharing'])['api_enabled'] != false) ...[
-        SheetAction(
-          'permissions',
-          LucideIcons.users,
-          t('Gérer les accès', 'Manage access'),
-        ),
-        if (asJson(
-              asJson(_capabilities['files_sharing'])['public'],
-            )['enabled'] !=
-            false)
-          SheetAction(
-            'link',
-            LucideIcons.link,
-            t('Créer un lien de partage', 'Create sharing link'),
-          ),
-      ],
-      if (file.downloadable) ...[
-        SheetAction(
-          'share',
-          LucideIcons.share2,
-          t('Partager vers une application', 'Share to an app'),
-        ),
-        SheetAction(
-          'export',
-          LucideIcons.download,
-          t('Enregistrer sur le téléphone', 'Save to device'),
-        ),
+      if (file.downloadable ||
+          (file.id.isNotEmpty &&
+              file.allows('R') &&
+              asJson(_capabilities['files_sharing'])['api_enabled'] != false))
+        SheetAction('sharing', LucideIcons.share2, t('Partager', 'Share')),
+      if (file.downloadable)
         SheetAction(
           'download',
-          LucideIcons.arrowDownToLine,
+          LucideIcons.download,
           t('Télécharger', 'Download'),
         ),
-      ],
       if (file.folder || file.downloadable)
         SheetAction(
           'offline',
@@ -133,46 +107,17 @@ extension _FileActions on _HomeState {
             ? t('Retirer des favoris', 'Remove from favorites')
             : t('Ajouter aux favoris', 'Add to favorites'),
       ),
-      if (!reader && canEditText(file))
-        SheetAction(
-          'editText',
-          LucideIcons.pencil,
-          t('Modifier le texte', 'Edit text'),
-        ),
-      if (Platform.isAndroid &&
-          file.downloadable &&
-          file.allows('W') &&
-          file.etag != null)
-        SheetAction(
-          'editExternal',
-          LucideIcons.squarePen,
-          t('Modifier dans une application', 'Edit in an app'),
-        ),
-      if (!file.folder && file.allows('W') && file.etag != null)
-        SheetAction(
-          'replace',
-          LucideIcons.upload,
-          t('Importer une nouvelle version', 'Import a new version'),
-        ),
       if (file.allows('N'))
         SheetAction('rename', LucideIcons.pencil, t('Renommer', 'Rename')),
       if (file.allows('V'))
         SheetAction('move', LucideIcons.folderInput, t('Déplacer', 'Move')),
       if (file.downloadable || file.folder)
         SheetAction('copy', LucideIcons.copy, t('Copier', 'Copy')),
-      if (!reader)
-        SheetAction(
-          'select',
-          LucideIcons.listChecks,
-          t('Sélectionner', 'Select'),
-        ),
-      if (!file.folder && file.id.isNotEmpty && file.downloadable)
-        SheetAction(
-          'versions',
-          LucideIcons.history,
-          t('Historique des versions', 'Version history'),
-        ),
-      SheetAction('info', LucideIcons.info, t('Informations', 'Information')),
+      SheetAction(
+        'more',
+        LucideIcons.ellipsis,
+        t('Plus d’actions', 'More actions'),
+      ),
       if (file.allows('D'))
         SheetAction(
           'delete',
@@ -181,19 +126,29 @@ extension _FileActions on _HomeState {
           danger: true,
         ),
     ]);
+    if (action == 'sharing' && mounted) {
+      action = await _sharingActions(file);
+    }
+    if (action == 'more' && mounted) {
+      action = await _moreFileActions(file, reader: reader);
+    }
     if (!mounted || !identical(store, _store)) return;
     await _guard(() async {
       switch (action) {
-        case 'open':
-          await _open(file);
-        case 'choose' || 'share' || 'export':
+        case 'choose' || 'share':
           await Phone.document(
             await store.fileFor(file),
             file.contentType,
             action!,
           );
         case 'download':
-          await store.queueDownload(file);
+          await Phone.document(
+            await store.fileFor(file),
+            file.contentType,
+            'export',
+          );
+        case 'extract':
+          await _extractArchive(store, file);
         case 'editText':
           final saved = await editTextFile(context, store, file);
           if (saved && mounted) {
@@ -265,8 +220,6 @@ extension _FileActions on _HomeState {
               ),
             ),
           );
-        case 'select':
-          _select(file);
         case 'permissions' || 'link':
           final route = store.cloud.itemPath(file);
           if (action == 'link') {
@@ -296,7 +249,155 @@ extension _FileActions on _HomeState {
     });
   }
 
-  void _select(CloudFile file) => _selectItems([file.key]);
+  Future<String?> _sharingActions(CloudFile file) =>
+      actionSheet(context, file.name, [
+        if (file.id.isNotEmpty &&
+            file.allows('R') &&
+            asJson(_capabilities['files_sharing'])['api_enabled'] != false) ...[
+          SheetAction(
+            'permissions',
+            LucideIcons.users,
+            t('Gérer les accès', 'Manage access'),
+          ),
+          if (asJson(
+                asJson(_capabilities['files_sharing'])['public'],
+              )['enabled'] !=
+              false)
+            SheetAction(
+              'link',
+              LucideIcons.link,
+              t('Créer un lien de partage', 'Create sharing link'),
+            ),
+        ],
+        if (file.downloadable)
+          SheetAction(
+            'share',
+            LucideIcons.share2,
+            t('Partager vers une application', 'Share to an app'),
+          ),
+      ]);
+
+  Future<String?> _moreFileActions(CloudFile file, {required bool reader}) =>
+      actionSheet(context, file.name, [
+        if (!file.folder && file.extension == 'zip' && file.downloadable)
+          SheetAction(
+            'extract',
+            LucideIcons.archiveRestore,
+            t('Décompresser', 'Extract archive'),
+          ),
+        if (!reader && canEditText(file))
+          SheetAction(
+            'editText',
+            LucideIcons.pencil,
+            t('Modifier le texte', 'Edit text'),
+          ),
+        if (Platform.isAndroid &&
+            file.downloadable &&
+            file.allows('W') &&
+            file.etag != null)
+          SheetAction(
+            'editExternal',
+            LucideIcons.squarePen,
+            t('Modifier dans une application', 'Edit in an app'),
+          ),
+        if (!file.folder && file.allows('W') && file.etag != null)
+          SheetAction(
+            'replace',
+            LucideIcons.upload,
+            t('Importer une nouvelle version', 'Import a new version'),
+          ),
+        if (!file.folder && file.id.isNotEmpty && file.downloadable)
+          SheetAction(
+            'versions',
+            LucideIcons.history,
+            t('Historique des versions', 'Version history'),
+          ),
+        SheetAction('info', LucideIcons.info, t('Informations', 'Information')),
+      ]);
+
+  Future<void> _extractArchive(AccountStorage store, CloudFile file) async {
+    final destination = await _chooseDestination(
+      store,
+      [_personal, ..._projects].whereType<Space>().toList(),
+    );
+    if (destination == null || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: Text(t('Décompression…', 'Extracting archive…'))),
+            ],
+          ),
+          duration: const Duration(minutes: 2),
+        ),
+      );
+    final temporary = await Directory.systemTemp.createTemp('folira-unzip-');
+    Uri? root;
+    try {
+      final source = await store.fileFor(file);
+      final result = await compute(extractZipArchive, (
+        source.path,
+        temporary.path,
+      ));
+      if (!mounted || !identical(store, _store)) return;
+      if (result.files.isEmpty && result.directories.isEmpty) {
+        throw const FormatException('Empty archive');
+      }
+      final baseName = file.name.replaceFirst(
+        RegExp(r'\.zip$', caseSensitive: false),
+        '',
+      );
+      final rootName = baseName.isEmpty ? 'Archive' : _safeName(baseName);
+      await store.cloud.mkdir(destination, rootName);
+      root = childUri(destination, [rootName]);
+      final directories = result.directories.toList()
+        ..sort((a, b) {
+          final depth = a.split('/').length.compareTo(b.split('/').length);
+          return depth == 0 ? a.compareTo(b) : depth;
+        });
+      final createdDirectories = <String>{};
+      for (final directory in directories) {
+        var parent = root;
+        var path = '';
+        for (final part in directory.split('/')) {
+          path = path.isEmpty ? part : '$path/$part';
+          if (createdDirectories.add(path)) {
+            await store.cloud.mkdir(parent, part);
+          }
+          parent = childUri(parent, [part]);
+        }
+      }
+      for (final entry in result.files) {
+        if (!mounted || !identical(store, _store)) return;
+        final parts = entry.name.split('/');
+        final folder = childUri(root, parts.take(parts.length - 1));
+        await store.queueUpload(
+          folder,
+          _safeName(parts.last),
+          File(entry.path).openRead(),
+        );
+      }
+    } catch (_) {
+      if (root != null) {
+        await store.cloud.delete(root).catchError((Object _) {});
+      }
+      rethrow;
+    } finally {
+      if (mounted) messenger.hideCurrentSnackBar();
+      if (await temporary.exists()) await temporary.delete(recursive: true);
+    }
+    if (mounted) {
+      _toast(t('Archive ajoutée aux transferts', 'Archive added to transfers'));
+    }
+  }
 
   Future<void> _fileInfo(CloudFile file) async {
     final parts = file.uri.pathSegments

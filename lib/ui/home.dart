@@ -4,11 +4,13 @@ import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_appauth/flutter_appauth.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../cloud/archive.dart';
 import '../cloud/opencloud.dart';
 import '../cloud/recovery.dart';
 import '../cloud/session.dart';
@@ -1031,10 +1033,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     );
   }
 
-  void _selectItems(Iterable<String> keys) => setState(() {
-    _selection = true;
-    _selected.addAll(keys);
-  });
   void _clearSelection() => setState(() {
     _selection = false;
     _selected.clear();
@@ -1089,32 +1087,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             ),
           ),
         ),
-      if (_inside && _stack.length > 1)
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.only(top: 5, bottom: 12),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              reverse: true,
-              child: Row(
-                children: [
-                  for (var index = 0; index < _stack.length; index++) ...[
-                    if (index > 0)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 7),
-                        child: Icon(
-                          LucideIcons.chevronRight,
-                          size: 13,
-                          color: p.muted,
-                        ),
-                      ),
-                    _crumb(index),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        ),
       if (_selection && _selected.isNotEmpty)
         SliverToBoxAdapter(child: _bulkChips()),
       if (files.isEmpty && !_loading && _error == null)
@@ -1166,27 +1138,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           ),
         ),
     ];
-  }
-
-  Widget _crumb(int index) {
-    final p = Palette.of(context);
-    final last = index == _stack.length - 1;
-    final label = _stack[index].$2.isEmpty
-        ? t('Mes fichiers', 'My files')
-        : _stack[index].$2;
-    final text = Text(
-      label,
-      style: TextStyle(fontSize: 12, color: last ? p.muted : p.accent),
-    );
-    if (last) return text;
-    return InkWell(
-      onTap: () {
-        final from = index + 1;
-        setState(() => _stack.removeRange(from, _stack.length));
-        unawaited(_loadFolder());
-      },
-      child: text,
-    );
   }
 
   Widget _bulkChips() {
