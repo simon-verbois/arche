@@ -437,15 +437,25 @@ class ReaderPage extends StatefulWidget {
 class _ReaderPageState extends State<ReaderPage> {
   late CloudFile _file = widget.file;
   late Future<File> _document = _readerFile();
-  Future<File> _readerFile() => _file.extension == 'txt'
-      ? widget.storage.readerSource(_file)
-      : widget.storage.fileFor(_file);
+  Future<File> _readerFile() {
+    if (_isImage && _photoIndex >= 0) return _loadPhoto(_photoIndex);
+    return _file.extension == 'txt'
+        ? widget.storage.readerSource(_file)
+        : widget.storage.fileFor(_file);
+  }
 
   late final List<CloudFile> _photos = widget.siblings
       .where(
         (file) => file.downloadable && file.contentType.startsWith('image/'),
       )
       .toList();
+  late int _photoIndex = _photos.indexWhere(
+    (file) => file.key == widget.file.key,
+  );
+  final _photoLoads = <int, Future<File>>{};
+  int? _displayedPhoto;
+  int _photoDirection = 1;
+  bool _preloadingPhotos = false;
   final _zoom = TransformationController();
   final _pdfKey = GlobalKey<_PdfReaderState>();
   final _textKey = GlobalKey<_TextReaderState>();
@@ -472,13 +482,74 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
+  Future<File> _loadPhoto(int index) => _photoLoads.putIfAbsent(
+    index,
+    () => widget.storage
+        .fileFor(index == _photoIndex ? _file : _photos[index])
+        .then(
+          (file) {
+            if (mounted && (_photoIndex - index).abs() <= 1) {
+              _photoLoads[index] = SynchronousFuture(file);
+            } else {
+              _photoLoads.remove(index);
+            }
+            return file;
+          },
+          onError: (Object error, StackTrace stack) {
+            _photoLoads.remove(index);
+            Error.throwWithStackTrace(error, stack);
+          },
+        ),
+  );
+
+  void _photoDisplayed(int index) {
+    if (index < 0 || index != _photoIndex || _displayedPhoto == index) return;
+    _displayedPhoto = index;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_preloadPhotos());
+    });
+  }
+
+  Future<void> _preloadPhotos() async {
+    if (_preloadingPhotos) return;
+    _preloadingPhotos = true;
+    try {
+      while (mounted && _displayedPhoto == _photoIndex) {
+        final index = _photoIndex;
+        for (final neighbor in [
+          index + _photoDirection,
+          index - _photoDirection,
+        ]) {
+          if (!mounted || index != _photoIndex) break;
+          if (neighbor < 0 || neighbor >= _photos.length) continue;
+          try {
+            final file = await _loadPhoto(neighbor);
+            if (mounted && (_photoIndex - neighbor).abs() <= 1) {
+              await precacheImage(FileImage(file), context, onError: (_, _) {});
+            }
+          } catch (_) {
+            // A failed preload can be retried by opening the image.
+          }
+        }
+        if (index == _photoIndex) break;
+      }
+    } finally {
+      _preloadingPhotos = false;
+    }
+  }
+
   void _navigatePhoto(int delta) {
-    final index = _photos.indexWhere((file) => file.key == _file.key);
-    final next = index + delta;
-    if (index < 0 || next < 0 || next >= _photos.length) return;
+    final next = _photoIndex + delta;
+    if (_photoIndex < 0 || next < 0 || next >= _photos.length) return;
     setState(() {
+      _photoIndex = next;
+      _photoDirection = delta;
       _file = _photos[next];
-      _document = widget.storage.fileFor(_file);
+      _photoLoads.removeWhere(
+        (index, load) =>
+            (index - next).abs() > 1 && load is SynchronousFuture<File>,
+      );
+      _document = _loadPhoto(next);
       _rotation = 0;
       _zoom.value = Matrix4.identity();
     });
@@ -675,6 +746,7 @@ class _ReaderPageState extends State<ReaderPage> {
   Widget _body(File file) {
     final category = categoryFor(_file.extension);
     if (_isImage) {
+      final index = _photoIndex;
       return Stack(
         fit: StackFit.expand,
         children: [
@@ -717,6 +789,10 @@ class _ReaderPageState extends State<ReaderPage> {
                   child: Image.file(
                     file,
                     fit: BoxFit.contain,
+                    frameBuilder: (context, child, frame, _) {
+                      if (frame != null) _photoDisplayed(index);
+                      return child;
+                    },
                     errorBuilder: (_, _, _) => EmptyNotice(
                       t('Image indisponible', 'Image unavailable'),
                     ),

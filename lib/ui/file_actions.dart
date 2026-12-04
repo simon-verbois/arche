@@ -29,10 +29,15 @@ extension _FileActions on _HomeState {
           t('Nouveau dossier', 'New folder'),
           popup: true,
         );
-        if (name == null) return;
+        if (name == null ||
+            !mounted ||
+            !identical(store, _store) ||
+            _folder != folder) {
+          return;
+        }
         await store.cloud.mkdir(folder, name);
         if (mounted && identical(store, _store) && _folder == folder) {
-          await _loadFolder(refresh: true);
+          await _openFolder(childUri(folder, [name]), name);
         }
       } else if (action == 'files' || action == 'photos') {
         final result = await FilePicker.pickFiles(
@@ -1128,6 +1133,8 @@ class _DestinationPageState extends State<DestinationPage> {
   }
 
   Future<void> createFolder() async {
+    final parent = stack.lastOrNull;
+    if (parent == null) return;
     final name = await askText(
       context,
       tr(context, 'Nouveau dossier', 'New folder'),
@@ -1143,13 +1150,12 @@ class _DestinationPageState extends State<DestinationPage> {
           ? tr(context, 'Nom invalide', 'Invalid name')
           : null,
     );
-    if (name == null || !mounted || stack.isEmpty) return;
+    if (name == null || !mounted || stack.lastOrNull != parent) return;
     try {
-      await widget.store.cloud.mkdir(stack.last.$1, name);
-      if (!mounted || stack.isEmpty) return;
-      setState(() {
-        listing = widget.store.cloud.list(stack.last.$1);
-      });
+      await widget.store.cloud.mkdir(parent.$1, name);
+      if (mounted && stack.lastOrNull == parent) {
+        open(childUri(parent.$1, [name]), name);
+      }
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -1221,7 +1227,8 @@ class _DestinationPageState extends State<DestinationPage> {
                               ),
                         ),
                   )
-                  .toList();
+                  .toList()
+                ..sort(_compareFileNames);
           return Column(
             children: [
               Expanded(

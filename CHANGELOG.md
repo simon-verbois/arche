@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [2026.49.14] - 2026-12-04
+
+### Changed
+
+- Sort numbered file and folder names naturally and list destination folders alphabetically.
+- Open newly created folders directly in Files and in the destination picker.
+- Use compact icon filters in Shares, Favorites and Tasks, and full-width lists in Shares and Tasks.
+- Preload neighboring photos so they are ready to display when swiping.
+
 ## [2026.49.13] - 2026-12-04
 
 ### Changed

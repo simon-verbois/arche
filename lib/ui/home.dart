@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:collection/collection.dart' show compareNatural;
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -26,6 +27,11 @@ part 'file_actions.dart';
 part 'account_actions.dart';
 
 enum TabPage { files, spaces, shares, favorites, transfers }
+
+int _compareFileNames(CloudFile a, CloudFile b) {
+  final order = compareNatural(a.name.toLowerCase(), b.name.toLowerCase());
+  return order == 0 ? a.name.compareTo(b.name) : order;
+}
 
 class Home extends StatefulWidget {
   const Home(this.sessions, this.preferences, {super.key});
@@ -439,12 +445,16 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _openFolder(Uri folder, String name) async {
+    setState(() => _stack.add((folder, name)));
+    await _loadFolder();
+  }
+
   Future<void> _open(CloudFile file, {List<CloudFile>? siblings}) async {
     final store = _store;
     if (store == null) return;
     if (file.folder) {
-      setState(() => _stack.add((file.uri, file.name)));
-      await _loadFolder();
+      await _openFolder(file.uri, file.name);
       return;
     }
     if (!file.downloadable) {
@@ -598,10 +608,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         'type' => a.extension.compareTo(b.extension),
         _ => 0,
       };
-      return minus *
-          (sorted != 0
-              ? sorted
-              : a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      return minus * (sorted != 0 ? sorted : _compareFileNames(a, b));
     });
     return files;
   }
@@ -844,30 +851,36 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       );
     } else if (_tab == TabPage.shares) {
       controls = PageFilters(
-        [
-          t('Tous', 'All'),
-          t('Reçus', 'Received'),
-          t('Envoyés', 'Sent'),
-          t('Liens', 'Links'),
+        title: _title(),
+        options: [
+          (LucideIcons.list, t('Tous', 'All')),
+          (LucideIcons.arrowDownLeft, t('Reçus', 'Received')),
+          (LucideIcons.arrowUpRight, t('Envoyés', 'Sent')),
+          (LucideIcons.link, t('Liens', 'Links')),
         ],
-        _shareFilter,
-        (index) => setState(() => _shareFilter = index),
+        selected: _shareFilter,
+        onSelect: (index) => setState(() => _shareFilter = index),
       );
     } else if (_tab == TabPage.favorites && _folder == null) {
       controls = PageFilters(
-        [t('Tous', 'All'), t('Hors ligne', 'Offline')],
-        _favoriteFilter,
-        (index) => setState(() => _favoriteFilter = index),
+        title: _title(),
+        options: [
+          (LucideIcons.list, t('Tous', 'All')),
+          (LucideIcons.cloudDownload, t('Hors ligne', 'Offline')),
+        ],
+        selected: _favoriteFilter,
+        onSelect: (index) => setState(() => _favoriteFilter = index),
       );
     } else if (_tab == TabPage.transfers) {
       controls = PageFilters(
-        [
-          t('Toutes', 'All'),
-          t('En cours', 'In progress'),
-          t('Terminées', 'Completed'),
+        title: _title(),
+        options: [
+          (LucideIcons.list, t('Toutes', 'All')),
+          (LucideIcons.clock, t('En cours', 'In progress')),
+          (LucideIcons.circleCheck, t('Terminées', 'Completed')),
         ],
-        _transferFilter,
-        (index) => setState(() {
+        selected: _transferFilter,
+        onSelect: (index) => setState(() {
           _transferFilter = index;
           _transferLimit = 50;
         }),
@@ -1557,13 +1570,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             else if (_tab == TabPage.transfers) ...[
               if (transfers.isEmpty)
                 SliverToBoxAdapter(
-                  child: Panel(
-                    child: EmptyNotice(t('Aucune tâche.', 'No tasks.')),
-                  ),
+                  child: EmptyNotice(t('Aucune tâche.', 'No tasks.')),
                 )
               else
                 SliverToBoxAdapter(
-                  child: Panel(
+                  child: ListSurface(
                     child: Column(
                       children: [
                         for (var index = 0; index < transfers.length; index++)

@@ -35,7 +35,18 @@ class _DestinationCloud extends OpenCloud {
   String? created;
 
   @override
-  Future<FolderListing> list(Uri uri) async => FolderListing(folder, children);
+  Future<FolderListing> list(Uri uri) async {
+    if (uri == root) return FolderListing(folder, children);
+    return FolderListing(
+      CloudFile(
+        uri: uri,
+        name: uri.pathSegments.last,
+        folder: true,
+        permissions: 'K',
+      ),
+      const [],
+    );
+  }
 
   @override
   Future<void> mkdir(Uri parent, String name) async {
@@ -51,33 +62,63 @@ class _DestinationStorage extends AccountStorage {
 }
 
 void main() {
-  testWidgets('destination picker creates a folder through a dialog', (
+  testWidgets('destination picker sorts folders and enters a new folder', (
     tester,
   ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 812);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
     final cloud = _DestinationCloud();
+    for (final name in ['notes', 'documents 10', 'Archive', 'Documents 2']) {
+      cloud.children.add(
+        CloudFile(uri: childUri(cloud.root, [name]), name: name, folder: true),
+      );
+    }
     final storage = _DestinationStorage(cloud);
     addTearDown(storage.dispose);
+    Uri? selected;
     await tester.pumpWidget(
       MaterialApp(
-        home: DestinationPage(
-          store: storage,
-          spaces: [
-            Space({
-              'id': 'personal',
-              'driveType': 'personal',
-              'root': {'webDavUrl': cloud.root.toString()},
-            }, Uri.parse('https://example.org')),
-          ],
-          exclude: const [],
-          showHidden: false,
-          errorText: (error) => '$error',
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                selected = await Navigator.of(context).push(
+                  MaterialPageRoute<Uri>(
+                    builder: (_) => DestinationPage(
+                      store: storage,
+                      spaces: [
+                        Space({
+                          'id': 'personal',
+                          'driveType': 'personal',
+                          'root': {'webDavUrl': cloud.root.toString()},
+                        }, Uri.parse('https://example.org')),
+                      ],
+                      exclude: const [],
+                      showHidden: false,
+                      errorText: (error) => '$error',
+                    ),
+                  ),
+                );
+              },
+              child: const Text('Open picker'),
+            ),
+          ),
         ),
       ),
     );
+    await tester.tap(find.text('Open picker'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('My files'));
     await tester.pumpAndSettle();
     expect(find.text('New folder'), findsOneWidget);
     expect(find.text('Choose this folder'), findsOneWidget);
+    final positions = [
+      for (final name in ['Archive', 'Documents 2', 'documents 10', 'notes'])
+        tester.getTopLeft(find.text(name)).dy,
+    ];
+    expect(positions, orderedEquals([...positions]..sort()));
 
     await tester.tap(find.text('New folder'));
     await tester.pumpAndSettle();
@@ -87,8 +128,20 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pumpAndSettle();
     expect(cloud.created, 'Test');
-    // The new folder appears immediately after the dialog closes.
-    expect(find.text('Test'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(AppBar), matching: find.text('Test')),
+      findsOneWidget,
+    );
+    expect(find.text('Archive'), findsNothing);
+    expect(selected, isNull);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Archive'), findsOneWidget);
+    await tester.tap(find.text('Test'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose this folder'));
+    await tester.pumpAndSettle();
+    expect(selected, childUri(cloud.root, ['Test']));
     await tester.pump(const Duration(seconds: 1));
     expect(tester.takeException(), isNull);
   });

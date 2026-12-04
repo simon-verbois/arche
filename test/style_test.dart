@@ -8,9 +8,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('page filters follow the prototype at compact widths', (
-    tester,
-  ) async {
+  testWidgets('task filters fit compact widths', (tester) async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
@@ -24,11 +22,16 @@ void main() {
             body: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 19),
               child: PageHead(
-                'Partages',
+                'Tâches',
                 controls: PageFilters(
-                  const ['Tous', 'Reçus', 'Envoyés', 'Liens'],
-                  0,
-                  (_) {},
+                  title: 'Tâches',
+                  options: const [
+                    (LucideIcons.list, 'Toutes'),
+                    (LucideIcons.clock, 'En cours'),
+                    (LucideIcons.circleCheck, 'Terminées'),
+                  ],
+                  selected: 0,
+                  onSelect: (_) {},
                 ),
               ),
             ),
@@ -37,16 +40,80 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.getSize(find.byType(PageHead)), Size(width - 38, 44));
-      expect(
-        MediaQuery.widthOf(tester.element(find.byType(PageFilters))),
-        width,
-      );
-      expect(
-        find.byWidgetPredicate((widget) => widget is DropdownButton<int>),
-        width <= 375 ? findsOneWidget : findsNothing,
-      );
+      expect(find.byType(FoliraIconButton), findsNWidgets(3));
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets('share filters use toolbar icons and fit narrow screens', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 844);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    var selected = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: const Palette(true).theme(),
+        home: Scaffold(
+          body: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: StatefulBuilder(
+              builder: (context, setState) => PageHead(
+                'Shares',
+                controls: PageFilters(
+                  title: 'Shares',
+                  options: const [
+                    (LucideIcons.list, 'All'),
+                    (LucideIcons.arrowDownLeft, 'Received'),
+                    (LucideIcons.arrowUpRight, 'Sent'),
+                    (LucideIcons.link, 'Links'),
+                  ],
+                  selected: selected,
+                  onSelect: (value) => setState(() => selected = value),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byType(FoliraIconButton), findsNWidgets(4));
+    final received = find.byTooltip('Received');
+    expect(tester.getSize(received), const Size(44, 44));
+    await tester.tapAt(tester.getTopLeft(received) + const Offset(3, 22));
+    await tester.pumpAndSettle();
+    expect(selected, 1);
+    expect(
+      tester
+          .widget<FoliraIconButton>(
+            find.ancestor(
+              of: received,
+              matching: find.byType(FoliraIconButton),
+            ),
+          )
+          .active,
+      isTrue,
+    );
+    final filterFace = find.descendant(
+      of: received,
+      matching: find.byType(DecoratedBox),
+    );
+    expect(tester.getSize(filterFace), const Size(34, 34));
+
+    tester.view.physicalSize = const Size(320, 844);
+    await tester.pumpAndSettle();
+    expect(find.byType(FoliraIconButton), findsOneWidget);
+    expect(find.byIcon(LucideIcons.arrowDownLeft), findsOneWidget);
+    await tester.tap(find.byTooltip('Shares · Received'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Links'));
+    await tester.pumpAndSettle();
+    expect(selected, 3);
+    expect(find.byTooltip('Shares · Links'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('file tools and selection keep their exact geometry', (
@@ -134,6 +201,36 @@ void main() {
     final shape = material.shape! as RoundedRectangleBorder;
     expect(shape.borderRadius, BorderRadius.zero);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('list surfaces span the viewport without side borders', (
+    tester,
+  ) async {
+    const palette = Palette(true);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: palette.theme(),
+        home: const Scaffold(
+          body: ListSurface(
+            child: SizedBox(width: double.infinity, height: 64),
+          ),
+        ),
+      ),
+    );
+
+    final surface = find.byType(ListSurface);
+    expect(
+      tester.getSize(surface).width,
+      tester.getSize(find.byType(Scaffold)).width,
+    );
+    final box = tester.widget<DecoratedBox>(
+      find.descendant(of: surface, matching: find.byType(DecoratedBox)),
+    );
+    final border = (box.decoration as BoxDecoration).border! as Border;
+    expect(border.left, BorderSide.none);
+    expect(border.right, BorderSide.none);
+    expect(border.top, BorderSide(color: palette.line));
+    expect(border.bottom, border.top);
   });
 
   test('secondary text meets WCAG AA contrast on app backgrounds', () {

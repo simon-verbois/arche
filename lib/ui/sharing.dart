@@ -231,11 +231,9 @@ class _SharesPanelState extends State<SharesPanel> {
               }
             }
             if (items.isEmpty) {
-              return Panel(
-                child: EmptyNotice(t('Aucun partage.', 'No shares.')),
-              );
+              return EmptyNotice(t('Aucun partage.', 'No shares.'));
             }
-            return Panel(
+            return ListSurface(
               child: Column(
                 children: [
                   for (var index = 0; index < items.length; index++)

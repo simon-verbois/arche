@@ -331,6 +331,25 @@ class Panel extends StatelessWidget {
   }
 }
 
+class ListSurface extends StatelessWidget {
+  const ListSurface({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Material(
+      color: p.surface,
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border.symmetric(horizontal: BorderSide(color: p.line)),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
 class FoliraIconButton extends StatelessWidget {
   const FoliraIconButton({
     super.key,
@@ -342,12 +361,13 @@ class FoliraIconButton extends StatelessWidget {
     this.height = 44,
     this.iconSize = 21,
     this.radius = 11,
+    this.inset = 0,
   });
   final IconData icon;
   final String tooltip;
   final VoidCallback? onPressed;
   final bool active;
-  final double width, height, iconSize, radius;
+  final double width, height, iconSize, radius, inset;
 
   @override
   Widget build(BuildContext context) {
@@ -368,8 +388,9 @@ class FoliraIconButton extends StatelessWidget {
           hoverColor: p.soft,
           child: AnimatedContainer(
             duration: duration,
-            width: width,
-            height: height,
+            width: width - 2 * inset,
+            height: height - 2 * inset,
+            margin: EdgeInsets.all(inset),
             decoration: BoxDecoration(
               color: active ? p.soft : Colors.transparent,
               borderRadius: BorderRadius.circular(radius),
@@ -545,48 +566,61 @@ class ChipStrip extends StatelessWidget {
 }
 
 class PageFilters extends StatelessWidget {
-  const PageFilters(this.labels, this.selected, this.onSelect, {super.key});
-  final List<String> labels;
+  const PageFilters({
+    super.key,
+    required this.title,
+    required this.options,
+    required this.selected,
+    required this.onSelect,
+  });
+
+  final String title;
+  final List<(IconData, String)> options;
   final int selected;
   final ValueChanged<int> onSelect;
 
   @override
   Widget build(BuildContext context) {
-    if (MediaQuery.widthOf(context) > 375) {
-      return ChipStrip(labels, selected, onSelect, compact: true);
-    }
-    final p = Palette.of(context);
-    return Container(
-      width: 128,
-      height: 44,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      decoration: BoxDecoration(
-        color: p.surface,
-        border: Border.all(color: p.line),
-        borderRadius: BorderRadius.circular(11),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<int>(
-          value: selected,
-          isExpanded: true,
-          borderRadius: BorderRadius.circular(11),
-          dropdownColor: p.surface,
-          icon: Icon(LucideIcons.chevronDown, size: 16, color: p.muted),
-          style: TextStyle(
-            color: p.ink,
-            fontFamily: 'Inter',
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
+    final compact =
+        (options.length > 3 && MediaQuery.widthOf(context) <= 360) ||
+        MediaQuery.textScalerOf(context).scale(28) > 32;
+    if (compact) {
+      final (icon, label) = options[selected];
+      return ToolGroup(
+        children: [
+          FoliraIconButton(
+            icon: selected == 0 ? LucideIcons.listFilter : icon,
+            tooltip: '$title · $label',
+            active: selected != 0,
+            iconSize: 16,
+            inset: 5,
+            onPressed: () async {
+              final filter = await actionSheet(context, title, [
+                for (var index = 0; index < options.length; index++)
+                  SheetAction(index, options[index].$1, options[index].$2),
+              ]);
+              if (filter != null && context.mounted) onSelect(filter);
+            },
           ),
-          items: [
-            for (var index = 0; index < labels.length; index++)
-              DropdownMenuItem(value: index, child: Text(labels[index])),
-          ],
-          onChanged: (value) {
-            if (value != null) onSelect(value);
-          },
-        ),
-      ),
+        ],
+      );
+    }
+
+    return ToolGroup(
+      children: [
+        for (var index = 0; index < options.length; index++)
+          Semantics(
+            selected: selected == index,
+            child: FoliraIconButton(
+              icon: options[index].$1,
+              tooltip: options[index].$2,
+              active: selected == index,
+              iconSize: 16,
+              inset: 5,
+              onPressed: () => onSelect(index),
+            ),
+          ),
+      ],
     );
   }
 }
