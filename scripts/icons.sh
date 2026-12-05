@@ -11,7 +11,7 @@ render() { # render <svg> <size> <png>
   elif command -v rsvg-convert >/dev/null; then
     rsvg-convert -w "$2" -h "$2" -o "$3" "$1"
   else
-    echo "Inkscape ou rsvg-convert est requis." >&2
+    echo "Inkscape or rsvg-convert is required." >&2
     exit 1
   fi
 }
@@ -40,4 +40,4 @@ for output in ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-*.png; do
   fi
 done
 
-echo "Icônes Android, iOS et site générées."
+echo "Android, iOS and site icons generated."

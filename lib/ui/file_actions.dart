@@ -829,8 +829,10 @@ class _SearchOverlay extends StatefulWidget {
   State<_SearchOverlay> createState() => _SearchOverlayState();
 }
 
-class _SearchOverlayState extends State<_SearchOverlay> {
+class _SearchOverlayState extends State<_SearchOverlay>
+    with WidgetsBindingObserver {
   final _query = TextEditingController();
+  bool _keyboardSeen = false;
   Timer? _timer;
   CancelToken? _cancel;
   List<CloudFile> _results = [];
@@ -840,7 +842,29 @@ class _SearchOverlayState extends State<_SearchOverlay> {
   bool _pending = false;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  // Android's back button first hides the keyboard without telling Flutter, so
+  // closing the keyboard is treated as closing the search: one back is enough.
+  @override
+  void didChangeMetrics() {
+    if (!mounted) return;
+    final open = View.of(context).viewInsets.bottom > 0;
+    if (open) {
+      _keyboardSeen = true;
+    } else if (_keyboardSeen) {
+      _keyboardSeen = false;
+      final route = ModalRoute.of(context);
+      if (route != null && route.isCurrent) Navigator.of(context).pop();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _cancel?.cancel();
     _query.dispose();
@@ -1021,27 +1045,30 @@ class _SearchOverlayState extends State<_SearchOverlay> {
 
   Widget _resultsView(BuildContext context, bool hasQuery) {
     final p = Palette.of(context);
+    // EmptyNotice centres itself in the space it is given; inside a Column it
+    // gets unbounded height and hugs its content, so the panel never grows
+    // taller than needed (and never shrinks again when the keyboard opens).
+    Widget notice(EmptyNotice child) =>
+        Column(mainAxisSize: MainAxisSize.min, children: [child]);
     if (_error != null) {
-      return EmptyNotice(widget.errorText(_error!));
+      return notice(EmptyNotice(widget.errorText(_error!)));
     }
-    if (!hasQuery) {
-      return EmptyNotice(
-        tr(context, 'Tapez pour rechercher.', 'Type to search.'),
-      );
-    }
+    if (!hasQuery) return const SizedBox.shrink();
     if (_results.isEmpty && !_pending) {
-      return EmptyNotice(
-        tr(
-          context,
-          'Aucun résultat pour cette recherche.',
-          'No results for this search.',
+      return notice(
+        EmptyNotice(
+          tr(
+            context,
+            'Aucun résultat pour cette recherche.',
+            'No results for this search.',
+          ),
+          action: _offset < _serverTotal
+              ? TextButton(
+                  onPressed: _load,
+                  child: Text(tr(context, 'Afficher la suite', 'Show more')),
+                )
+              : null,
         ),
-        action: _offset < _serverTotal
-            ? TextButton(
-                onPressed: _load,
-                child: Text(tr(context, 'Afficher la suite', 'Show more')),
-              )
-            : null,
       );
     }
     return ListView.builder(

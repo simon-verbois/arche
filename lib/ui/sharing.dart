@@ -38,12 +38,16 @@ class SharesPanel extends StatefulWidget {
     required this.errorText,
     required this.filter,
     required this.showHidden,
+    this.onItems,
   });
   final OpenCloud cloud;
   final Future<void> Function(CloudFile) open;
   final String Function(Object) errorText;
   final int filter;
   final bool showHidden;
+
+  /// Told whether the list currently shows at least one share.
+  final ValueChanged<bool>? onItems;
   @override
   State<SharesPanel> createState() => _SharesPanelState();
 }
@@ -193,6 +197,14 @@ class _SharesPanelState extends State<SharesPanel> {
     );
   }
 
+  void _report(bool hasItems) {
+    final callback = widget.onItems;
+    if (callback == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) callback(hasItems);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     String t(String fr, String en) => tr(context, fr, en);
@@ -203,9 +215,11 @@ class _SharesPanelState extends State<SharesPanel> {
           future: shares,
           builder: (context, snapshot) {
             if (snapshot.connectionState != ConnectionState.done) {
+              _report(false);
               return const SizedBox.shrink();
             }
             if (snapshot.hasError) {
+              _report(false);
               return EmptyNotice(
                 widget.errorText(snapshot.error!),
                 action: TextButton(
@@ -230,6 +244,7 @@ class _SharesPanelState extends State<SharesPanel> {
                 items.add((item, file, received));
               }
             }
+            _report(items.isNotEmpty);
             if (items.isEmpty) {
               return EmptyNotice(t('Aucun partage.', 'No shares.'));
             }

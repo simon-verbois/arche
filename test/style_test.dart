@@ -226,8 +226,9 @@ void main() {
     final border = (box.decoration as BoxDecoration).border! as Border;
     expect(border.left, BorderSide.none);
     expect(border.right, BorderSide.none);
-    expect(border.top, BorderSide(color: palette.line));
-    expect(border.bottom, border.top);
+    // The fixed divider under the toolbar acts as the top border.
+    expect(border.top, BorderSide.none);
+    expect(border.bottom, BorderSide(color: palette.line));
   });
 
   test('secondary text meets WCAG AA contrast on app backgrounds', () {

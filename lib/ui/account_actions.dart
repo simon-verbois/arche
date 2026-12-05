@@ -838,29 +838,54 @@ class _TrashPageState extends State<TrashPage> {
                     .toList();
                 return Column(
                   children: [
-                    if (batch.isNotEmpty)
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          TextButton(
-                            onPressed: busy
-                                ? null
-                                : () => _apply(batch, mode: 'restore'),
-                            child: Text(t('Restaurer', 'Restore')),
-                          ),
-                          TextButton(
-                            onPressed: busy
-                                ? null
-                                : () => _apply(batch, mode: 'delete'),
-                            child: Text(
-                              t(
-                                'Supprimer définitivement',
-                                'Delete permanently',
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Wrap(
+                          spacing: 8,
+                          children: [
+                            TextButton(
+                              onPressed: busy
+                                  ? null
+                                  : () => setState(() {
+                                      if (batch.length == items.length) {
+                                        selected.clear();
+                                      } else {
+                                        selected.addAll(
+                                          items.map((file) => file.key),
+                                        );
+                                      }
+                                    }),
+                              child: Text(
+                                batch.length == items.length
+                                    ? t('Tout désélectionner', 'Select none')
+                                    : t('Tout sélectionner', 'Select all'),
                               ),
                             ),
-                          ),
-                        ],
+                            if (batch.isNotEmpty) ...[
+                              TextButton(
+                                onPressed: busy
+                                    ? null
+                                    : () => _apply(batch, mode: 'restore'),
+                                child: Text(t('Restaurer', 'Restore')),
+                              ),
+                              TextButton(
+                                onPressed: busy
+                                    ? null
+                                    : () => _apply(batch, mode: 'delete'),
+                                child: Text(
+                                  t(
+                                    'Supprimer définitivement',
+                                    'Delete permanently',
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
+                    ),
                     Expanded(
                       child: ListView.builder(
                         itemCount: items.length,

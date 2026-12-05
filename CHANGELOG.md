@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+## [2026.49.16] - 2026-12-05
+
+### Added
+
+- Add a Select all / Select none button to the Trash.
+
+### Changed
+
+- Remove the arrow from the app icon and shrink the cloud by 5%.
+- Keep a fixed divider under the page header so it stays visible while scrolling, and hide it when a page has no items.
+- Round the corners of the groups in Settings.
+- Align the ARCHE wordmark, the page title and the README title on the same edge.
+
+### Fixed
+
+- Fix the README fade being cut off in the middle of a line.
+- Fix the search panel opening tall and shrinking when the keyboard appeared; it now grows from the top, and "Type to search" is gone.
+- Close the search with a single Back press instead of two.
+- Fix the home screen staying stretched after returning to the app with the keyboard open.
+- Fix the previously selected filter staying highlighted for a moment when switching filters.
+
 ## [2026.49.15] - 2026-12-05
 
 ### Added

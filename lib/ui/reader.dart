@@ -69,7 +69,7 @@ class _ReadmeCardState extends State<ReadmeCard> {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 19),
+      padding: const EdgeInsets.symmetric(horizontal: 16.5),
       child: FutureBuilder<String>(
         future: _data,
         builder: (context, snapshot) {
@@ -111,8 +111,9 @@ class _ReadmeCardState extends State<ReadmeCard> {
                                 Colors.white,
                                 Colors.white,
                                 Colors.transparent,
+                                Colors.transparent,
                               ],
-                              stops: [0, .72, 1],
+                              stops: [0, .45, .88, 1],
                             ).createShader(Offset.zero & bounds.size),
                             child: ClipRect(
                               child: OverflowBox(

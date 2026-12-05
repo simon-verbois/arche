@@ -351,7 +351,7 @@ class ListSurface extends StatelessWidget {
       color: p.surface,
       child: Container(
         decoration: BoxDecoration(
-          border: Border.symmetric(horizontal: BorderSide(color: p.line)),
+          border: Border(bottom: BorderSide(color: p.line)),
         ),
         child: child,
       ),
@@ -396,7 +396,9 @@ class ArcheIconButton extends StatelessWidget {
           onTap: onPressed,
           hoverColor: p.soft,
           child: AnimatedContainer(
-            duration: duration,
+            // Fade in when selected, but drop instantly when deselected so two
+            // neighbouring filters are never highlighted at the same time.
+            duration: active ? duration : Duration.zero,
             width: width - 2 * inset,
             height: height - 2 * inset,
             margin: EdgeInsets.all(inset),
@@ -455,15 +457,20 @@ class PageHead extends StatelessWidget {
     child: Row(
       children: [
         Expanded(
-          child: Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 22,
-              height: 1.15,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -1.1,
+          child: Padding(
+            // Optical alignment: the "F" stem lines up with the "A" of the
+            // ARCHE wordmark and the README title below.
+            padding: const EdgeInsets.only(left: 1),
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 22,
+                height: 1.15,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -1.1,
+              ),
             ),
           ),
         ),

@@ -140,7 +140,7 @@ class SettingsPage extends StatelessWidget {
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),
-              Panel(child: Column(children: children)),
+              Panel(radius: 14, child: Column(children: children)),
             ],
           ),
         );
@@ -582,6 +582,7 @@ class AssociationPage extends StatelessWidget {
           padding: const EdgeInsets.all(19),
           children: [
             Panel(
+              radius: 14,
               child: Column(
                 children: [
                   for (final entry in categories.entries)

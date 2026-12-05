@@ -63,6 +63,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Space? _space;
   bool _transferService = false;
   bool _loading = false, _online = false, _selection = false;
+  bool _sharesHaveItems = false;
   int _revision = 0, _favoriteFilter = 0, _shareFilter = 0, _transferFilter = 0;
   int _transferLimit = 50;
   Object? _error;
@@ -1090,6 +1091,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               )
               .firstOrNull
         : null;
+    final hasHeader =
+        (readme != null && !_selection && _store != null) ||
+        (_selection && _selected.isNotEmpty);
     return [
       if (readme != null && !_selection && _store != null)
         SliverToBoxAdapter(
@@ -1132,7 +1136,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         SliverList.builder(
           itemCount: files.length,
           itemBuilder: (context, index) {
-            final first = index == 0;
+            // The fixed divider under the toolbar already acts as the top
+            // border, unless something (README, bulk actions) sits above.
+            final first = index == 0 && hasHeader;
             final side = BorderSide(color: p.line);
             return Container(
               decoration: BoxDecoration(
@@ -1513,6 +1519,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     });
   }
 
+  bool _hasItems() {
+    if (_error != null || _loading) return false;
+    if (_folder != null || _tab == TabPage.favorites) {
+      return _visibleFiles().isNotEmpty;
+    }
+    return switch (_tab) {
+      TabPage.spaces => _projects.isNotEmpty,
+      TabPage.shares => _sharesHaveItems,
+      TabPage.transfers => _filteredTransfers.isNotEmpty,
+      _ => false,
+    };
+  }
+
   Widget _body() {
     final p = Palette.of(context);
     final cloud = _cloud;
@@ -1565,6 +1584,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   errorText: _message,
                   filter: _shareFilter,
                   showHidden: _prefs.enabled('hidden'),
+                  onItems: (value) {
+                    if (value != _sharesHaveItems) {
+                      setState(() => _sharesHaveItems = value);
+                    }
+                  },
                 ),
               )
             else if (_tab == TabPage.transfers) ...[
@@ -1663,6 +1687,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         if (!didPop) unawaited(_back());
       },
       child: Scaffold(
+        // The home screen has no text field of its own (search and dialogs are
+        // separate routes that handle the keyboard themselves). Resizing the
+        // body for the keyboard only made the list jump, and could stay
+        // stretched when Android reported stale insets after a resume.
+        resizeToAvoidBottomInset: false,
         extendBody: true,
         bottomNavigationBar: _nav(),
         floatingActionButton: _store == null
@@ -1758,6 +1787,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   child: _toolbar(),
                 ),
               ),
+              // Always visible, unlike the list's own borders which scroll away.
+              // Left out when there is nothing to separate from the toolbar.
+              if (_hasItems())
+                Divider(height: 1, thickness: 1, color: p.line)
+              else
+                const SizedBox(height: 1),
               Expanded(child: _body()),
             ],
           ),
