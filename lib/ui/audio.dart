@@ -9,8 +9,8 @@ import 'package:just_audio/just_audio.dart';
 import '../cloud/opencloud.dart';
 import '../cloud/storage.dart';
 
-class FoliraAudio extends BaseAudioHandler with QueueHandler, SeekHandler {
-  FoliraAudio() {
+class ArcheAudio extends BaseAudioHandler with QueueHandler, SeekHandler {
+  ArcheAudio() {
     player.playbackEventStream.listen(
       (_) => _update(),
       onError: (Object _) => _update(),
@@ -21,16 +21,15 @@ class FoliraAudio extends BaseAudioHandler with QueueHandler, SeekHandler {
     });
   }
 
-  static Future<FoliraAudio>? _initializing;
-  static Future<FoliraAudio> get instance =>
-      _initializing ??= AudioService.init(
-        builder: FoliraAudio.new,
-        config: const AudioServiceConfig(
-          androidNotificationChannelId: 'eu.folira.audio',
-          androidNotificationChannelName: 'Folira · Audio',
-          androidNotificationOngoing: true,
-        ),
-      );
+  static Future<ArcheAudio>? _initializing;
+  static Future<ArcheAudio> get instance => _initializing ??= AudioService.init(
+    builder: ArcheAudio.new,
+    config: const AudioServiceConfig(
+      androidNotificationChannelId: 'eu.arche.audio',
+      androidNotificationChannelName: 'Arche · Audio',
+      androidNotificationOngoing: true,
+    ),
+  );
   static Future<void> stopAccount(String id) async {
     if (_initializing == null) return;
     final handler = await _initializing!;
@@ -78,7 +77,7 @@ class FoliraAudio extends BaseAudioHandler with QueueHandler, SeekHandler {
     final items = <MediaItem>[];
     _keys = tracks.map((track) => track.key).toList();
     for (final track in tracks) {
-      final item = MediaItem(id: track.key, title: track.name, album: 'Folira');
+      final item = MediaItem(id: track.key, title: track.name, album: 'Arche');
       items.add(item);
       final local = track.key == key
           ? await storage.fileFor(track)

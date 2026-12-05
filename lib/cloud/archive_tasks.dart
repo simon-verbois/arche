@@ -61,7 +61,7 @@ extension ArchiveTasks on AccountStorage {
         item.uri.pathSegments.length - 1,
       ),
     );
-    final stageName = '.folira-extract-${item.id}';
+    final stageName = '.arche-extract-${item.id}';
     final stage = childUri(parent, [stageName]);
     Future<CloudFile?> lookup(Uri uri) async {
       try {
@@ -76,13 +76,13 @@ extension ArchiveTasks on AccountStorage {
       }
     }
 
-    // A previous MOVE may have succeeded before its response reached Folira.
+    // A previous MOVE may have succeeded before its response reached Arche.
     final publishedId = item.archiveFolderId;
     if (publishedId != null && (await lookup(item.uri))?.id == publishedId) {
       return;
     }
     checkCancellation();
-    final temporary = await Directory.systemTemp.createTemp('folira-unzip-');
+    final temporary = await Directory.systemTemp.createTemp('arche-unzip-');
     var stageTouched = false;
     var published = false;
     try {

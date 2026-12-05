@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:folira/ui/style.dart';
+import 'package:arche/ui/style.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 void main() {
@@ -40,7 +40,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.getSize(find.byType(PageHead)), Size(width - 38, 44));
-      expect(find.byType(FoliraIconButton), findsNWidgets(3));
+      expect(find.byType(ArcheIconButton), findsNWidgets(3));
       expect(tester.takeException(), isNull);
     }
   });
@@ -80,7 +80,7 @@ void main() {
       ),
     );
 
-    expect(find.byType(FoliraIconButton), findsNWidgets(4));
+    expect(find.byType(ArcheIconButton), findsNWidgets(4));
     final received = find.byTooltip('Received');
     expect(tester.getSize(received), const Size(44, 44));
     await tester.tapAt(tester.getTopLeft(received) + const Offset(3, 22));
@@ -88,11 +88,8 @@ void main() {
     expect(selected, 1);
     expect(
       tester
-          .widget<FoliraIconButton>(
-            find.ancestor(
-              of: received,
-              matching: find.byType(FoliraIconButton),
-            ),
+          .widget<ArcheIconButton>(
+            find.ancestor(of: received, matching: find.byType(ArcheIconButton)),
           )
           .active,
       isTrue,
@@ -105,7 +102,7 @@ void main() {
 
     tester.view.physicalSize = const Size(320, 844);
     await tester.pumpAndSettle();
-    expect(find.byType(FoliraIconButton), findsOneWidget);
+    expect(find.byType(ArcheIconButton), findsOneWidget);
     expect(find.byIcon(LucideIcons.arrowDownLeft), findsOneWidget);
     await tester.tap(find.byTooltip('Shares · Received'));
     await tester.pumpAndSettle();
@@ -134,7 +131,7 @@ void main() {
               'Fichiers',
               controls: ToolGroup(
                 children: [
-                  FoliraIconButton(
+                  ArcheIconButton(
                     icon: LucideIcons.squareCheckBig,
                     tooltip: 'Sélectionner',
                     width: 44,
@@ -142,7 +139,7 @@ void main() {
                     iconSize: 18,
                     onPressed: () {},
                   ),
-                  FoliraIconButton(
+                  ArcheIconButton(
                     icon: LucideIcons.listFilter,
                     tooltip: 'Trier',
                     width: 44,
@@ -150,7 +147,7 @@ void main() {
                     iconSize: 18,
                     onPressed: () {},
                   ),
-                  FoliraIconButton(
+                  ArcheIconButton(
                     icon: LucideIcons.layoutGrid,
                     tooltip: 'Grille',
                     width: 44,
@@ -177,9 +174,9 @@ void main() {
       final decoration = container.decoration as BoxDecoration;
       expect(decoration.color, Colors.transparent);
     }
-    expect(find.byType(FoliraIconButton), findsNWidgets(3));
+    expect(find.byType(ArcheIconButton), findsNWidgets(3));
     expect(
-      tester.getSize(find.byType(FoliraIconButton).first),
+      tester.getSize(find.byType(ArcheIconButton).first),
       const Size(44, 44),
     );
     expect(tester.takeException(), isNull);

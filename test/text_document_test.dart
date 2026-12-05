@@ -1,13 +1,13 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:folira/ui/text_document.dart';
+import 'package:arche/ui/text_document.dart';
 
 void main() {
   test(
     'keeps global line numbers and Unicode across page boundaries',
     () async {
-      final temp = await Directory.systemTemp.createTemp('folira-reader');
+      final temp = await Directory.systemTemp.createTemp('arche-reader');
       addTearDown(() => temp.delete(recursive: true));
       final longLine = '${'é🙂' * 40}mot-Cible';
       final file = await File('${temp.path}/notes.txt')

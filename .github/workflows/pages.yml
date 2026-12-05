@@ -1,4 +1,4 @@
-name: Folira presentation site
+name: Arche presentation site
 
 on:
   workflow_dispatch:

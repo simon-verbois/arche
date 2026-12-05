@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:folira/ui/preview_cache.dart';
+import 'package:arche/ui/preview_cache.dart';
 
 void main() {
   test(

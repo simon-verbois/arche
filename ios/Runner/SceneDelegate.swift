@@ -29,13 +29,13 @@ class SceneDelegate: FlutterSceneDelegate {
 
     let cover = UIView(frame: window.bounds)
     cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    cover.backgroundColor = UIColor(red: 22 / 255, green: 30 / 255, blue: 28 / 255, alpha: 1)
+    cover.backgroundColor = UIColor(red: 11 / 255, green: 27 / 255, blue: 51 / 255, alpha: 1)
 
     let wordmark = UILabel()
-    wordmark.text = "folira."
-    wordmark.textColor = UIColor(red: 238 / 255, green: 245 / 255, blue: 240 / 255, alpha: 1)
+    wordmark.text = "ARCHE."
+    wordmark.textColor = UIColor(red: 234 / 255, green: 243 / 255, blue: 255 / 255, alpha: 1)
     wordmark.font = UIFont.systemFont(ofSize: 42, weight: .heavy)
-    wordmark.accessibilityLabel = "Folira"
+    wordmark.accessibilityLabel = "Arche"
     wordmark.translatesAutoresizingMaskIntoConstraints = false
     cover.addSubview(wordmark)
     NSLayoutConstraint.activate([

@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:folira/cloud/session.dart';
-import 'package:folira/main.dart';
-import 'package:folira/ui/preferences.dart';
+import 'package:arche/cloud/session.dart';
+import 'package:arche/main.dart';
+import 'package:arche/ui/preferences.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -10,7 +10,7 @@ void main() {
   ) async {
     SharedPreferences.setMockInitialValues({'language': 'fr'});
     final preferences = Preferences(await SharedPreferences.getInstance());
-    await tester.pumpWidget(Folira(preferences, Sessions()));
+    await tester.pumpWidget(Arche(preferences, Sessions()));
     await tester.pumpAndSettle();
     expect(find.text('Mes fichiers'), findsNothing);
     expect(find.text('Se connecter'), findsOneWidget);

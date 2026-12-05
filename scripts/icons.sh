@@ -1,49 +1,33 @@
 #!/usr/bin/env bash
+# Regenerates every raster icon from the SVG sources in assets/brand.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
-command -v magick >/dev/null || {
-  echo "ImageMagick 7 (magick) est requis." >&2
-  exit 1
+
+render() { # render <svg> <size> <png>
+  if command -v inkscape >/dev/null; then
+    inkscape "$1" -w "$2" -h "$2" -o "$3" >/dev/null 2>&1
+  elif command -v rsvg-convert >/dev/null; then
+    rsvg-convert -w "$2" -h "$2" -o "$3" "$1"
+  else
+    echo "Inkscape ou rsvg-convert est requis." >&2
+    exit 1
+  fi
 }
 
-source=assets/brand/folira-original.png
-
-# Preserve the original drawing exactly. Closing the small opening at the bottom
-# keeps the exterior flood fill out of the folder; its original pixels are then restored.
-magick "$source" -alpha on \
-  -stroke '#399c7d' -strokewidth 6 -draw 'line 568,676 618,676' -stroke none \
-  -fuzz 12% -fill none -draw 'alpha 0,0 floodfill' \
-  \( "$source" -alpha on -crop 56x56+565+625 +repage \) \
-  -geometry +565+625 -compose over -composite \
-  -draw 'alpha 480,860 floodfill' -draw 'alpha 826,880 floodfill' \
-  -strip assets/brand/folira.png
-
-magick assets/brand/folira.png -crop 446x361+409+332 +repage \
-  -strip assets/brand/folira-mark.png
-
-# Launcher artwork: original vector geometry, with the leaf enlarged by 25%.
-# The transparent PNG is rendered from folira-launcher.svg at 2100 px for clean resizing.
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-
-magick -size 1024x1024 xc:'#e3ede7' \
-  \( assets/brand/folira-launcher.png -resize 523x523 \) \
-  -gravity center -compose over -composite \
-  -alpha off -type TrueColor -strip assets/brand/app-icon.png
-
-foreground="$work/foreground.png"
-magick -background none assets/brand/folira-launcher.png \
-  -resize 523x523 -gravity center -extent 1024x1024 "$foreground"
+brand=assets/brand
+render "$brand/arche-icon-square.svg" 1024 "$brand/app-icon.png"
+magick "$brand/app-icon.png" -alpha off -type TrueColor -strip "$brand/app-icon.png"
+cp "$brand/app-icon.png" docs/app-icon.png
+cp "$brand/arche-icon.svg" docs/favicon.svg
 
 for entry in mdpi:48:108 hdpi:72:162 xhdpi:96:216 xxhdpi:144:324 xxxhdpi:192:432; do
   IFS=: read -r density legacy adaptive <<<"$entry"
   directory="android/app/src/main/res/mipmap-$density"
-  magick assets/brand/app-icon.png -filter Lanczos -resize "${legacy}x${legacy}" \
-    -strip "$directory/ic_launcher.png"
-  magick "$foreground" -filter Lanczos -resize "${adaptive}x${adaptive}" \
-    -strip "$directory/ic_launcher_foreground.png"
+  render "$brand/arche-icon.svg" "$legacy" "$directory/ic_launcher.png"
+  render "$brand/arche-foreground.svg" "$adaptive" "$directory/ic_launcher_foreground.png"
+  render "$brand/arche-monochrome.svg" "$adaptive" "$directory/ic_launcher_monochrome.png"
 done
 
 for output in ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-*.png; do
@@ -51,9 +35,9 @@ for output in ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-*.png; do
   if [[ $name =~ ^Icon-App-([0-9.]+)x[0-9.]+@([0-9])x\.png$ ]]; then
     pixels=$(awk -v size="${BASH_REMATCH[1]}" -v scale="${BASH_REMATCH[2]}" \
       'BEGIN { printf "%.0f", size * scale }')
-    magick assets/brand/app-icon.png -filter Lanczos -resize "${pixels}x${pixels}" \
+    magick "$brand/app-icon.png" -filter Lanczos -resize "${pixels}x${pixels}" \
       -alpha off -type TrueColor -strip "$output"
   fi
 done
 
-echo "Logo original nettoyé et icônes Android/iOS générées."
+echo "Icônes Android, iOS et site générées."

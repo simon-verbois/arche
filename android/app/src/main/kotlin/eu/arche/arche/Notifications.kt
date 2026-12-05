@@ -1,4 +1,4 @@
-package eu.folira.folira
+package eu.arche.arche
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -9,9 +9,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 
-internal const val DOWNLOADS_CHANNEL = "folira_downloads"
-internal const val TRANSFERS_CHANNEL = "folira_transfers"
-internal const val SYNC_CHANNEL = "folira_transfer_service"
+internal const val DOWNLOADS_CHANNEL = "arche_downloads"
+internal const val TRANSFERS_CHANNEL = "arche_transfers"
+internal const val SYNC_CHANNEL = "arche_transfer_service"
 
 internal fun configureNotifications(context: Context) {
     if (Build.VERSION.SDK_INT < 26) return

@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:folira/cloud/opencloud.dart';
-import 'package:folira/cloud/session.dart';
-import 'package:folira/ui/sharing.dart';
-import 'package:folira/ui/style.dart';
+import 'package:arche/cloud/opencloud.dart';
+import 'package:arche/cloud/session.dart';
+import 'package:arche/ui/sharing.dart';
+import 'package:arche/ui/style.dart';
 
 class _Cloud extends OpenCloud {
   _Cloud({this.failPassword = false})

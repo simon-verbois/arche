@@ -6,12 +6,12 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:folira/cloud/opencloud.dart';
-import 'package:folira/cloud/session.dart';
-import 'package:folira/cloud/storage.dart';
-import 'package:folira/main.dart';
-import 'package:folira/ui/preferences.dart';
-import 'package:folira/ui/sharing.dart';
+import 'package:arche/cloud/opencloud.dart';
+import 'package:arche/cloud/session.dart';
+import 'package:arche/cloud/storage.dart';
+import 'package:arche/main.dart';
+import 'package:arche/ui/preferences.dart';
+import 'package:arche/ui/sharing.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -28,11 +28,11 @@ class _FixtureTrust extends HttpOverrides {
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  const server = String.fromEnvironment('FOLIRA_TEST_SERVER');
-  const certificate = String.fromEnvironment('FOLIRA_TEST_CA');
-  const token = String.fromEnvironment('FOLIRA_TEST_TOKEN');
+  const server = String.fromEnvironment('ARCHE_TEST_SERVER');
+  const certificate = String.fromEnvironment('ARCHE_TEST_CA');
+  const token = String.fromEnvironment('ARCHE_TEST_TOKEN');
   const fixtureUser = String.fromEnvironment(
-    'FOLIRA_TEST_USER',
+    'ARCHE_TEST_USER',
     defaultValue: 'admin',
   );
 
@@ -56,10 +56,9 @@ void main() {
       containsAll(['Documents', 'Notes.txt']),
     );
     expect(baseline.folder.allows('K'), isTrue);
-    final marker =
-        'folira-integration-${DateTime.now().millisecondsSinceEpoch}';
+    final marker = 'arche-integration-${DateTime.now().millisecondsSinceEpoch}';
     final folder = childUri(personal.root, [marker]);
-    final temp = await Directory.systemTemp.createTemp('folira-integration-');
+    final temp = await Directory.systemTemp.createTemp('arche-integration-');
     try {
       await cloud.mkdir(personal.root, marker);
       final source = await File('${temp.path}/Version #1 français.txt')
@@ -221,7 +220,7 @@ void main() {
         expect(finder, findsOneWidget);
       }
 
-      await tester.pumpWidget(Folira(preferences, sessions));
+      await tester.pumpWidget(Arche(preferences, sessions));
       await waitFor(find.text('Documents'));
       expect(find.text('Mes fichiers'), findsOneWidget);
       expect(find.text('Espaces'), findsOneWidget);

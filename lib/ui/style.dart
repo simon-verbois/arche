@@ -18,15 +18,16 @@ class Palette {
   final bool dark;
   static Palette of(BuildContext context) =>
       Palette(Theme.of(context).brightness == Brightness.dark);
-  Color get bg => dark ? const Color(0xff161e1c) : const Color(0xfff7f8fa);
-  Color get surface => dark ? const Color(0xff202b27) : Colors.white;
-  Color get ink => dark ? const Color(0xffeef5f0) : const Color(0xff17231f);
-  Color get muted => dark ? const Color(0xffa4b2aa) : const Color(0xff65736d);
-  Color get line => dark ? const Color(0xff35443d) : const Color(0xffe4e9e6);
-  Color get accent => dark ? const Color(0xff9ee1bb) : const Color(0xff17694f);
-  Color get onAccent => dark ? const Color(0xff17231f) : Colors.white;
-  Color get soft => dark ? const Color(0xff314e3e) : const Color(0xffe1f1e8);
-  Color get danger => dark ? const Color(0xffffa2a2) : const Color(0xffa33333);
+  Color get bg => dark ? const Color(0xff0b1b33) : const Color(0xfff3f7fd);
+  Color get surface => dark ? const Color(0xff12294a) : Colors.white;
+  Color get ink => dark ? const Color(0xffeaf3ff) : const Color(0xff0e1d33);
+  Color get muted => dark ? const Color(0xff9db3d1) : const Color(0xff5a6b84);
+  Color get line => dark ? const Color(0xff24406a) : const Color(0xffdde6f3);
+  Color get accent => dark ? const Color(0xff22c1e8) : const Color(0xff1769e0);
+  Color get onAccent => dark ? const Color(0xff04101f) : Colors.white;
+  Color get soft => dark ? const Color(0xff17406b) : const Color(0xffdceaff);
+  Color get lime => dark ? const Color(0xff7be495) : const Color(0xff1b9a5a);
+  Color get danger => dark ? const Color(0xffff9fa8) : const Color(0xffb3261e);
 
   ThemeData theme() {
     final scheme =
@@ -116,25 +117,25 @@ class Palette {
 }
 
 class Wordmark extends StatelessWidget {
-  const Wordmark({super.key, this.size = 24});
+  const Wordmark({super.key, this.size = 28});
   final double size;
   @override
   Widget build(BuildContext context) => Text.rich(
     const TextSpan(
       children: [
-        TextSpan(text: 'folira'),
+        TextSpan(text: 'ARCHE'),
         TextSpan(
           text: '.',
-          style: TextStyle(color: Color(0xff6b5cff)),
+          style: TextStyle(color: Color(0xff22c1e8)),
         ),
       ],
     ),
-    semanticsLabel: 'Folira',
+    semanticsLabel: 'Arche',
     style: TextStyle(
       fontSize: size,
       height: 1,
       fontWeight: FontWeight.w800,
-      letterSpacing: -size * .05625,
+      letterSpacing: size * .06,
       color: Palette.of(context).ink,
     ),
   );
@@ -293,18 +294,26 @@ class TypeIcon extends StatelessWidget {
         const Color(0xff4076ac),
       ),
     };
+    // In dark mode the pastel tiles become a tint of their own hue.
+    final tint = p.dark && !file.folder;
     return Container(
       width: expand ? double.infinity : 40,
       height: expand ? 68 : 40,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: bg,
+        color: tint ? ink.withValues(alpha: .2) : bg,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Stack(
         fit: StackFit.expand,
         children: [
-          Center(child: Icon(icon, size: 21, color: ink)),
+          Center(
+            child: Icon(
+              icon,
+              size: 21,
+              color: tint ? Color.lerp(ink, Colors.white, .45) : ink,
+            ),
+          ),
           ?image,
         ],
       ),
@@ -350,8 +359,8 @@ class ListSurface extends StatelessWidget {
   }
 }
 
-class FoliraIconButton extends StatelessWidget {
-  const FoliraIconButton({
+class ArcheIconButton extends StatelessWidget {
+  const ArcheIconButton({
     super.key,
     required this.icon,
     required this.tooltip,
@@ -451,7 +460,7 @@ class PageHead extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
-              fontSize: 28,
+              fontSize: 22,
               height: 1.15,
               fontWeight: FontWeight.w800,
               letterSpacing: -1.1,
@@ -534,16 +543,8 @@ class ChipStrip extends StatelessWidget {
                   color: active ? p.soft : p.surface,
                   borderRadius: BorderRadius.circular(999),
                   border: Border.all(
-                    color: active ? const Color(0xffcfe2d8) : p.line,
+                    color: active ? p.accent.withValues(alpha: .45) : p.line,
                   ),
-                  boxShadow: active
-                      ? const [
-                          BoxShadow(
-                            color: Color(0xffd7eadf),
-                            blurStyle: BlurStyle.inner,
-                          ),
-                        ]
-                      : null,
                 ),
                 padding: EdgeInsets.symmetric(horizontal: horizontal),
                 child: AnimatedDefaultTextStyle(
@@ -588,7 +589,7 @@ class PageFilters extends StatelessWidget {
       final (icon, label) = options[selected];
       return ToolGroup(
         children: [
-          FoliraIconButton(
+          ArcheIconButton(
             icon: selected == 0 ? LucideIcons.listFilter : icon,
             tooltip: '$title · $label',
             active: selected != 0,
@@ -611,7 +612,7 @@ class PageFilters extends StatelessWidget {
         for (var index = 0; index < options.length; index++)
           Semantics(
             selected: selected == index,
-            child: FoliraIconButton(
+            child: ArcheIconButton(
               icon: options[index].$1,
               tooltip: options[index].$2,
               active: selected == index,
@@ -650,8 +651,8 @@ class SelectionCheck extends StatelessWidget {
   }
 }
 
-class FoliraSwitch extends StatelessWidget {
-  const FoliraSwitch({super.key, required this.value, required this.onChanged});
+class ArcheSwitch extends StatelessWidget {
+  const ArcheSwitch({super.key, required this.value, required this.onChanged});
   final bool value;
   final ValueChanged<bool> onChanged;
 
@@ -709,7 +710,7 @@ class SheetAction<T> {
   final String? detail;
 }
 
-Future<T?> foliraSheet<T>(
+Future<T?> archeSheet<T>(
   BuildContext context,
   String title,
   Widget Function(BuildContext) body,
@@ -763,7 +764,7 @@ Future<T?> foliraSheet<T>(
                         ),
                       ),
                     ),
-                    FoliraIconButton(
+                    ArcheIconButton(
                       icon: LucideIcons.x,
                       tooltip: tr(context, 'Fermer', 'Close'),
                       onPressed: () => Navigator.pop(context),
@@ -867,7 +868,7 @@ Future<T?> actionSheet<T>(
   BuildContext context,
   String title,
   List<SheetAction<T>> actions,
-) => foliraSheet<T>(
+) => archeSheet<T>(
   context,
   title,
   (context) => Column(
@@ -938,7 +939,7 @@ Future<String?> askText(
             );
           },
         )
-      : await foliraSheet<String>(context, title, (context) {
+      : await archeSheet<String>(context, title, (context) {
           void submit() {
             if (form.currentState!.validate()) {
               Navigator.pop(context, controller.text.trim());
@@ -990,7 +991,7 @@ Future<bool> confirm(
   String description, {
   String? confirmLabel,
 }) async =>
-    await foliraSheet<bool>(
+    await archeSheet<bool>(
       context,
       title,
       (context) => Column(

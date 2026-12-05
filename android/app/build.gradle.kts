@@ -5,26 +5,26 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-val releaseSigning = providers.environmentVariable("FOLIRA_SIGNING_PROPERTIES")
+val releaseSigning = providers.environmentVariable("ARCHE_SIGNING_PROPERTIES")
     .map { path ->
         val config = rootProject.file(path)
         val properties = Properties().apply { config.inputStream().use { load(it) } }
         config.parentFile to properties
     }.orNull
 
-val foliraVersion = rootProject.file("../VERSION").readText().trim()
+val archeVersion = rootProject.file("../VERSION").readText().trim()
 val calendarVersion = Regex("(20[0-9]{2})\\.([1-9]|[1-4][0-9]|5[0-3])\\.([1-9][0-9]{0,3})")
-val foliraVersionCode = if (foliraVersion == "0.1.0") {
+val archeVersionCode = if (archeVersion == "0.1.0") {
     1
 } else {
-    val (year, week, id) = requireNotNull(calendarVersion.matchEntire(foliraVersion)) {
+    val (year, week, id) = requireNotNull(calendarVersion.matchEntire(archeVersion)) {
         "VERSION must contain YYYY.W.ID with an ISO week and a weekly release ID."
     }.groupValues.drop(1).map(String::toInt)
     year * 1_000_000 + week * 10_000 + id
 }
 
 android {
-    namespace = "eu.folira.folira"
+    namespace = "eu.arche.arche"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -34,12 +34,12 @@ android {
     }
 
     defaultConfig {
-        applicationId = "eu.folira.folira"
+        applicationId = "eu.arche.arche"
         manifestPlaceholders["appAuthRedirectScheme"] = "oc"
         minSdk = maxOf(24, flutter.minSdkVersion)
         targetSdk = flutter.targetSdkVersion
-        versionCode = foliraVersionCode
-        versionName = foliraVersion
+        versionCode = archeVersionCode
+        versionName = archeVersion
     }
 
     if (releaseSigning != null) {

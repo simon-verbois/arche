@@ -8,6 +8,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'cloud/documents.dart';
 import 'cloud/session.dart';
 import 'cloud/recovery.dart';
 import 'platform.dart';
@@ -23,9 +24,16 @@ Future<void> transferRecoveryMain() async {
   await recoverTransfers();
 }
 
+@pragma('vm:entry-point')
+Future<void> documentsMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await loadTranslations();
+  await serveDocuments();
+}
+
 Future<void> _awaitRecovery() async {
   if (!Platform.isAndroid) return;
-  const startup = MethodChannel('eu.folira/startup');
+  const startup = MethodChannel('eu.arche/startup');
   // The audio-service engine can enter Dart before the Activity registers its channel.
   for (var attempt = 0; attempt < 30; attempt++) {
     try {
@@ -50,18 +58,18 @@ Future<void> main() async {
   final preferences = Preferences(await SharedPreferences.getInstance());
   final sessions = Sessions();
   await sessions.load();
-  runApp(Folira(preferences, sessions));
+  runApp(Arche(preferences, sessions));
 }
 
-class Folira extends StatefulWidget {
-  const Folira(this.preferences, this.sessions, {super.key});
+class Arche extends StatefulWidget {
+  const Arche(this.preferences, this.sessions, {super.key});
   final Preferences preferences;
   final Sessions sessions;
   @override
-  State<Folira> createState() => _FoliraState();
+  State<Arche> createState() => _ArcheState();
 }
 
-class _FoliraState extends State<Folira> with WidgetsBindingObserver {
+class _ArcheState extends State<Arche> with WidgetsBindingObserver {
   DateTime? _left;
   bool _locked = false, _unlocking = false;
   final _navigator = GlobalKey<NavigatorState>();
@@ -115,7 +123,7 @@ class _FoliraState extends State<Folira> with WidgetsBindingObserver {
     _unlocking = true;
     try {
       final result = await LocalAuthentication().authenticate(
-        localizedReason: tr(context, 'Déverrouiller Folira', 'Unlock Folira'),
+        localizedReason: tr(context, 'Déverrouiller Arche', 'Unlock Arche'),
         persistAcrossBackgrounding: true,
       );
       if (result && mounted) setState(() => _locked = false);
@@ -143,7 +151,7 @@ class _FoliraState extends State<Folira> with WidgetsBindingObserver {
     listenable: widget.preferences,
     builder: (context, _) {
       return MaterialApp(
-        title: 'Folira',
+        title: 'Arche',
         debugShowCheckedModeBanner: false,
         navigatorKey: _navigator,
         theme: const Palette(false).theme(),

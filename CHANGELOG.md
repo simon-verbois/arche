@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [2026.49.15] - 2026-12-05
+
+### Added
+
+- Show each Arche space in the Android file picker and Files app, like other storage providers. Browse, open, create, rename, move, copy, delete and drop files there; files that are not on the phone yet are downloaded when opened, and edits made by other apps are uploaded in the background with conflict copies instead of overwrites.
+- Add a Settings option to hide Arche from the Files app. It is also hidden while the app lock is on.
+
+### Changed
+
+- Tint the file-type tiles in dark mode instead of using light pastels.
+- Refresh the app icon (a cloud with an upload arrow, with a themed monochrome variant) and the light and dark colors: deep navy with neon cyan in dark mode, soft blue-white with a strong blue accent in light mode.
+
+### Fixed
+
+- Fix direct downloads and exports that left empty files on Android: the chosen document can no longer be reopened by path, so data is now streamed to it natively, and a failed download removes the empty file it created.
+
 ## [2026.49.14] - 2026-12-04
 
 ### Changed
@@ -28,7 +44,7 @@
 
 - Add German, Spanish, Italian, Dutch and European Portuguese interface translations while keeping documentation in English.
 - Add a seven-language static presentation website for GitHub Pages with local assets and a validated deployment workflow.
-- Show Folira’s interface in the README and website using screenshots generated with fictional accounts and files.
+- Show Arche’s interface in the README and website using screenshots generated with fictional accounts and files.
 
 ### Fixed
 
@@ -55,7 +71,7 @@
 
 ### Fixed
 
-- Reuse the existing Android task for every launch and share instead of stacking duplicate Folira instances.
+- Reuse the existing Android task for every launch and share instead of stacking duplicate Arche instances.
 - Keep incoming shares pending until account initialization finishes, and retry them when the app resumes so the destination assistant opens reliably.
 
 ## [2026.49.9] - 2026-12-04

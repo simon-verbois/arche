@@ -5,9 +5,9 @@ import 'package:archive/archive.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:folira/cloud/opencloud.dart';
-import 'package:folira/cloud/session.dart';
-import 'package:folira/cloud/storage.dart';
+import 'package:arche/cloud/opencloud.dart';
+import 'package:arche/cloud/session.dart';
+import 'package:arche/cloud/storage.dart';
 
 class _ArchiveCloud extends OpenCloud {
   _ArchiveCloud()

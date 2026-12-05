@@ -2,8 +2,8 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:folira/cloud/opencloud.dart';
-import 'package:folira/cloud/session.dart';
+import 'package:arche/cloud/opencloud.dart';
+import 'package:arche/cloud/session.dart';
 
 class _DownloadCloud extends OpenCloud {
   _DownloadCloud(this.payload, this.declaredLength)

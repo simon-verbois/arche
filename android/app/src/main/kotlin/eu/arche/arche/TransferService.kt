@@ -1,4 +1,4 @@
-package eu.folira.folira
+package eu.arche.arche
 
 import android.app.Service
 import android.content.Intent

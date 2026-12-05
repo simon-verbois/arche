@@ -10,7 +10,7 @@ import shutil
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
-BASE_URL = 'https://simon-verbois.github.io/folira/'
+BASE_URL = 'https://simon-verbois.github.io/arche/'
 LANGUAGES = {
     'en': ('en', 'English'), 'fr': ('fr', 'Français'),
     'de': ('de', 'Deutsch'), 'es': ('es', 'Español'),

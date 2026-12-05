@@ -41,8 +41,8 @@ extension _AccountActions on _HomeState {
       contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
       leading: CircleAvatar(
         radius: 19.5,
-        backgroundColor: const Color(0xffc9e6d5),
-        foregroundColor: const Color(0xff16543d),
+        backgroundColor: Palette.of(context).soft,
+        foregroundColor: Palette.of(context).accent,
         child: Text(
           words
               .take(2)
@@ -74,7 +74,7 @@ extension _AccountActions on _HomeState {
 
   Future<void> _accounts() async {
     final account = _account;
-    final choice = await foliraSheet<Object>(
+    final choice = await archeSheet<Object>(
       context,
       t('Comptes et instances', 'Accounts and instances'),
       (sheetContext) {
@@ -190,11 +190,12 @@ extension _AccountActions on _HomeState {
       ),
     );
     if (!accepted || !mounted) return;
-    await FoliraAudio.stopAccount(account.id);
+    await ArcheAudio.stopAccount(account.id);
     final current = _stores.remove(account.id);
     widget.sessions.accounts.removeWhere((item) => item.id == account.id);
     widget.sessions.active = widget.sessions.accounts.firstOrNull?.id;
     await widget.sessions.save();
+    unawaited(Phone.documentsChanged());
     if (current != null) {
       current.removeListener(_storageChanged);
       await current.close(purge: true);
@@ -554,6 +555,7 @@ class _SignInPageState extends State<_SignInPage> {
         username: _appToken ? _user.text.trim() : null,
         appToken: _appToken ? _token.text.trim() : null,
       );
+      unawaited(Phone.documentsChanged());
       if (mounted) {
         setState(() => _loading = false);
         final onSignedIn = widget.onSignedIn;

@@ -2,10 +2,10 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:folira/cloud/opencloud.dart';
-import 'package:folira/cloud/session.dart';
-import 'package:folira/cloud/storage.dart';
-import 'package:folira/ui/home.dart';
+import 'package:arche/cloud/opencloud.dart';
+import 'package:arche/cloud/session.dart';
+import 'package:arche/cloud/storage.dart';
+import 'package:arche/ui/home.dart';
 
 class _DestinationCloud extends OpenCloud {
   _DestinationCloud()

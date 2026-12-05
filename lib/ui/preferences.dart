@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -42,6 +43,10 @@ class Preferences extends ChangeNotifier {
         await store.setString(key, text);
       case null:
         await store.remove(key);
+    }
+    // The system file picker follows these two settings.
+    if (key == 'documents' || key == 'lock') {
+      unawaited(Phone.documentsChanged());
     }
     notifyListeners();
   }
@@ -184,7 +189,7 @@ class SettingsPage extends StatelessWidget {
           final value = preferences.enabled(key, fallback: fallback);
           return ListTile(
             title: Text(name),
-            trailing: FoliraSwitch(value: value, onChanged: update),
+            trailing: ArcheSwitch(value: value, onChanged: update),
             onTap: () => update(!value),
           );
         }
@@ -421,6 +426,15 @@ class SettingsPage extends StatelessWidget {
                         }
                       },
                     ),
+                    if (Platform.isAndroid)
+                      toggle(
+                        'documents',
+                        t(
+                          'Afficher dans l’app Fichiers',
+                          'Show in the Files app',
+                        ),
+                        fallback: true,
+                      ),
                     if (preferences.lock)
                       choose(
                         'lockDelay',
@@ -458,7 +472,7 @@ class SettingsPage extends StatelessWidget {
                             : Text(snapshot.data!),
                         onTap: () => showLicensePage(
                           context: context,
-                          applicationName: 'Folira',
+                          applicationName: 'Arche',
                           applicationVersion: snapshot.data,
                         ),
                         trailing: Text(t('Licences', 'Licenses')),
@@ -515,11 +529,11 @@ class AssociationPage extends StatelessWidget {
       SheetAction(
         'internal',
         LucideIcons.bookOpen,
-        tr(context, 'Lecteur Folira', 'Folira reader'),
+        tr(context, 'Lecteur Arche', 'Arche reader'),
         detail: tr(
           context,
-          'Ouvrir directement dans Folira.',
-          'Open directly in Folira.',
+          'Ouvrir directement dans Arche.',
+          'Open directly in Arche.',
         ),
       ),
       SheetAction(

@@ -8,7 +8,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <application
-        android:label="Folira" android:allowBackup="false"
+        android:label="Arche" android:allowBackup="false"
         android:networkSecurityConfig="@xml/network_security"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
@@ -41,6 +41,12 @@
         </activity>
         <service android:name=".TransferRecoveryJob"
             android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
+        <service android:name=".DocumentsUploadService" android:foregroundServiceType="dataSync" android:exported="false" />
+        <provider android:name=".ArcheDocumentsProvider" android:authorities="${applicationId}.provider"
+            android:exported="true" android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter><action android:name="android.content.action.DOCUMENTS_PROVIDER" /></intent-filter>
+        </provider>
         <service android:name=".TransferService" android:foregroundServiceType="dataSync" android:exported="false" />
         <service android:name="com.ryanheise.audioservice.AudioService" android:foregroundServiceType="mediaPlayback" android:exported="true">
             <intent-filter><action android:name="android.media.browse.MediaBrowserService" /></intent-filter>

@@ -635,8 +635,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           children: [
             CircleAvatar(
               radius: 16,
-              backgroundColor: const Color(0xffc9e6d5),
-              foregroundColor: const Color(0xff16543d),
+              backgroundColor: Palette.of(context).soft,
+              foregroundColor: Palette.of(context).accent,
               child: FutureBuilder<Uint8List>(
                 future: _avatar,
                 builder: (context, snapshot) {
@@ -679,7 +679,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   decoration: BoxDecoration(
                     border: Border.all(color: p.bg, width: 2),
                     shape: BoxShape.circle,
-                    color: _online ? const Color(0xff269b6b) : p.muted,
+                    color: _online ? p.lime : p.muted,
                   ),
                 ),
               ),
@@ -815,7 +815,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           ],
           ToolGroup(
             children: [
-              FoliraIconButton(
+              ArcheIconButton(
                 icon: LucideIcons.squareCheckBig,
                 tooltip: t('Sélectionner', 'Select'),
                 active: _selection,
@@ -827,7 +827,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   _selected.clear();
                 }),
               ),
-              FoliraIconButton(
+              ArcheIconButton(
                 icon: LucideIcons.listFilter,
                 tooltip: t('Trier', 'Sort'),
                 width: 44,
@@ -835,7 +835,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 iconSize: 18,
                 onPressed: _sort,
               ),
-              FoliraIconButton(
+              ArcheIconButton(
                 icon: _grid ? LucideIcons.list : LucideIcons.layoutGrid,
                 tooltip: _grid
                     ? t('Passer en liste', 'Switch to list')
@@ -983,7 +983,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           ),
       ],
     );
-    final more = FoliraIconButton(
+    final more = ArcheIconButton(
       tooltip: t('Actions pour ${file.name}', 'Actions for ${file.name}'),
       onPressed: menu ?? () => _fileMenu(file),
       icon: LucideIcons.ellipsisVertical,

@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Folira</string>
+    <string name="app_name">Arche</string>
     <string name="notification_downloads">Descargas</string>
     <string name="notification_transfers">Tareas</string>
     <string name="notification_sync">Sincronización en segundo plano</string>
+    <string name="documents_offline">Mostrando contenido guardado sin conexión</string>
+    <string name="documents_uploading">Subiendo archivos</string>
 </resources>

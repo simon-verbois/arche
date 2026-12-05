@@ -1,8 +1,8 @@
-# Folira presentation website
+# Arche presentation website
 
 The site follows the same static architecture as Inkora: reviewed HTML pages,
 local assets and no runtime translation, analytics, remote font or image request.
-It uses Folira's green identity and the bundled Inter font. All product images
+It uses Arche's blue and neon cyan identity and the bundled Inter font. All product images
 show actual Flutter screens rendered with a fictional account and sample files.
 
 ## Languages and editing
@@ -24,7 +24,7 @@ python3 scripts/build_site.py --check
 ```
 
 Do not edit generated `docs/index.html` or `docs/{locale}/index.html` directly.
-The canonical prefix is `https://simon-verbois.github.io/folira/`; ordinary
+The canonical prefix is `https://simon-verbois.github.io/arche/`; ordinary
 navigation and assets remain relative so project hosting keeps that prefix.
 
 ## Preview locally
@@ -48,7 +48,7 @@ For **Deploy from a branch**, select the default branch and **/docs** in
 are already inside `docs/`, including `docs/fr/index.html` and `.nojekyll`.
 Commit regenerated pages together with their sources.
 
-Alternatively, select **GitHub Actions** and manually run **Folira presentation
+Alternatively, select **GitHub Actions** and manually run **Arche presentation
 site** on the default branch. The workflow checks generation before building and
 deploying the same seven-language artifact. Choose one publishing source; the
 builder never changes remote settings.
@@ -56,7 +56,7 @@ builder never changes remote settings.
 ## Product claims and privacy
 
 Release links remain generic. Android is available; native iOS validation remains
-pending. Folira connects directly to each user's OpenCloud instance and provides
+pending. Arche connects directly to each user's OpenCloud instance and provides
 neither files nor a hosted OpenCloud server. Never add credentials, personal
 server addresses or personal documents. Keep fictional illustration data and the
 note that screenshots are English while the app and site support seven languages.

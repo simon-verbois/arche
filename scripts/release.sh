@@ -20,7 +20,7 @@ remote_main=$(git ls-remote --heads origin refs/heads/main)
 git merge-base --is-ancestor "${remote_main%%$'\t'*}" HEAD
 
 current=$(cat VERSION)
-latest=$(folira_version_code "$current")
+latest=$(arche_version_code "$current")
 if [[ "$(sed -n 's/^version: //p' pubspec.yaml)" != "$current+$latest" ]]; then
     printf 'VERSION and pubspec.yaml disagree\n' >&2
     exit 1
@@ -32,7 +32,7 @@ iso_week=$(date +%V)
 week=$((10#$iso_week))
 weekly_id=0
 while IFS= read -r candidate; do
-    if [[ "$candidate" =~ $folira_calendar ]]; then
+    if [[ "$candidate" =~ $arche_calendar ]]; then
         candidate_year=${BASH_REMATCH[1]}
         candidate_week=${BASH_REMATCH[2]}
         candidate_id=${BASH_REMATCH[3]}
@@ -44,7 +44,7 @@ while IFS= read -r candidate; do
     fi
 done < <(printf '%s\n%s\n%s\n' "$current" "$local_tags" "$(sed 's|^.*refs/tags/||' <<< "$remote_tags")")
 tag="$year.$week.$((weekly_id + 1))"
-code=$(folira_version_code "$tag")
+code=$(arche_version_code "$tag")
 if (( code <= latest )); then
     printf 'Current ISO week would create an older release\n' >&2
     exit 1

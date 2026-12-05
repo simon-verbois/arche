@@ -1,4 +1,4 @@
-package eu.folira.folira
+package eu.arche.arche
 
 import android.app.job.JobInfo
 import android.app.job.JobParameters
@@ -19,7 +19,7 @@ class TransferRecoveryJob : JobService() {
     companion object {
         private const val TRANSFERS = 6101
         private const val OFFLINE = 6102
-        private const val CHANNEL = "eu.folira/recovery"
+        private const val CHANNEL = "eu.arche/recovery"
         private var foregroundEngine: FlutterEngine? = null
         private var foregroundOpening = false
         private var active: TransferRecoveryJob? = null
@@ -127,11 +127,11 @@ class TransferRecoveryJob : JobService() {
             }
             flutter.dartExecutor.executeDartEntrypoint(
                 DartExecutor.DartEntrypoint(
-                    loader.findAppBundlePath(), "package:folira/main.dart", "transferRecoveryMain"
+                    loader.findAppBundlePath(), "package:arche/main.dart", "transferRecoveryMain"
                 )
             )
         } catch (error: Exception) {
-            Log.w("FoliraRecovery", "Could not start transfer recovery", error)
+            Log.w("ArcheRecovery", "Could not start transfer recovery", error)
             finish(true)
         }
     }

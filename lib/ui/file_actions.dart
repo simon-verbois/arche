@@ -308,7 +308,7 @@ extension _FileActions on _HomeState {
     try {
       await store.cloud.downloadToSink(
         file.uri,
-        download.file.openWrite(),
+        PhoneDownloadSink(download),
         CancelToken(),
         (received, total) {
           final current = total > 0 ? received * 100 ~/ total : -1;
@@ -542,7 +542,7 @@ extension _FileActions on _HomeState {
       );
     }
 
-    await foliraSheet<void>(
+    await archeSheet<void>(
       context,
       t('Informations', 'Information'),
       (context) => Panel(
@@ -981,7 +981,7 @@ class _SearchOverlayState extends State<_SearchOverlay> {
                                     ),
                                   ),
                                   if (_query.text.isNotEmpty)
-                                    FoliraIconButton(
+                                    ArcheIconButton(
                                       icon: LucideIcons.x,
                                       tooltip: tr(context, 'Effacer', 'Clear'),
                                       width: 44,

@@ -1,4 +1,4 @@
-package eu.folira.folira
+package eu.arche.arche
 
 import android.app.Activity
 import android.content.ClipData
@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import com.ryanheise.audioservice.AudioServiceFragmentActivity
@@ -19,7 +20,9 @@ import java.util.concurrent.Executors
 
 class MainActivity : AudioServiceFragmentActivity() {
     private data class PendingDownload(val name: String, val mime: String, val result: MethodChannel.Result)
-    private data class DownloadTarget(val descriptor: ParcelFileDescriptor, val uri: Uri)
+    private data class DownloadTarget(val descriptor: ParcelFileDescriptor, val uri: Uri) {
+        val output = java.io.FileOutputStream(descriptor.fileDescriptor)
+    }
 
     companion object {
         private const val MAX_INCOMING_FILES = 50
@@ -41,7 +44,7 @@ class MainActivity : AudioServiceFragmentActivity() {
         TransferRecoveryJob.foregroundStarting()
         val engine = com.ryanheise.audioservice.AudioServicePlugin.getFlutterEngine(this)
         TransferRecoveryJob.foregroundAttached(engine)
-        MethodChannel(engine.dartExecutor.binaryMessenger, "eu.folira/startup").setMethodCallHandler { call, result ->
+        MethodChannel(engine.dartExecutor.binaryMessenger, "eu.arche/startup").setMethodCallHandler { call, result ->
             if (call.method == "awaitTransferRecovery") TransferRecoveryJob.awaitForeground(result)
             else result.notImplemented()
         }
@@ -51,10 +54,14 @@ class MainActivity : AudioServiceFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         TransferRecoveryJob.foregroundAttached(flutterEngine)
-        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "eu.folira/files")
+        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "eu.arche/files")
         channel?.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
+                    "documentsChanged" -> {
+                        DocumentsHost.get(this).notifyRoots()
+                        result.success(null)
+                    }
                     "hasIncoming" -> result.success(pendingShare != null)
                     "incoming" -> readShare(result)
                     "scheduleTransferRecovery" -> {
@@ -73,13 +80,39 @@ class MainActivity : AudioServiceFragmentActivity() {
                             result
                         )
                     }
+                    "writeDownload" -> {
+                        val target = requireNotNull(downloads[call.argument<Int>("id")!!])
+                        val data = requireNotNull(call.argument<ByteArray>("data"))
+                        // One worker keeps blocks in order and off the UI thread.
+                        worker.execute {
+                            try {
+                                target.output.write(data)
+                                runOnUiThread { result.success(null) }
+                            } catch (error: Exception) {
+                                runOnUiThread { result.error("download", error.localizedMessage, null) }
+                            }
+                        }
+                    }
+                    "syncDownload" -> {
+                        val target = requireNotNull(downloads[call.argument<Int>("id")!!])
+                        worker.execute {
+                            try {
+                                target.output.flush()
+                                target.descriptor.fileDescriptor.sync()
+                                runOnUiThread { result.success(null) }
+                            } catch (error: Exception) {
+                                runOnUiThread { result.error("download", error.localizedMessage, null) }
+                            }
+                        }
+                    }
                     "closeDownload" -> {
                         val id = call.argument<Int>("id")!!
                         val target = downloads.remove(id)
                         if (target != null) {
                             runCatching { target.descriptor.close() }
                             if (call.argument<Boolean>("keep") != true) {
-                                runCatching { contentResolver.delete(target.uri, null, null) }
+                                // A document URI is removed through DocumentsContract; a raw delete is unsupported.
+                                runCatching { DocumentsContract.deleteDocument(contentResolver, target.uri) }
                             }
                         }
                         result.success(null)
@@ -118,7 +151,7 @@ class MainActivity : AudioServiceFragmentActivity() {
                     }
                     "apps" -> {
                         val mime = call.argument<String>("mime") ?: "*/*"
-                        val query = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://eu.folira.folira.documents/sample"), mime)
+                        val query = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://eu.arche.arche.documents/sample"), mime)
                         val apps = packageManager.queryIntentActivities(query, PackageManager.MATCH_DEFAULT_ONLY)
                             .map { mapOf("id" to it.activityInfo.packageName, "name" to it.loadLabel(packageManager).toString()) }
                             .distinctBy { it["id"] }
@@ -303,7 +336,7 @@ class MainActivity : AudioServiceFragmentActivity() {
                 val descriptor = requireNotNull(contentResolver.openFileDescriptor(uri, "w"))
                 val id = nextDownloadId++
                 downloads[id] = DownloadTarget(descriptor, uri)
-                pending.result.success(mapOf("id" to id, "fd" to descriptor.fd, "uri" to uri.toString()))
+                pending.result.success(mapOf("id" to id, "uri" to uri.toString()))
             } catch (error: Exception) {
                 pending.result.error("download", error.localizedMessage, null)
             }

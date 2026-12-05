@@ -62,7 +62,7 @@ class Account {
 }
 
 class Sessions {
-  static const _key = 'folira.sessions';
+  static const _key = 'arche.sessions';
   static const _storage = FlutterSecureStorage();
   static const _auth = FlutterAppAuth();
   static const _relationship = 'http://openid.net/specs/connect/1.0/issuer';

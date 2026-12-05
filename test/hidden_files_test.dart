@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:folira/cloud/opencloud.dart';
-import 'package:folira/ui/preferences.dart';
-import 'package:folira/ui/style.dart';
+import 'package:arche/cloud/opencloud.dart';
+import 'package:arche/ui/preferences.dart';
+import 'package:arche/ui/style.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -47,14 +47,14 @@ void main() {
     final label = find.text('Afficher les fichiers cachés');
     final control = find.descendant(
       of: find.ancestor(of: label, matching: find.byType(ListTile)),
-      matching: find.byType(FoliraSwitch),
+      matching: find.byType(ArcheSwitch),
     );
-    expect(tester.widget<FoliraSwitch>(control).value, isFalse);
+    expect(tester.widget<ArcheSwitch>(control).value, isFalse);
     await tester.ensureVisible(label);
     await tester.tap(label);
     await tester.pumpAndSettle();
     expect(preferences.enabled('hidden'), isTrue);
-    expect(tester.widget<FoliraSwitch>(control).value, isTrue);
+    expect(tester.widget<ArcheSwitch>(control).value, isTrue);
     expect(tester.takeException(), isNull);
   });
 }

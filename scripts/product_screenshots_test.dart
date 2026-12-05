@@ -5,14 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:folira/cloud/opencloud.dart';
-import 'package:folira/cloud/session.dart';
-import 'package:folira/cloud/storage.dart';
-import 'package:folira/main.dart';
-import 'package:folira/ui/home.dart';
-import 'package:folira/ui/preferences.dart';
-import 'package:folira/ui/reader.dart';
-import 'package:folira/ui/style.dart';
+import 'package:arche/cloud/opencloud.dart';
+import 'package:arche/cloud/session.dart';
+import 'package:arche/cloud/storage.dart';
+import 'package:arche/main.dart';
+import 'package:arche/ui/home.dart';
+import 'package:arche/ui/preferences.dart';
+import 'package:arche/ui/reader.dart';
+import 'package:arche/ui/style.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 final _server = Uri.https('example.org');
@@ -166,6 +166,10 @@ Future<void> _capture(String name) => expectLater(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  // The site and the README show the dark identity.
+  final dispatcher = TestWidgetsFlutterBinding.instance.platformDispatcher;
+  setUp(() => dispatcher.platformBrightnessTestValue = Brightness.dark);
+  tearDown(dispatcher.clearPlatformBrightnessTestValue);
 
   setUpAll(() async {
     for (final (family, asset) in [
@@ -196,7 +200,7 @@ void main() {
     locale: const Locale('en'),
     supportedLocales: const [Locale('en')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
-    theme: const Palette(false).theme(),
+    theme: const Palette(true).theme(),
     home: child,
   );
 
@@ -207,7 +211,7 @@ void main() {
     final sessions = Sessions()
       ..accounts.add(_account)
       ..active = _account.id;
-    final directory = Directory.systemTemp.createTempSync('folira-screenshot-');
+    final directory = Directory.systemTemp.createTempSync('arche-screenshot-');
     addTearDown(() => directory.deleteSync(recursive: true));
     final accountDir = Directory('${directory.path}/accounts/${_account.id}')
       ..createSync(recursive: true);
@@ -249,7 +253,7 @@ void main() {
     try {
       await tester.runAsync(
         () => HttpOverrides.runWithHttpOverrides(() async {
-          await tester.pumpWidget(Folira(preferences, sessions));
+          await tester.pumpWidget(Arche(preferences, sessions));
           await _waitFor(tester, find.text('Garden plan.pdf'));
         }, _FixtureHttpOverrides(server.port)),
       );
@@ -261,7 +265,7 @@ void main() {
       expect(find.text('Community garden'), findsOneWidget);
       await _capture('spaces');
 
-      await tester.tap(find.text('Transfers'));
+      await tester.tap(find.text('Tasks'));
       await tester.pumpAndSettle();
       expect(find.text('Winter photos.zip'), findsOneWidget);
       await _capture('transfers');
@@ -302,7 +306,7 @@ void main() {
     await configure(tester);
     final preferences = Preferences(await SharedPreferences.getInstance());
     addTearDown(preferences.dispose);
-    final directory = Directory.systemTemp.createTempSync('folira-screenshot-');
+    final directory = Directory.systemTemp.createTempSync('arche-screenshot-');
     addTearDown(() => directory.deleteSync(recursive: true));
     final source = File('${directory.path}/Project notes.md');
     source.writeAsStringSync('''# Field notes

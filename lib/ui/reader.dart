@@ -874,7 +874,7 @@ class _ReaderPageState extends State<ReaderPage> {
               shape: Border(bottom: BorderSide(color: p.line)),
               leading: Padding(
                 padding: const EdgeInsets.only(left: 10),
-                child: FoliraIconButton(
+                child: ArcheIconButton(
                   icon: LucideIcons.arrowLeft,
                   tooltip: t('Retour', 'Back'),
                   onPressed: () => Navigator.of(context).pop(),
@@ -906,7 +906,7 @@ class _ReaderPageState extends State<ReaderPage> {
               actions: [
                 Padding(
                   padding: const EdgeInsets.only(right: 10),
-                  child: FoliraIconButton(
+                  child: ArcheIconButton(
                     onPressed: _menu,
                     tooltip: t('Actions', 'Actions'),
                     icon: LucideIcons.ellipsisVertical,
@@ -1470,41 +1470,36 @@ class _TextReaderState extends State<_TextReader> {
           Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 440),
-              child: Panel(
-                radius: 14,
-                child: Padding(
-                  padding: const EdgeInsets.all(15),
-                  child: MarkdownContent(
-                    storage: widget.storage,
-                    file: widget.file,
-                    source: snapshot.data!,
-                    open: widget.open,
-                    externalImages: widget.preferences.enabled(
-                      'externalImages',
-                    ),
-                    headings: _headingKeys,
-                    compact: true,
-                    onAnchor: (anchor) {
-                      final String key;
-                      try {
-                        key = Uri.decodeComponent(anchor).toLowerCase();
-                      } on FormatException {
-                        return;
-                      }
-                      final index = _headings.indexWhere(
-                        (heading) =>
-                            heading
-                                .toLowerCase()
-                                .replaceAll(
-                                  RegExp(r'[^\p{L}\p{N} _-]', unicode: true),
-                                  '',
-                                )
-                                .replaceAll(' ', '-') ==
-                            key,
-                      );
-                      _heading(index);
-                    },
-                  ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: MarkdownContent(
+                  storage: widget.storage,
+                  file: widget.file,
+                  source: snapshot.data!,
+                  open: widget.open,
+                  externalImages: widget.preferences.enabled('externalImages'),
+                  headings: _headingKeys,
+                  compact: true,
+                  onAnchor: (anchor) {
+                    final String key;
+                    try {
+                      key = Uri.decodeComponent(anchor).toLowerCase();
+                    } on FormatException {
+                      return;
+                    }
+                    final index = _headings.indexWhere(
+                      (heading) =>
+                          heading
+                              .toLowerCase()
+                              .replaceAll(
+                                RegExp(r'[^\p{L}\p{N} _-]', unicode: true),
+                                '',
+                              )
+                              .replaceAll(' ', '-') ==
+                          key,
+                    );
+                    _heading(index);
+                  },
                 ),
               ),
             ),
@@ -1941,8 +1936,8 @@ class _AudioReader extends StatefulWidget {
 
 class _AudioReaderState extends State<_AudioReader> {
   late final _audio = _load();
-  Future<FoliraAudio> _load() async {
-    final audio = await FoliraAudio.instance;
+  Future<ArcheAudio> _load() async {
+    final audio = await ArcheAudio.instance;
     await audio.load(widget.storage, widget.siblings, widget.file);
     return audio;
   }
@@ -2098,7 +2093,7 @@ class _ArchiveReaderState extends State<_ArchiveReader> {
   bool _busy = false;
   Future<void> _export(String path) async {
     setState(() => _busy = true);
-    final root = await Directory.systemTemp.createTemp('folira-zip-');
+    final root = await Directory.systemTemp.createTemp('arche-zip-');
     try {
       final name = path.split(RegExp(r'[/\\]')).last;
       if (name.isEmpty || name == '.' || name == '..') return;

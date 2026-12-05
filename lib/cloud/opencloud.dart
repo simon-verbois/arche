@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -639,7 +640,7 @@ class OpenCloud {
 
   Future<void> downloadToSink(
     Uri uri,
-    IOSink output,
+    StreamConsumer<List<int>> output,
     CancelToken cancel,
     ProgressCallback tick,
   ) async {
@@ -838,7 +839,7 @@ class OpenCloud {
 
   Uri uploadStage(Uri target, String key) {
     final parts = target.pathSegments.where((part) => part.isNotEmpty).toList();
-    parts[parts.length - 1] = 'folira-upload-$key.part';
+    parts[parts.length - 1] = 'arche-upload-$key.part';
     return target.replace(pathSegments: parts);
   }
 

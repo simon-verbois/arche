@@ -1,18 +1,51 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 class PhoneDownload {
-  const PhoneDownload(this.id, this.fd, this.uri);
+  const PhoneDownload(this.id, this.uri);
   final int id;
-  final int fd;
   final String uri;
-  File get file => File('/proc/self/fd/$fd');
+}
+
+/// Streams a download into the document chosen by the user.
+///
+/// Android only hands out a descriptor for that document, which cannot be
+/// reopened by path, so bytes are forwarded to native code in large blocks.
+class PhoneDownloadSink implements StreamConsumer<List<int>> {
+  PhoneDownloadSink(this.download);
+  final PhoneDownload download;
+  static const _block = 512 * 1024;
+  final _pending = BytesBuilder(copy: false);
+
+  Future<void> _flush() async {
+    if (_pending.isEmpty) return;
+    await Phone.channel.invokeMethod<void>('writeDownload', {
+      'id': download.id,
+      'data': _pending.takeBytes(),
+    });
+  }
+
+  @override
+  Future<void> addStream(Stream<List<int>> stream) async {
+    await for (final chunk in stream) {
+      _pending.add(chunk);
+      if (_pending.length >= _block) await _flush();
+    }
+  }
+
+  @override
+  Future<void> close() async {
+    await _flush();
+    await Phone.channel.invokeMethod<void>('syncDownload', {'id': download.id});
+  }
 }
 
 class Phone {
-  static const channel = MethodChannel('eu.folira/files');
+  static const channel = MethodChannel('eu.arche/files');
 
   static Future<void> document(
     File file,
@@ -41,11 +74,7 @@ class Phone {
       {'name': name, 'mime': mime},
     );
     if (result == null) return null;
-    return PhoneDownload(
-      result['id']! as int,
-      result['fd']! as int,
-      result['uri']! as String,
-    );
+    return PhoneDownload(result['id']! as int, result['uri']! as String);
   }
 
   static Future<void> closeDownload(PhoneDownload download, bool keep) async {
@@ -54,6 +83,16 @@ class Phone {
       'id': download.id,
       'keep': keep,
     });
+  }
+
+  /// Refreshes the roots shown by the Android file picker and Files app.
+  static Future<void> documentsChanged() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await channel.invokeMethod<void>('documentsChanged');
+    } on PlatformException {
+      // The list refreshes the next time the picker opens.
+    }
   }
 
   static Future<void> requestNotifications() async {

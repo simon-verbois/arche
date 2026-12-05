@@ -10,7 +10,7 @@ import 'session.dart';
 import 'storage.dart';
 
 Future<void> recoverTransfers() async {
-  const channel = MethodChannel('eu.folira/recovery');
+  const channel = MethodChannel('eu.arche/recovery');
   final stopped = Completer<void>();
   channel.setMethodCallHandler((call) async {
     if (call.method == 'stop' && !stopped.isCompleted) stopped.complete();
