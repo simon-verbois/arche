@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [2026.49.17] - 2026-12-05
+
+### Changed
+
+- Fade the divider under the page header in as the page scrolls when a folder shows a README, instead of showing it at rest.
+- Float the README's Show less button at the bottom of the screen while a long README is expanded, and attach it to the README once its end is reached. Collapsing now scrolls back to the top.
+
+### Fixed
+
+- Fix a thin line of README text showing under the faded README preview.
+
 ## [2026.49.16] - 2026-12-05
 
 ### Added

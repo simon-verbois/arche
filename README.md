@@ -25,16 +25,18 @@ flutter run -d <device>
 In a `flutter run` session, `r` hot-reloads the UI and Dart code and `R` restarts the app. Native Kotlin, manifest or dependency changes need a rebuild.
 
 ```sh
-flutter analyze
-flutter test
+scripts/check.sh
 flutter build apk --debug
 ```
 
 To release from a clean `main` branch, fill in the `[Unreleased]` section of
 [CHANGELOG.md](CHANGELOG.md), then run `scripts/release.sh`. The script picks the
-next `YYYY.W.ID` number of the ISO week, updates `VERSION` and pushes the commit
-and the tag together. Forgejo runs the tests, signs the APK and publishes the
-source and the APK to GitHub.
+next `YYYY.W.ID` number of the ISO week, runs `scripts/check.sh` (format, analysis,
+tests), updates `VERSION`, then pushes the commit and the tag together. Forgejo
+only builds and signs the APK and publishes the source and the APK to GitHub.
+The job runs on the `arche-android` runner label, whose image (Flutter, Android SDK,
+JDK, `gh`) is defined in `.forgejo/image` and rebuilt with `.forgejo/image/build.sh <tag>`
+when a pinned version changes.
 
 ## Signing in
 

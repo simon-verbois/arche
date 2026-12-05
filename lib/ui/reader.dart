@@ -44,8 +44,16 @@ class ReadmeCard extends StatefulWidget {
 }
 
 class _ReadmeCardState extends State<ReadmeCard> {
+  static const _buttonHeight = 44.0;
+  static const _floatMargin = 12.0;
+
   late Future<String> _data = _load();
   bool _expanded = false;
+  final _portal = OverlayPortalController();
+  final _slot = GlobalKey();
+  final _card = GlobalKey();
+  final _floatTop = ValueNotifier<double?>(null);
+  ScrollPosition? _position;
 
   Future<String> _load() async {
     final local = widget.storage.localCopy(widget.file);
@@ -54,6 +62,16 @@ class _ReadmeCardState extends State<ReadmeCard> {
       await widget.storage.cloud.bytes(widget.file.uri, limit: 1024 * 1024),
       allowMalformed: true,
     );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final position = Scrollable.maybeOf(context)?.position;
+    if (position != _position) {
+      _position?.removeListener(_onScroll);
+      _position = position?..addListener(_onScroll);
+    }
   }
 
   @override
@@ -66,8 +84,70 @@ class _ReadmeCardState extends State<ReadmeCard> {
   }
 
   @override
+  void dispose() {
+    _position?.removeListener(_onScroll);
+    _floatTop.dispose();
+    super.dispose();
+  }
+
+  // Positions are only up to date after the frame's layout.
+  void _onScroll() =>
+      WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
+
+  /// Floats the "Show less" button at the bottom of the viewport while the
+  /// README is expanded and its own button is still below the fold; once the
+  /// README's end scrolls into view the button settles back into place.
+  void _sync() {
+    if (!mounted) return;
+    double? top;
+    final scrollable = Scrollable.maybeOf(context)?.context.findRenderObject();
+    final slot = _slot.currentContext?.findRenderObject();
+    final card = _card.currentContext?.findRenderObject();
+    if (_expanded &&
+        scrollable is RenderBox &&
+        slot is RenderBox &&
+        card is RenderBox &&
+        scrollable.attached &&
+        slot.attached &&
+        card.attached) {
+      final viewport = scrollable.localToGlobal(Offset.zero) & scrollable.size;
+      final slotTop = slot.localToGlobal(Offset.zero).dy;
+      final cardTop = card.localToGlobal(Offset.zero).dy;
+      final floatTop = viewport.bottom - _floatMargin - _buttonHeight;
+      if (slotTop > floatTop && cardTop < floatTop) top = floatTop;
+    }
+    if (top != null && !_portal.isShowing) _portal.show();
+    if (top == null && _portal.isShowing) _portal.hide();
+    _floatTop.value = top;
+  }
+
+  void _toggle() {
+    setState(() => _expanded = !_expanded);
+    if (!_expanded) {
+      final position = _position;
+      if (position != null && position.pixels > 0) {
+        unawaited(
+          position.animateTo(
+            0,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOut,
+          ),
+        );
+      }
+    }
+  }
+
+  Widget _label(Palette p) => Text(
+    _expanded
+        ? tr(context, 'Réduire', 'Show less')
+        : tr(context, 'Afficher la suite', 'Show more'),
+    style: TextStyle(color: p.accent, fontWeight: FontWeight.w600),
+  );
+
+  @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16.5),
       child: FutureBuilder<String>(
@@ -91,67 +171,131 @@ class _ReadmeCardState extends State<ReadmeCard> {
           final duration = MediaQuery.disableAnimationsOf(context)
               ? Duration.zero
               : const Duration(milliseconds: 200);
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              AnimatedSize(
-                duration: duration,
-                alignment: Alignment.topCenter,
-                child: _expanded
-                    ? content
-                    : LayoutBuilder(
-                        builder: (context, constraints) => SizedBox(
-                          height: MediaQuery.sizeOf(context).height * .24,
-                          child: ShaderMask(
-                            blendMode: BlendMode.dstIn,
-                            shaderCallback: (bounds) => const LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Colors.white,
-                                Colors.white,
-                                Colors.transparent,
-                                Colors.transparent,
-                              ],
-                              stops: [0, .45, .88, 1],
-                            ).createShader(Offset.zero & bounds.size),
-                            child: ClipRect(
-                              child: OverflowBox(
-                                alignment: Alignment.topLeft,
-                                minHeight: 0,
-                                maxHeight: double.infinity,
-                                child: SizedBox(
-                                  width: constraints.maxWidth,
-                                  child: content,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
+          final floating = ValueListenableBuilder<double?>(
+            valueListenable: _floatTop,
+            builder: (context, top, _) => Positioned(
+              left: 0,
+              right: 0,
+              top: top ?? 0,
+              height: _buttonHeight,
+              child: Center(
+                child: Material(
+                  color: p.surface,
+                  elevation: 4,
+                  shadowColor: const Color(0x2617231f),
+                  shape: StadiumBorder(side: BorderSide(color: p.line)),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: _toggle,
+                    child: SizedBox(
+                      height: 38,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        child: Center(widthFactor: 1, child: _label(p)),
                       ),
-              ),
-              Transform.translate(
-                offset: const Offset(0, 2),
-                child: TextButton(
-                  onPressed: () => setState(() => _expanded = !_expanded),
-                  style: TextButton.styleFrom(
-                    alignment: Alignment.center,
-                    minimumSize: const Size(44, 44),
-                    padding: EdgeInsets.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  child: Text(
-                    _expanded
-                        ? tr(context, 'Réduire', 'Show less')
-                        : tr(context, 'Afficher la suite', 'Show more'),
-                    style: TextStyle(
-                      color: p.accent,
-                      fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
               ),
-            ],
+            ),
+          );
+          return OverlayPortal(
+            controller: _portal,
+            overlayChildBuilder: (_) => floating,
+            child: NotificationListener<SizeChangedLayoutNotification>(
+              onNotification: (_) {
+                _onScroll();
+                return false;
+              },
+              child: SizeChangedLayoutNotifier(
+                child: Column(
+                  key: _card,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    AnimatedSize(
+                      duration: duration,
+                      alignment: Alignment.topCenter,
+                      child: _expanded
+                          ? content
+                          : LayoutBuilder(
+                              builder: (context, constraints) => SizedBox(
+                                key: const ValueKey('readme-preview'),
+                                height: MediaQuery.sizeOf(context).height * .24,
+                                child: ClipRect(
+                                  child: Stack(
+                                    clipBehavior: Clip.hardEdge,
+                                    children: [
+                                      Positioned.fill(
+                                        child: OverflowBox(
+                                          alignment: Alignment.topLeft,
+                                          minHeight: 0,
+                                          maxHeight: double.infinity,
+                                          child: SizedBox(
+                                            width: constraints.maxWidth,
+                                            child: content,
+                                          ),
+                                        ),
+                                      ),
+                                      // Fade into the page background; opaque at
+                                      // the bottom so no text row can peek out.
+                                      Positioned(
+                                        left: 0,
+                                        right: 0,
+                                        bottom: 0,
+                                        height:
+                                            MediaQuery.sizeOf(context).height *
+                                            .11,
+                                        child: IgnorePointer(
+                                          child: DecoratedBox(
+                                            decoration: BoxDecoration(
+                                              gradient: LinearGradient(
+                                                begin: Alignment.topCenter,
+                                                end: Alignment.bottomCenter,
+                                                colors: [
+                                                  p.bg.withValues(alpha: 0),
+                                                  p.bg,
+                                                  p.bg,
+                                                ],
+                                                stops: const [0, .85, 1],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                    ),
+                    ValueListenableBuilder<double?>(
+                      valueListenable: _floatTop,
+                      builder: (context, top, child) => Visibility(
+                        visible: top == null,
+                        maintainSize: true,
+                        maintainAnimation: true,
+                        maintainState: true,
+                        child: child!,
+                      ),
+                      child: SizedBox(
+                        key: _slot,
+                        height: _buttonHeight,
+                        child: TextButton(
+                          onPressed: _toggle,
+                          style: TextButton.styleFrom(
+                            alignment: Alignment.center,
+                            minimumSize: const Size(44, _buttonHeight),
+                            padding: EdgeInsets.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: _label(p),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           );
         },
       ),

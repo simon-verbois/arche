@@ -78,6 +78,7 @@ void main() {
         theme: const Palette(true).theme(),
         home: Scaffold(
           body: SingleChildScrollView(
+            padding: const EdgeInsets.only(bottom: 17),
             child: ReadmeCard(
               file: file,
               storage: storage,
@@ -92,22 +93,44 @@ void main() {
     expect(find.text('README.md'), findsNothing);
     expect(find.byIcon(LucideIcons.chevronRight), findsNothing);
     expect(find.byType(Panel), findsNothing);
-    expect(tester.getSize(find.byType(ShaderMask)).height, 192);
+    expect(
+      tester.getSize(find.byKey(const ValueKey('readme-preview'))).height,
+      192,
+    );
     expect(find.text('Afficher la suite'), findsOneWidget);
     expect(tester.getCenter(find.text('Afficher la suite')).dx, 195);
-    expect(tester.getTopLeft(find.byType(TextButton)).dy, 194);
+    expect(tester.getTopLeft(find.byType(TextButton)).dy, 192);
 
     await tester.tap(find.text('Afficher la suite'));
-    await tester.pump();
-    await tester.pump();
-    expect(find.byType(ShaderMask), findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('readme-preview')), findsNothing);
+
+    // Long README: "Réduire" floats centered at the bottom of the viewport…
+    final label = find.text('Réduire');
+    expect(label, findsNWidgets(2));
+    final floating = label.last;
+    expect(tester.getCenter(floating).dx, 195);
+    expect(tester.getBottomLeft(floating).dy, lessThan(800));
+
+    // …and attaches to the README once its end is scrolled into view.
+    final scrollable = tester.state<ScrollableState>(
+      find
+          .descendant(
+            of: find.byType(SingleChildScrollView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
     expect(find.text('Réduire'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('Réduire'));
     await tester.tap(find.text('Réduire'));
     await tester.pump();
     await tester.pump();
-    expect(find.byType(ShaderMask), findsOneWidget);
+    expect(find.byKey(const ValueKey('readme-preview')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Prepare the next ISO-week release and push its commit and annotated tag together.
+# Check the project locally, then prepare the next ISO-week release and push its
+# commit and annotated tag together. Forgejo only builds, signs and publishes.
 set -euo pipefail
 
 if (( $# != 0 )); then
@@ -60,6 +61,8 @@ if ! awk -v tag="$tag" '
     printf 'Provide one nonempty Unreleased section in CHANGELOG.md\n' >&2
     exit 1
 fi
+
+scripts/check.sh
 
 dated_tag="## [$tag] - $(date +%F)"
 prepared=$(mktemp)

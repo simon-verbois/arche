@@ -1075,22 +1075,25 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (!_selected.remove(file.key)) _selected.add(file.key);
   });
 
+  CloudFile? _readmeOf(List<CloudFile> files) =>
+      _prefs.enabled('readme', fallback: true) && _folder != null
+      ? files
+            .where(
+              (file) =>
+                  !file.folder &&
+                  file.downloadable &&
+                  RegExp(
+                    r'^readme\.(md|markdown|mdown|mkd)$',
+                    caseSensitive: false,
+                  ).hasMatch(file.name),
+            )
+            .firstOrNull
+      : null;
+
   List<Widget> _fileSlivers() {
     final files = _visibleFiles();
     final p = Palette.of(context);
-    final readme = _prefs.enabled('readme', fallback: true) && _folder != null
-        ? files
-              .where(
-                (file) =>
-                    !file.folder &&
-                    file.downloadable &&
-                    RegExp(
-                      r'^readme\.(md|markdown|mdown|mkd)$',
-                      caseSensitive: false,
-                    ).hasMatch(file.name),
-              )
-              .firstOrNull
-        : null;
+    final readme = _readmeOf(files);
     final hasHeader =
         (readme != null && !_selection && _store != null) ||
         (_selection && _selected.isNotEmpty);
@@ -1790,7 +1793,23 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               // Always visible, unlike the list's own borders which scroll away.
               // Left out when there is nothing to separate from the toolbar.
               if (_hasItems())
-                Divider(height: 1, thickness: 1, color: p.line)
+                // With a README on top, the line only fades in once the page
+                // is scrolled, so it doesn't cut the README off at rest.
+                if (_folder != null &&
+                    !_selection &&
+                    _store != null &&
+                    _readmeOf(_visibleFiles()) != null)
+                  AnimatedBuilder(
+                    animation: _scroll,
+                    builder: (context, _) => Opacity(
+                      opacity: _scroll.hasClients
+                          ? (_scroll.offset / 40).clamp(0.0, 1.0)
+                          : 0,
+                      child: Divider(height: 1, thickness: 1, color: p.line),
+                    ),
+                  )
+                else
+                  Divider(height: 1, thickness: 1, color: p.line)
               else
                 const SizedBox(height: 1),
               Expanded(child: _body()),
