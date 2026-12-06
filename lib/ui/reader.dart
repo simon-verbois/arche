@@ -7,6 +7,7 @@ import 'package:archive/archive_io.dart';
 import 'package:exif/exif.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:highlight/highlight.dart' as syntax;
@@ -46,8 +47,21 @@ class ReadmeCard extends StatefulWidget {
 class _ReadmeCardState extends State<ReadmeCard> {
   static const _buttonHeight = 44.0;
   static const _floatMargin = 12.0;
+  static const _previewFraction = .19;
+  static const _previewChars = 4000;
+
+  /// The first lines of a long README, cut at a line break.
+  static String _head(String text) {
+    final cut = text.lastIndexOf('\n', _previewChars);
+    return text.substring(0, cut > 0 ? cut : _previewChars);
+  }
+
+  /// Recently opened READMEs by file and etag, so reopening a folder shows its
+  /// README in the first frame instead of after a load.
+  static final _cache = <String, String>{};
 
   late Future<String> _data = _load();
+  late bool _instant = _cached() != null;
   bool _expanded = false;
   final _portal = OverlayPortalController();
   final _slot = GlobalKey();
@@ -55,13 +69,32 @@ class _ReadmeCardState extends State<ReadmeCard> {
   final _floatTop = ValueNotifier<double?>(null);
   ScrollPosition? _position;
 
+  String? get _key => widget.file.etag == null
+      ? null
+      : '${widget.file.uri}|${widget.file.etag}';
+
+  String? _cached() => _key == null ? null : _cache[_key];
+
   Future<String> _load() async {
+    final key = _key;
     final local = widget.storage.localCopy(widget.file);
-    if (local != null) return local.readAsString();
-    return utf8.decode(
-      await widget.storage.cloud.bytes(widget.file.uri, limit: 1024 * 1024),
-      allowMalformed: true,
-    );
+    final text = local != null
+        ? await local.readAsString()
+        : utf8.decode(
+            await widget.storage.cloud.bytes(
+              widget.file.uri,
+              limit: 1024 * 1024,
+            ),
+            allowMalformed: true,
+          );
+    if (key != null) {
+      _cache.remove(key);
+      _cache[key] = text;
+      while (_cache.length > 8) {
+        _cache.remove(_cache.keys.first);
+      }
+    }
+    return text;
   }
 
   @override
@@ -79,6 +112,7 @@ class _ReadmeCardState extends State<ReadmeCard> {
     super.didUpdateWidget(oldWidget);
     if (widget.file.etag != oldWidget.file.etag ||
         widget.file.uri != oldWidget.file.uri) {
+      _instant = _cached() != null;
       _data = _load();
     }
   }
@@ -90,16 +124,47 @@ class _ReadmeCardState extends State<ReadmeCard> {
     super.dispose();
   }
 
-  // Positions are only up to date after the frame's layout.
-  void _onScroll() =>
+  // Last measured positions, to follow the scroll without waiting for layout.
+  double? _slotTop, _cardTop, _floatLimit, _basePixels;
+
+  void _onScroll() {
+    // The scroll offset changes before the frame's layout: move the measured
+    // positions by the same distance so the button swaps at the exact pixel
+    // instead of one frame late.
+    final position = _position;
+    final slot = _slotTop, card = _cardTop, limit = _floatLimit;
+    final base = _basePixels;
+    if (_expanded &&
+        mounted &&
+        position != null &&
+        slot != null &&
+        card != null &&
+        limit != null &&
+        base != null &&
+        SchedulerBinding.instance.schedulerPhase !=
+            SchedulerPhase.persistentCallbacks) {
+      final delta = position.pixels - base;
+      _apply(slot - delta, card - delta, limit);
+    }
+    _resync();
+  }
+
+  // Positions are only exact after the frame's layout.
+  void _resync() =>
       WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
 
-  /// Floats the "Show less" button at the bottom of the viewport while the
-  /// README is expanded and its own button is still below the fold; once the
-  /// README's end scrolls into view the button settles back into place.
+  void _apply(double slotTop, double cardTop, double floatTop) {
+    final top = slotTop > floatTop && cardTop < floatTop ? floatTop : null;
+    if (top != null && !_portal.isShowing) _portal.show();
+    if (top == null && _portal.isShowing) _portal.hide();
+    _floatTop.value = top;
+  }
+
+  /// Floats the "Show less" button above the bottom bar while the README is
+  /// expanded and its own button is still below the fold; once the README's
+  /// end scrolls into view the button settles back into place.
   void _sync() {
     if (!mounted) return;
-    double? top;
     final scrollable = Scrollable.maybeOf(context)?.context.findRenderObject();
     final slot = _slot.currentContext?.findRenderObject();
     final card = _card.currentContext?.findRenderObject();
@@ -111,14 +176,17 @@ class _ReadmeCardState extends State<ReadmeCard> {
         slot.attached &&
         card.attached) {
       final viewport = scrollable.localToGlobal(Offset.zero) & scrollable.size;
-      final slotTop = slot.localToGlobal(Offset.zero).dy;
-      final cardTop = card.localToGlobal(Offset.zero).dy;
-      final floatTop = viewport.bottom - _floatMargin - _buttonHeight;
-      if (slotTop > floatTop && cardTop < floatTop) top = floatTop;
+      // The page extends under the bottom bar: stay above it (and the system inset).
+      final inset = MediaQuery.paddingOf(context).bottom;
+      _floatLimit = viewport.bottom - inset - _floatMargin - _buttonHeight;
+      _slotTop = slot.localToGlobal(Offset.zero).dy;
+      _cardTop = card.localToGlobal(Offset.zero).dy;
+      _basePixels = _position?.pixels;
+      _apply(_slotTop!, _cardTop!, _floatLimit!);
+    } else {
+      _slotTop = _cardTop = _floatLimit = _basePixels = null;
+      _apply(0, 0, 0);
     }
-    if (top != null && !_portal.isShowing) _portal.show();
-    if (top == null && _portal.isShowing) _portal.hide();
-    _floatTop.value = top;
   }
 
   void _toggle() {
@@ -147,11 +215,12 @@ class _ReadmeCardState extends State<ReadmeCard> {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
+    _resync();
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16.5),
       child: FutureBuilder<String>(
         future: _data,
+        initialData: _cached(),
         builder: (context, snapshot) {
           if (snapshot.hasError) {
             return Text(
@@ -159,15 +228,29 @@ class _ReadmeCardState extends State<ReadmeCard> {
               style: TextStyle(color: p.muted, fontSize: 13),
             );
           }
-          if (!snapshot.hasData) return const SizedBox.shrink();
-          final content = MarkdownContent(
+          // Reserve the space of the closed README while it loads, so the files
+          // below don't jump when it appears.
+          if (!snapshot.hasData) {
+            return SizedBox(
+              height:
+                  MediaQuery.sizeOf(context).height * _previewFraction +
+                  _buttonHeight,
+            );
+          }
+          MarkdownContent markdown(String source) => MarkdownContent(
             storage: widget.storage,
             file: widget.file,
-            source: snapshot.data!,
+            source: source,
             open: widget.openLink,
             externalImages: widget.externalImages,
             compact: true,
           );
+          final content = markdown(snapshot.data!);
+          // The closed preview only shows the top: build the head of a long
+          // README, not the thousands of widgets of the whole document.
+          final head = snapshot.data!.length > _previewChars
+              ? markdown(_head(snapshot.data!))
+              : content;
           final duration = MediaQuery.disableAnimationsOf(context)
               ? Duration.zero
               : const Duration(milliseconds: 200);
@@ -199,100 +282,93 @@ class _ReadmeCardState extends State<ReadmeCard> {
               ),
             ),
           );
-          return OverlayPortal(
-            controller: _portal,
-            overlayChildBuilder: (_) => floating,
-            child: NotificationListener<SizeChangedLayoutNotification>(
-              onNotification: (_) {
-                _onScroll();
-                return false;
-              },
-              child: SizeChangedLayoutNotifier(
-                child: Column(
-                  key: _card,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    AnimatedSize(
-                      duration: duration,
-                      alignment: Alignment.topCenter,
-                      child: _expanded
-                          ? content
-                          : LayoutBuilder(
-                              builder: (context, constraints) => SizedBox(
-                                key: const ValueKey('readme-preview'),
-                                height: MediaQuery.sizeOf(context).height * .24,
-                                child: ClipRect(
-                                  child: Stack(
-                                    clipBehavior: Clip.hardEdge,
-                                    children: [
-                                      Positioned.fill(
-                                        child: OverflowBox(
-                                          alignment: Alignment.topLeft,
-                                          minHeight: 0,
-                                          maxHeight: double.infinity,
-                                          child: SizedBox(
-                                            width: constraints.maxWidth,
-                                            child: content,
-                                          ),
+          return TweenAnimationBuilder<double>(
+            tween: Tween(begin: _instant ? 1.0 : 0.0, end: 1.0),
+            duration: _instant || MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 180),
+            builder: (context, value, child) =>
+                Opacity(opacity: value, child: child),
+            child: OverlayPortal(
+              controller: _portal,
+              overlayChildBuilder: (_) => floating,
+              child: NotificationListener<SizeChangedLayoutNotification>(
+                onNotification: (_) {
+                  _resync();
+                  return false;
+                },
+                child: SizeChangedLayoutNotifier(
+                  child: Column(
+                    key: _card,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      AnimatedSize(
+                        duration: duration,
+                        alignment: Alignment.topCenter,
+                        child: _expanded
+                            ? content
+                            : LayoutBuilder(
+                                builder: (context, constraints) => SizedBox(
+                                  key: const ValueKey('readme-preview'),
+                                  height:
+                                      MediaQuery.sizeOf(context).height *
+                                      _previewFraction,
+                                  // Fade the content itself to transparent: nothing can
+                                  // peek out at the bottom whatever the background is.
+                                  child: ShaderMask(
+                                    blendMode: BlendMode.dstIn,
+                                    shaderCallback: (bounds) =>
+                                        const LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          colors: [
+                                            Color(0xFFFFFFFF),
+                                            Color(0xFFFFFFFF),
+                                            Color(0x00FFFFFF),
+                                          ],
+                                          stops: [0, .5, 1],
+                                        ).createShader(bounds),
+                                    child: ClipRect(
+                                      child: OverflowBox(
+                                        alignment: Alignment.topLeft,
+                                        minHeight: 0,
+                                        maxHeight: double.infinity,
+                                        child: SizedBox(
+                                          width: constraints.maxWidth,
+                                          child: head,
                                         ),
                                       ),
-                                      // Fade into the page background; opaque at
-                                      // the bottom so no text row can peek out.
-                                      Positioned(
-                                        left: 0,
-                                        right: 0,
-                                        bottom: 0,
-                                        height:
-                                            MediaQuery.sizeOf(context).height *
-                                            .11,
-                                        child: IgnorePointer(
-                                          child: DecoratedBox(
-                                            decoration: BoxDecoration(
-                                              gradient: LinearGradient(
-                                                begin: Alignment.topCenter,
-                                                end: Alignment.bottomCenter,
-                                                colors: [
-                                                  p.bg.withValues(alpha: 0),
-                                                  p.bg,
-                                                  p.bg,
-                                                ],
-                                                stops: const [0, .85, 1],
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                    ),
-                    ValueListenableBuilder<double?>(
-                      valueListenable: _floatTop,
-                      builder: (context, top, child) => Visibility(
-                        visible: top == null,
-                        maintainSize: true,
-                        maintainAnimation: true,
-                        maintainState: true,
-                        child: child!,
                       ),
-                      child: SizedBox(
-                        key: _slot,
-                        height: _buttonHeight,
-                        child: TextButton(
-                          onPressed: _toggle,
-                          style: TextButton.styleFrom(
-                            alignment: Alignment.center,
-                            minimumSize: const Size(44, _buttonHeight),
-                            padding: EdgeInsets.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ValueListenableBuilder<double?>(
+                        valueListenable: _floatTop,
+                        builder: (context, top, child) => Visibility(
+                          visible: top == null,
+                          maintainSize: true,
+                          maintainAnimation: true,
+                          maintainState: true,
+                          child: child!,
+                        ),
+                        child: SizedBox(
+                          key: _slot,
+                          height: _buttonHeight,
+                          child: TextButton(
+                            onPressed: _toggle,
+                            style: TextButton.styleFrom(
+                              alignment: Alignment.center,
+                              minimumSize: const Size(44, _buttonHeight),
+                              padding: EdgeInsets.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: _label(p),
                           ),
-                          child: _label(p),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -144,6 +145,105 @@ class SearchResults {
   final List<CloudFile> files;
   final int total;
 }
+
+List<CloudFile> parseDavResponse(String source, Uri server) {
+  final nodes = XmlDocument.parse(source).rootElement.childElements;
+  final items = <CloudFile>[];
+  for (final node in nodes.where((node) => node.name.local == 'response')) {
+    final relative = node.childElements
+        .where((tag) => tag.name.local == 'href')
+        .firstOrNull
+        ?.innerText;
+    if (relative == null) continue;
+    final uri = server.resolve(relative);
+    if (uri.scheme != 'https' ||
+        uri.origin != server.origin ||
+        uri.userInfo.isNotEmpty) {
+      continue;
+    }
+    final props = <String, XmlElement>{};
+    for (final stat in node.childElements.where(
+      (tag) => tag.name.local == 'propstat',
+    )) {
+      final status = stat.childElements
+          .where((tag) => tag.name.local == 'status')
+          .firstOrNull
+          ?.innerText;
+      if (status?.contains(' 200 ') != true) continue;
+      final prop = stat.childElements
+          .where((tag) => tag.name.local == 'prop')
+          .firstOrNull;
+      if (prop == null) continue;
+      for (final value in prop.childElements) {
+        props[value.name.local] = value;
+      }
+    }
+    if (props.isEmpty) continue;
+    String? get(String name) => props[name]?.innerText;
+    final time = get('trashbin-delete-datetime') ?? get('getlastmodified');
+    final seconds = int.tryParse(get('trashbin-delete-timestamp') ?? '');
+    DateTime? modified;
+    if (seconds != null) {
+      modified = DateTime.fromMillisecondsSinceEpoch(
+        seconds * 1000,
+        isUtc: true,
+      );
+    } else if (time != null) {
+      modified = DateTime.tryParse(time);
+      if (modified == null) {
+        final offset = RegExp(r' ([+-])(\d{2})(\d{2})$').firstMatch(time);
+        try {
+          if (offset == null) {
+            modified = HttpDate.parse(time);
+          } else {
+            final minutes = int.parse(offset[2]!) * 60 + int.parse(offset[3]!);
+            modified = HttpDate.parse('${time.substring(0, offset.start)} GMT')
+                .subtract(
+                  Duration(minutes: offset[1] == '+' ? minutes : -minutes),
+                );
+          }
+        } on HttpException {
+          // Dates are optional WebDAV properties.
+        }
+      }
+    }
+    final name =
+        get('trashbin-original-filename') ?? get('name') ?? get('displayname');
+    final childFiles = int.tryParse(get('contained-file-count') ?? '');
+    final childFolders = int.tryParse(get('contained-folder-count') ?? '');
+    items.add(
+      CloudFile(
+        uri: uri,
+        name: name == null || name.isEmpty
+            ? (uri.pathSegments.where((part) => part.isNotEmpty).lastOrNull ??
+                  '')
+            : name,
+        id: get('fileid') ?? '',
+        folder:
+            props['resourcetype']?.childElements.any(
+              (element) => element.name.local == 'collection',
+            ) ??
+            false,
+        size: int.tryParse(get('getcontentlength') ?? get('size') ?? ''),
+        count: childFiles != null && childFolders != null
+            ? childFiles + childFolders
+            : null,
+        mime: get('getcontenttype'),
+        modified: modified,
+        permissions: get('permissions'),
+        favorite: get('favorite') == '1',
+        preview: get('has-preview') == '1',
+        shared: props['share-types']?.childElements.isNotEmpty ?? false,
+        etag: get('getetag'),
+        original: get('trashbin-original-location'),
+      ),
+    );
+  }
+  return items;
+}
+
+Future<List<CloudFile>> _parseDavInIsolate(String source, Uri server) =>
+    Isolate.run(() => parseDavResponse(source, server));
 
 class OpenCloud {
   OpenCloud(this.sessions, this.account);
@@ -366,108 +466,21 @@ class OpenCloud {
     cancel: cancel,
   );
 
-  List<CloudFile> parseDav(String source) {
-    final nodes = XmlDocument.parse(source).rootElement.childElements;
-    final items = <CloudFile>[];
-    for (final node in nodes.where((node) => node.name.local == 'response')) {
-      final relative = node.childElements
-          .where((tag) => tag.name.local == 'href')
-          .firstOrNull
-          ?.innerText;
-      if (relative == null) continue;
-      final uri = account.server.resolve(relative);
-      if (!trusted(uri)) continue;
-      final props = <String, XmlElement>{};
-      for (final stat in node.childElements.where(
-        (tag) => tag.name.local == 'propstat',
-      )) {
-        final status = stat.childElements
-            .where((tag) => tag.name.local == 'status')
-            .firstOrNull
-            ?.innerText;
-        if (status?.contains(' 200 ') != true) continue;
-        final prop = stat.childElements
-            .where((tag) => tag.name.local == 'prop')
-            .firstOrNull;
-        if (prop == null) continue;
-        for (final value in prop.childElements) {
-          props[value.name.local] = value;
-        }
-      }
-      if (props.isEmpty) continue;
-      String? get(String name) => props[name]?.innerText;
-      final time = get('trashbin-delete-datetime') ?? get('getlastmodified');
-      final seconds = int.tryParse(get('trashbin-delete-timestamp') ?? '');
-      DateTime? modified;
-      if (seconds != null) {
-        modified = DateTime.fromMillisecondsSinceEpoch(
-          seconds * 1000,
-          isUtc: true,
-        );
-      } else if (time != null) {
-        modified = DateTime.tryParse(time);
-        if (modified == null) {
-          final offset = RegExp(r' ([+-])(\d{2})(\d{2})$').firstMatch(time);
-          try {
-            if (offset == null) {
-              modified = HttpDate.parse(time);
-            } else {
-              final minutes =
-                  int.parse(offset[2]!) * 60 + int.parse(offset[3]!);
-              modified =
-                  HttpDate.parse(
-                    '${time.substring(0, offset.start)} GMT',
-                  ).subtract(
-                    Duration(minutes: offset[1] == '+' ? minutes : -minutes),
-                  );
-            }
-          } on HttpException {
-            // Dates are optional WebDAV properties.
-          }
-        }
-      }
-      final name =
-          get('trashbin-original-filename') ??
-          get('name') ??
-          get('displayname');
-      final childFiles = int.tryParse(get('contained-file-count') ?? '');
-      final childFolders = int.tryParse(get('contained-folder-count') ?? '');
-      items.add(
-        CloudFile(
-          uri: uri,
-          name: name == null || name.isEmpty
-              ? (uri.pathSegments.where((part) => part.isNotEmpty).lastOrNull ??
-                    '')
-              : name,
-          id: get('fileid') ?? '',
-          folder:
-              props['resourcetype']?.childElements.any(
-                (element) => element.name.local == 'collection',
-              ) ??
-              false,
-          size: int.tryParse(get('getcontentlength') ?? get('size') ?? ''),
-          count: childFiles != null && childFolders != null
-              ? childFiles + childFolders
-              : null,
-          mime: get('getcontenttype'),
-          modified: modified,
-          permissions: get('permissions'),
-          favorite: get('favorite') == '1',
-          preview: get('has-preview') == '1',
-          shared: props['share-types']?.childElements.isNotEmpty ?? false,
-          etag: get('getetag'),
-          original: get('trashbin-original-location'),
-        ),
-      );
-    }
-    return items;
-  }
+  List<CloudFile> parseDav(String source) =>
+      parseDavResponse(source, account.server);
+
+  /// Parses off the UI isolate once the response is big: a folder of a few
+  /// thousand entries takes long enough to drop many frames otherwise.
+  Future<List<CloudFile>> parseDavAsync(String source) =>
+      source.length < 64 * 1024
+      ? Future.value(parseDav(source))
+      : _parseDavInIsolate(source, account.server);
 
   Future<List<CloudFile>> propfind(
     Uri uri, {
     String depth = '1',
     CancelToken? cancel,
-  }) async => parseDav(
+  }) async => parseDavAsync(
     (await _dav(
       'PROPFIND',
       uri,
@@ -555,7 +568,7 @@ class OpenCloud {
           '<oc:offset>$offset</oc:offset></oc:search></oc:search-files>',
       cancel: cancel,
     );
-    final files = parseDav(response.data!);
+    final files = await parseDavAsync(response.data!);
     final total = int.tryParse(
       (response.headers.value('content-range') ?? '').split('/').last,
     );

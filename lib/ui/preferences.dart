@@ -209,6 +209,21 @@ class SettingsPage extends StatelessWidget {
                       'light': t('Clair', 'Light'),
                       'dark': t('Sombre', 'Dark'),
                     }),
+                    choose(
+                      'navigation',
+                      t('Barre de navigation', 'Navigation bar'),
+                      {'material': 'Material', 'oneui': 'One UI'},
+                    ),
+                    if (preferences.value('navigation', 'material') == 'oneui')
+                      choose(
+                        'navigationActions',
+                        t('Boutons d’action', 'Action buttons'),
+                        {
+                          'inline': t('À côté de la barre', 'Next to the bar'),
+                          'above': t('Au-dessus de la barre', 'Above the bar'),
+                        },
+                        fallback: 'inline',
+                      ),
                     choose('language', t('Langue', 'Language'), {
                       'system': t('Système', 'System'),
                       for (final code in appLocales.map(

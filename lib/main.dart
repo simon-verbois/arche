@@ -54,11 +54,14 @@ Future<void> main() async {
     ], await rootBundle.loadString('assets/fonts/OFL.txt'));
   });
   await _awaitRecovery();
-  await loadTranslations();
-  final preferences = Preferences(await SharedPreferences.getInstance());
+  // Independent startup reads: do them together rather than one after another.
   final sessions = Sessions();
-  await sessions.load();
-  runApp(Arche(preferences, sessions));
+  final loaded = await Future.wait<Object?>([
+    loadTranslations(),
+    SharedPreferences.getInstance(),
+    sessions.load(),
+  ]);
+  runApp(Arche(Preferences(loaded[1]! as SharedPreferences), sessions));
 }
 
 class Arche extends StatefulWidget {

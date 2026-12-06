@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [2026.49.18] - 2026-12-06
+
+### Added
+
+- Add a Navigation bar setting (Appearance) to choose between the Material bar and a floating One UI style pill with icons only. The One UI bar has two layouts: the search and add buttons next to the bar, or above a full-width bar.
+
+### Changed
+
+- Make the closed README preview a bit shorter, and build only the head of long READMEs while they are closed.
+- Start faster by loading the saved settings and translations in parallel, and decode the avatar at its displayed size.
+
+### Fixed
+
+- Open big folders without freezing the screen: the folder listing is now parsed and its cache decoded off the UI thread, the files are sorted once per refresh instead of three times, and the listing no longer waits for its cache to be written.
+- Reserve the README's space while it loads and keep recently opened READMEs in memory, so opening a folder no longer makes the file list jump when the README appears.
+- Fade the closed README preview out to transparent, so no ghost box or half-hidden line shows at its bottom edge.
+- Keep the README's floating Show less button above the bottom navigation bar.
+- Make the floating Show less button settle into place at the exact moment the README's own button scrolls into view, instead of one frame late.
+
 ## [2026.49.17] - 2026-12-05
 
 ### Changed

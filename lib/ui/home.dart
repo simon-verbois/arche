@@ -16,6 +16,7 @@ import '../cloud/session.dart';
 import '../cloud/storage.dart';
 import '../platform.dart';
 import "audio.dart";
+import 'nav_bar.dart';
 import 'preferences.dart';
 import 'preview_cache.dart';
 import 'reader.dart';
@@ -32,6 +33,11 @@ int _compareFileNames(CloudFile a, CloudFile b) {
   final order = compareNatural(a.name.toLowerCase(), b.name.toLowerCase());
   return order == 0 ? a.name.compareTo(b.name) : order;
 }
+
+final _readmeName = RegExp(
+  r'^readme\.(md|markdown|mdown|mkd)$',
+  caseSensitive: false,
+);
 
 class Home extends StatefulWidget {
   const Home(this.sessions, this.preferences, {super.key});
@@ -589,29 +595,49 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
   }
 
-  List<CloudFile> _visibleFiles() {
+  // One build asks for the visible files several times (list, README, divider):
+  // sort them once per build rather than once per caller.
+  bool _building = false;
+  List<CloudFile>? _visibleMemo;
+
+  List<CloudFile> _visibleFiles() => _building
+      ? _visibleMemo ??= _sortedVisibleFiles()
+      : _sortedVisibleFiles();
+
+  List<CloudFile> _sortedVisibleFiles() {
     final store = _store;
     final values = _tab != TabPage.favorites || _folder != null
         ? _files
         : _favoriteFilter == 1
         ? store?.offline.values ?? const <CloudFile>[]
         : store?.favorites.values ?? const <CloudFile>[];
-    final files = visibleCloudFiles(values, _prefs.enabled('hidden')).toList();
     final order = _prefs.value('sort', 'name');
     final minus = _prefs.enabled('descending') ? -1 : 1;
-    files.sort((a, b) {
-      if (a.folder != b.folder) return a.folder ? -1 : 1;
+    // Lowercase names and extensions are derived once per file, not once per
+    // comparison.
+    final entries = [
+      for (final file in visibleCloudFiles(values, _prefs.enabled('hidden')))
+        (
+          file: file,
+          lower: file.name.toLowerCase(),
+          extension: order == 'type' ? file.extension : '',
+        ),
+    ];
+    entries.sort((a, b) {
+      if (a.file.folder != b.file.folder) return a.file.folder ? -1 : 1;
       final sorted = switch (order) {
-        'size' => (a.size ?? 0).compareTo(b.size ?? 0),
-        'date' => (a.modified?.millisecondsSinceEpoch ?? 0).compareTo(
-          b.modified?.millisecondsSinceEpoch ?? 0,
+        'size' => (a.file.size ?? 0).compareTo(b.file.size ?? 0),
+        'date' => (a.file.modified?.millisecondsSinceEpoch ?? 0).compareTo(
+          b.file.modified?.millisecondsSinceEpoch ?? 0,
         ),
         'type' => a.extension.compareTo(b.extension),
         _ => 0,
       };
-      return minus * (sorted != 0 ? sorted : _compareFileNames(a, b));
+      if (sorted != 0) return minus * sorted;
+      final named = compareNatural(a.lower, b.lower);
+      return minus * (named != 0 ? named : a.file.name.compareTo(b.file.name));
     });
-    return files;
+    return [for (final entry in entries) entry.file];
   }
 
   Widget _avatarButton() {
@@ -647,6 +673,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         snapshot.data!,
                         height: 32,
                         width: 32,
+                        // The photo can be much larger than its 32 px slot.
+                        cacheWidth:
+                            (32 * MediaQuery.devicePixelRatioOf(context))
+                                .round(),
                         fit: BoxFit.cover,
                         errorBuilder: (_, _, _) =>
                             const Icon(LucideIcons.user, size: 18),
@@ -690,7 +720,31 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     );
   }
 
-  Widget _nav() {
+  bool get _oneUi => _prefs.value('navigation', 'material') == 'oneui';
+
+  /// One UI layout with the page actions next to the bar (default) rather than
+  /// floating above a full-width bar.
+  bool get _inlineActions =>
+      _oneUi && _prefs.value('navigationActions', 'inline') == 'inline';
+
+  Widget _nav() => _oneUi ? _floatingNav() : _materialNav();
+
+  Widget _floatingNav() {
+    final tabs = [
+      for (final tab in TabPage.values.where(
+        (tab) => tab != TabPage.spaces || _spacesTab,
+      ))
+        tab,
+    ];
+    return PillNavBar(
+      tabs: [for (final tab in tabs) NavTab(_tabIcon(tab), _tabName(tab))],
+      selected: tabs.indexOf(_tab),
+      onSelected: (index) => unawaited(_switch(tabs[index])),
+      actions: _inlineActions ? _fab(inline: true) : null,
+    );
+  }
+
+  Widget _materialNav() {
     final p = Palette.of(context);
     return ClipRect(
       child: BackdropFilter(
@@ -1082,10 +1136,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               (file) =>
                   !file.folder &&
                   file.downloadable &&
-                  RegExp(
-                    r'^readme\.(md|markdown|mdown|mkd)$',
-                    caseSensitive: false,
-                  ).hasMatch(file.name),
+                  _readmeName.hasMatch(file.name),
             )
             .firstOrNull
       : null;
@@ -1636,42 +1687,112 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     );
   }
 
-  Widget? _cleanupButton() {
-    if (_store?.transfers.any((item) => item.finished) != true) return null;
-    return Padding(
-      padding: const EdgeInsets.only(right: 4),
-      child: Transform.translate(
-        offset: const Offset(0, 3),
-        child: Tooltip(
-          message: t('Effacer les tâches terminées', 'Clear completed tasks'),
+  /// Search and add buttons (or the task cleanup button). In the One UI
+  /// layout they sit inline next to the navigation bar instead of floating.
+  Widget? _fab({bool inline = false}) {
+    final p = Palette.of(context);
+    if (_store == null) return null;
+    if (_tab == TabPage.transfers) return _cleanupButton(inline: inline);
+    if (_tab != TabPage.files && _tab != TabPage.spaces) return null;
+    final actions = Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Tooltip(
+          message: t('Rechercher', 'Search'),
           child: Material(
-            color: Palette.of(context).accent,
-            elevation: 4,
-            shadowColor: const Color(0x1517231f),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(17),
-            ),
+            color: p.surface,
+            elevation: 2,
+            shadowColor: const Color(0x1817231f),
+            shape: CircleBorder(side: BorderSide(color: p.line)),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
-              onTap: () => _guard(() => _store!.clearCompleted()),
+              onTap: _search,
+              customBorder: const CircleBorder(),
               child: SizedBox(
-                width: 53,
-                height: 53,
-                child: Icon(
-                  LucideIcons.trash2,
-                  size: 23,
-                  color: Palette.of(context).onAccent,
+                width: 48,
+                height: 48,
+                child: Icon(LucideIcons.search, size: 22, color: p.accent),
+              ),
+            ),
+          ),
+        ),
+        if (_canAdd) ...[
+          const SizedBox(width: 12),
+          Tooltip(
+            message: t('Ajouter', 'Add'),
+            child: Material(
+              color: p.accent,
+              elevation: 4,
+              shadowColor: const Color(0x1517231f),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(17),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: _add,
+                child: SizedBox(
+                  width: 53,
+                  height: 53,
+                  child: Icon(LucideIcons.plus, size: 25, color: p.onAccent),
                 ),
               ),
+            ),
+          ),
+        ],
+      ],
+    );
+    if (inline) return actions;
+    return Padding(
+      padding: const EdgeInsets.only(right: 4),
+      child: Transform.translate(offset: const Offset(0, 3), child: actions),
+    );
+  }
+
+  Widget? _cleanupButton({bool inline = false}) {
+    if (_store?.transfers.any((item) => item.finished) != true) return null;
+    final button = Tooltip(
+      message: t('Effacer les tâches terminées', 'Clear completed tasks'),
+      child: Material(
+        color: Palette.of(context).accent,
+        elevation: 4,
+        shadowColor: const Color(0x1517231f),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _guard(() => _store!.clearCompleted()),
+          child: SizedBox(
+            width: 53,
+            height: 53,
+            child: Icon(
+              LucideIcons.trash2,
+              size: 23,
+              color: Palette.of(context).onAccent,
             ),
           ),
         ),
       ),
     );
+    if (inline) return button;
+    return Padding(
+      padding: const EdgeInsets.only(right: 4),
+      child: Transform.translate(offset: const Offset(0, 3), child: button),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    _visibleMemo = null;
+    _building = true;
+    try {
+      return _page(context);
+    } finally {
+      _building = false;
+      _visibleMemo = null;
+    }
+  }
+
+  Widget _page(BuildContext context) {
     final account = _account;
     if (account == null) {
       return _SignInPage(
@@ -1697,74 +1818,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         resizeToAvoidBottomInset: false,
         extendBody: true,
         bottomNavigationBar: _nav(),
-        floatingActionButton: _store == null
-            ? null
-            : _tab == TabPage.transfers
-            ? _cleanupButton()
-            : (_tab != TabPage.files && _tab != TabPage.spaces)
-            ? null
-            : Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: Transform.translate(
-                  offset: const Offset(0, 3),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Tooltip(
-                        message: t('Rechercher', 'Search'),
-                        child: Material(
-                          color: p.surface,
-                          elevation: 2,
-                          shadowColor: const Color(0x1817231f),
-                          shape: CircleBorder(side: BorderSide(color: p.line)),
-                          clipBehavior: Clip.antiAlias,
-                          child: InkWell(
-                            onTap: _search,
-                            customBorder: const CircleBorder(),
-                            child: SizedBox(
-                              width: 48,
-                              height: 48,
-                              child: Icon(
-                                LucideIcons.search,
-                                size: 22,
-                                color: p.accent,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (_canAdd) ...[
-                        const SizedBox(width: 12),
-                        Tooltip(
-                          message: t('Ajouter', 'Add'),
-                          child: Material(
-                            color: p.accent,
-                            elevation: 4,
-                            shadowColor: const Color(0x1517231f),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(17),
-                            ),
-                            clipBehavior: Clip.antiAlias,
-                            child: InkWell(
-                              onTap: _add,
-                              child: SizedBox(
-                                width: 53,
-                                height: 53,
-                                child: Icon(
-                                  LucideIcons.plus,
-                                  size: 25,
-                                  color: p.onAccent,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
+        floatingActionButton: _inlineActions ? null : _fab(),
         body: SafeArea(
           bottom: false,
           child: Column(

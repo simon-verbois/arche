@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:crypto/crypto.dart';
@@ -376,13 +377,23 @@ class AccountStorage extends ChangeNotifier {
   );
 
   Future<FolderListing?> cached(Uri uri) async {
-    final data = await _read(_listing(uri));
-    return data == null ? null : FolderListing.fromJson(data);
+    final file = _listing(uri);
+    if (!await file.exists()) return null;
+    final text = await file.readAsString();
+    // Decoding a big folder takes long enough to drop frames on the UI isolate.
+    if (text.length < 128 * 1024) {
+      return FolderListing.fromJson(jsonDecode(text) as Json);
+    }
+    return Isolate.run(() => FolderListing.fromJson(jsonDecode(text) as Json));
   }
 
   Future<FolderListing> list(Uri uri) async {
     final listing = await cloud.list(uri);
-    await _write(_listing(uri), listing.toJson());
+    // The cache is only a fallback: show the listing without waiting for the
+    // disk (encoding and fsync), and ignore a failed write.
+    unawaited(
+      _write(_listing(uri), listing.toJson()).catchError((Object _) {}),
+    );
     return listing;
   }
 
