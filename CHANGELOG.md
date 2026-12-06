@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [2026.49.21] - 2026-12-06
+
+### Changed
+
+- Rework the file menu (the ⋮ button): one drawer with a large preview, the name and the size and date on top, then grouped actions: Share and Manage access, an Available offline switch, Favorite, Save to device, Rename, Duplicate, Move, Open in… and Version history, and Delete in red at the bottom. The old Share and More actions sub-menus are gone; creating a sharing link is now done from Manage access.
+- In multi-select mode, the selection checkbox is now on the right of each row (top right of the tile in grid view).
+- Profile picture: add a hairline outline, and move the status dot lower on the circle and make it a little bigger.
+- Give the wordmark and the profile picture the same side margin (17.5 dp), and center the profile picture above the toolbar's last button and the row action buttons.
+
+### Fixed
+
+- Opening a folder no longer flashes a highlight on the entry that takes the place of the one you tapped.
+
 ## [2026.49.20] - 2026-12-06
 
 ### Changed

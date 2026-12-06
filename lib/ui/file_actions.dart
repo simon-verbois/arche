@@ -85,64 +85,142 @@ extension _FileActions on _HomeState {
   Future<void> _fileMenu(CloudFile file, {bool reader = false}) async {
     final store = _store;
     if (store == null) return;
-    var action = await actionSheet(context, file.name, [
-      if (file.downloadable)
-        SheetAction(
-          'choose',
-          LucideIcons.appWindow,
-          t('Ouvrir avec', 'Open with'),
+    final sharing =
+        file.id.isNotEmpty &&
+        file.allows('R') &&
+        asJson(_capabilities['files_sharing'])['api_enabled'] != false;
+    final action = await archeSheet<String>(
+      context,
+      file.name,
+      (sheet) {
+        Widget row(
+          String value,
+          IconData icon,
+          String label, {
+          bool danger = false,
+          Widget? trailing,
+        }) => ActionRow(
+          icon: icon,
+          label: label,
+          danger: danger,
+          trailing: trailing,
+          onTap: () => Navigator.pop(sheet, value),
+        );
+        final groups = <List<Widget>>[
+          [
+            if (file.downloadable)
+              row('share', LucideIcons.share2, t('Partager', 'Share')),
+            if (sharing)
+              row(
+                'permissions',
+                LucideIcons.settings,
+                t('Gérer l’accès', 'Manage access'),
+              ),
+          ],
+          [
+            if (file.folder || file.downloadable)
+              row(
+                'offline',
+                LucideIcons.cloudDownload,
+                t('Rendre accessible hors ligne', 'Make available offline'),
+                trailing: IgnorePointer(
+                  child: ArcheSwitch(
+                    value: store.available(file),
+                    onChanged: (_) {},
+                  ),
+                ),
+              ),
+          ],
+          [
+            row(
+              'favorite',
+              LucideIcons.star,
+              store.isFavorite(file)
+                  ? t('Retirer des favoris', 'Remove from favorites')
+                  : t('Ajouter aux favoris', 'Add to favorites'),
+            ),
+            if (file.downloadable)
+              row(
+                'download',
+                LucideIcons.download,
+                t('Enregistrer sur l’appareil', 'Save to device'),
+              ),
+            if (file.allows('N'))
+              row(
+                'rename',
+                LucideIcons.textCursorInput,
+                t('Renommer', 'Rename'),
+              ),
+            if (file.downloadable || file.folder)
+              row('copy', LucideIcons.copyPlus, t('Dupliquer', 'Duplicate')),
+            if (file.allows('V'))
+              row('move', LucideIcons.move, t('Déplacer', 'Move')),
+            if (file.downloadable)
+              row(
+                'choose',
+                LucideIcons.externalLink,
+                t('Ouvrir dans…', 'Open in…'),
+              ),
+            if (!file.folder && file.id.isNotEmpty && file.downloadable)
+              row(
+                'versions',
+                LucideIcons.history,
+                t('Historique des versions', 'Version history'),
+              ),
+          ],
+          [
+            if (file.allows('D'))
+              row(
+                'delete',
+                LucideIcons.trash2,
+                t('Supprimer', 'Delete'),
+                danger: true,
+              ),
+          ],
+        ].where((group) => group.isNotEmpty).toList();
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var index = 0; index < groups.length; index++) ...[
+              if (index > 0) const SheetDivider(),
+              ...groups[index],
+            ],
+          ],
+        );
+      },
+      header: Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Column(
+          children: [
+            TypeIcon(file, image: _thumbnail(file), size: 88),
+            const SizedBox(height: 16),
+            Text(
+              file.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -.3,
+              ),
+            ),
+            if (fileMeta(context, file).isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  fileMeta(context, file),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: Palette.of(context).muted,
+                  ),
+                ),
+              ),
+          ],
         ),
-      if (file.downloadable ||
-          (file.id.isNotEmpty &&
-              file.allows('R') &&
-              asJson(_capabilities['files_sharing'])['api_enabled'] != false))
-        SheetAction('sharing', LucideIcons.share2, t('Partager', 'Share')),
-      if (file.downloadable)
-        SheetAction(
-          'download',
-          LucideIcons.download,
-          t('Télécharger', 'Download'),
-        ),
-      if (file.folder || file.downloadable)
-        SheetAction(
-          'offline',
-          LucideIcons.circleArrowDown,
-          store.available(file)
-              ? t('Retirer la copie hors ligne', 'Remove offline copy')
-              : t('Disponible hors ligne', 'Make available offline'),
-        ),
-      SheetAction(
-        'favorite',
-        LucideIcons.star,
-        store.isFavorite(file)
-            ? t('Retirer des favoris', 'Remove from favorites')
-            : t('Ajouter aux favoris', 'Add to favorites'),
       ),
-      if (file.allows('N'))
-        SheetAction('rename', LucideIcons.pencil, t('Renommer', 'Rename')),
-      if (file.allows('V'))
-        SheetAction('move', LucideIcons.folderInput, t('Déplacer', 'Move')),
-      if (file.downloadable || file.folder)
-        SheetAction('copy', LucideIcons.copy, t('Copier', 'Copy')),
-      SheetAction(
-        'more',
-        LucideIcons.ellipsis,
-        t('Plus d’actions', 'More actions'),
-      ),
-      if (file.allows('D'))
-        SheetAction(
-          'delete',
-          LucideIcons.trash2,
-          t('Supprimer', 'Delete'),
-          danger: true,
-        ),
-    ]);
-    if (action == 'sharing' && mounted) {
-      action = await _sharingActions(file);
-    }
-    if (action == 'more' && mounted) {
-      action = await _moreFileActions(file, reader: reader);
-    }
+    );
     if (!mounted || !identical(store, _store)) return;
     await _guard(() async {
       switch (action) {
@@ -333,72 +411,6 @@ extension _FileActions on _HomeState {
     }
     if (mounted) _toast(t('Téléchargement terminé', 'Download complete'));
   }
-
-  Future<String?> _sharingActions(CloudFile file) =>
-      actionSheet(context, file.name, [
-        if (file.id.isNotEmpty &&
-            file.allows('R') &&
-            asJson(_capabilities['files_sharing'])['api_enabled'] != false) ...[
-          SheetAction(
-            'permissions',
-            LucideIcons.users,
-            t('Gérer les accès', 'Manage access'),
-          ),
-          if (asJson(
-                asJson(_capabilities['files_sharing'])['public'],
-              )['enabled'] !=
-              false)
-            SheetAction(
-              'link',
-              LucideIcons.link,
-              t('Créer un lien de partage', 'Create sharing link'),
-            ),
-        ],
-        if (file.downloadable)
-          SheetAction(
-            'share',
-            LucideIcons.share2,
-            t('Partager vers une application', 'Share to an app'),
-          ),
-      ]);
-
-  Future<String?> _moreFileActions(CloudFile file, {required bool reader}) =>
-      actionSheet(context, file.name, [
-        if (!file.folder && file.extension == 'zip' && file.downloadable)
-          SheetAction(
-            'extract',
-            LucideIcons.archiveRestore,
-            t('Décompresser', 'Extract archive'),
-          ),
-        if (!reader && canEditText(file))
-          SheetAction(
-            'editText',
-            LucideIcons.pencil,
-            t('Modifier le texte', 'Edit text'),
-          ),
-        if (Platform.isAndroid &&
-            file.downloadable &&
-            file.allows('W') &&
-            file.etag != null)
-          SheetAction(
-            'editExternal',
-            LucideIcons.squarePen,
-            t('Modifier dans une application', 'Edit in an app'),
-          ),
-        if (!file.folder && file.allows('W') && file.etag != null)
-          SheetAction(
-            'replace',
-            LucideIcons.upload,
-            t('Importer une nouvelle version', 'Import a new version'),
-          ),
-        if (!file.folder && file.id.isNotEmpty && file.downloadable)
-          SheetAction(
-            'versions',
-            LucideIcons.history,
-            t('Historique des versions', 'Version history'),
-          ),
-        SheetAction('info', LucideIcons.info, t('Informations', 'Information')),
-      ]);
 
   Future<void> _extractArchive(AccountStorage store, CloudFile file) async {
     final destination = await _chooseDestination(

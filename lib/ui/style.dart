@@ -247,10 +247,17 @@ String amount(BuildContext context, int count, String fr, String en) {
 }
 
 class TypeIcon extends StatelessWidget {
-  const TypeIcon(this.file, {super.key, this.image, this.expand = false});
+  const TypeIcon(
+    this.file, {
+    super.key,
+    this.image,
+    this.expand = false,
+    this.size = 40,
+  });
   final CloudFile file;
   final Widget? image;
   final bool expand;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
@@ -297,12 +304,12 @@ class TypeIcon extends StatelessWidget {
     // In dark mode the pastel tiles become a tint of their own hue.
     final tint = p.dark && !file.folder;
     return Container(
-      width: expand ? double.infinity : 40,
-      height: expand ? 68 : 40,
+      width: expand ? double.infinity : size,
+      height: expand ? 68 : size,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: tint ? ink.withValues(alpha: .2) : bg,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(size > 40 ? 18 : 10),
       ),
       child: Stack(
         fit: StackFit.expand,
@@ -310,7 +317,7 @@ class TypeIcon extends StatelessWidget {
           Center(
             child: Icon(
               icon,
-              size: 21,
+              size: size > 40 ? 34 : 21,
               color: tint ? Color.lerp(ink, Colors.white, .45) : ink,
             ),
           ),
@@ -319,6 +326,26 @@ class TypeIcon extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A hairline ring drawn over a round profile picture, so a light photo keeps
+/// its outline on a light background.
+class AvatarRing extends StatelessWidget {
+  const AvatarRing({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    position: DecorationPosition.foreground,
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      border: Border.all(
+        color: Palette.of(context).ink.withValues(alpha: .16),
+        width: .75,
+      ),
+    ),
+    child: child,
+  );
 }
 
 class Panel extends StatelessWidget {
@@ -429,7 +456,7 @@ class ToolGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Transform.translate(
-      offset: const Offset(7, 0),
+      offset: const Offset(4.75, 0),
       child: SizedBox(
         height: 44,
         child: Row(
@@ -720,8 +747,9 @@ class SheetAction<T> {
 Future<T?> archeSheet<T>(
   BuildContext context,
   String title,
-  Widget Function(BuildContext) body,
-) {
+  Widget Function(BuildContext) body, {
+  Widget? header,
+}) {
   final p = Palette.of(context);
   return showModalBottomSheet<T>(
     context: context,
@@ -755,30 +783,31 @@ Future<T?> archeSheet<T>(
                   ),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 14),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -.4,
+              header ??
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -.4,
+                            ),
+                          ),
                         ),
-                      ),
+                        ArcheIconButton(
+                          icon: LucideIcons.x,
+                          tooltip: tr(context, 'Fermer', 'Close'),
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                      ],
                     ),
-                    ArcheIconButton(
-                      icon: LucideIcons.x,
-                      tooltip: tr(context, 'Fermer', 'Close'),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ],
-                ),
-              ),
+                  ),
               body(context),
             ],
           ),
@@ -796,12 +825,14 @@ class ActionRow extends StatelessWidget {
     required this.onTap,
     this.detail,
     this.danger = false,
+    this.trailing,
   });
   final IconData icon;
   final String label;
   final String? detail;
   final VoidCallback onTap;
   final bool danger;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -840,12 +871,23 @@ class ActionRow extends StatelessWidget {
                   ],
                 ),
               ),
+              ?trailing,
             ],
           ),
         ),
       ),
     );
   }
+}
+
+/// Thin rule between the groups of a long action sheet.
+class SheetDivider extends StatelessWidget {
+  const SheetDivider({super.key});
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Divider(height: 1, thickness: 1, color: Palette.of(context).line),
+  );
 }
 
 ButtonStyle sheetPrimaryStyle(BuildContext context) {

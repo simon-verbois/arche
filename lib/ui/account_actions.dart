@@ -48,36 +48,38 @@ extension _AccountActions on _HomeState {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         child: Row(
           children: [
-            CircleAvatar(
-              radius: size / 2,
-              backgroundColor: p.soft,
-              foregroundColor: p.accent,
-              // Only the active account's photo is loaded.
-              child: active && _avatar != null
-                  ? FutureBuilder<Uint8List>(
-                      future: _avatar,
-                      builder: (context, snapshot) => snapshot.hasData
-                          ? ClipOval(
-                              child: Image.memory(
-                                snapshot.data!,
-                                width: size,
-                                height: size,
-                                cacheWidth:
-                                    (size *
-                                            MediaQuery.devicePixelRatioOf(
-                                              context,
-                                            ))
-                                        .round(),
-                                fit: BoxFit.cover,
-                                // Initials stay until the photo is decoded.
-                                frameBuilder: (_, image, frame, sync) =>
-                                    frame == null && !sync ? initials : image,
-                                errorBuilder: (_, _, _) => initials,
-                              ),
-                            )
-                          : initials,
-                    )
-                  : initials,
+            AvatarRing(
+              child: CircleAvatar(
+                radius: size / 2,
+                backgroundColor: p.soft,
+                foregroundColor: p.accent,
+                // Only the active account's photo is loaded.
+                child: active && _avatar != null
+                    ? FutureBuilder<Uint8List>(
+                        future: _avatar,
+                        builder: (context, snapshot) => snapshot.hasData
+                            ? ClipOval(
+                                child: Image.memory(
+                                  snapshot.data!,
+                                  width: size,
+                                  height: size,
+                                  cacheWidth:
+                                      (size *
+                                              MediaQuery.devicePixelRatioOf(
+                                                context,
+                                              ))
+                                          .round(),
+                                  fit: BoxFit.cover,
+                                  // Initials stay until the photo is decoded.
+                                  frameBuilder: (_, image, frame, sync) =>
+                                      frame == null && !sync ? initials : image,
+                                  errorBuilder: (_, _, _) => initials,
+                                ),
+                              )
+                            : initials,
+                      )
+                    : initials,
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(

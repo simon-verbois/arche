@@ -164,7 +164,10 @@ void main() {
     );
     expect(tester.getSize(find.byType(ToolGroup)), const Size(140, 44));
     // Keep the trailing glyph aligned with the page's right visual gutter.
-    expect(tester.getTopRight(find.byIcon(LucideIcons.layoutGrid)).dx, 390 - 9);
+    expect(
+      tester.getTopRight(find.byIcon(LucideIcons.layoutGrid)).dx,
+      390 - 11.25,
+    );
     for (final container in tester.widgetList<AnimatedContainer>(
       find.descendant(
         of: find.byType(ToolGroup),

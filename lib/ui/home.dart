@@ -660,53 +660,57 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         icon: Stack(
           clipBehavior: Clip.none,
           children: [
-            CircleAvatar(
-              radius: 16,
-              backgroundColor: Palette.of(context).soft,
-              foregroundColor: Palette.of(context).accent,
-              child: FutureBuilder<Uint8List>(
-                future: _avatar,
-                builder: (context, snapshot) {
-                  if (snapshot.hasData) {
-                    return ClipOval(
-                      child: Image.memory(
-                        snapshot.data!,
-                        height: 32,
-                        width: 32,
-                        // The photo can be much larger than its 32 px slot.
-                        cacheWidth:
-                            (32 * MediaQuery.devicePixelRatioOf(context))
-                                .round(),
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) =>
-                            const Icon(LucideIcons.user, size: 18),
-                      ),
-                    );
-                  }
-                  return words.isEmpty
-                      ? const Icon(LucideIcons.user, size: 19)
-                      : Text(
-                          words
-                              .take(2)
-                              .map(
-                                (word) => word.characters.first.toUpperCase(),
-                              )
-                              .join(),
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        );
-                },
+            AvatarRing(
+              child: CircleAvatar(
+                radius: 16,
+                backgroundColor: Palette.of(context).soft,
+                foregroundColor: Palette.of(context).accent,
+                child: FutureBuilder<Uint8List>(
+                  future: _avatar,
+                  builder: (context, snapshot) {
+                    if (snapshot.hasData) {
+                      return ClipOval(
+                        child: Image.memory(
+                          snapshot.data!,
+                          height: 32,
+                          width: 32,
+                          // The photo can be much larger than its 32 px slot.
+                          cacheWidth:
+                              (32 * MediaQuery.devicePixelRatioOf(context))
+                                  .round(),
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) =>
+                              const Icon(LucideIcons.user, size: 18),
+                        ),
+                      );
+                    }
+                    return words.isEmpty
+                        ? const Icon(LucideIcons.user, size: 19)
+                        : Text(
+                            words
+                                .take(2)
+                                .map(
+                                  (word) => word.characters.first.toUpperCase(),
+                                )
+                                .join(),
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          );
+                  },
+                ),
               ),
             ),
             if (_account != null)
+              // Sits on the circle at about 50° below the horizontal, flush
+              // with its right edge so it stays aligned with the controls.
               Positioned(
-                bottom: 0,
-                right: -1,
+                bottom: -2.5,
+                right: 0,
                 child: Container(
-                  width: 9,
-                  height: 9,
+                  width: 11,
+                  height: 11,
                   decoration: BoxDecoration(
                     border: Border.all(color: p.bg, width: 2),
                     shape: BoxShape.circle,
@@ -946,6 +950,32 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     return PageHead(_title(), controls: controls);
   }
 
+  /// Preview of an image or document, when thumbnails are enabled.
+  Widget? _thumbnail(CloudFile file) {
+    final store = _store;
+    if (!file.preview ||
+        file.folder ||
+        !_online ||
+        !_prefs.enabled('thumbnails', fallback: true) ||
+        store == null) {
+      return null;
+    }
+    return FutureBuilder<Uint8List>(
+      future: _preview.get(
+        '${file.key}:${file.etag}',
+        () =>
+            store.cloud.bytes(store.cloud.previewUri(file), limit: 1024 * 1024),
+      ),
+      builder: (context, snapshot) => snapshot.hasData
+          ? Image.memory(
+              snapshot.data!,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+            )
+          : const SizedBox.shrink(),
+    );
+  }
+
   Widget _entry(
     CloudFile file, {
     required bool grid,
@@ -956,29 +986,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final store = _store;
     final p = Palette.of(context);
     final selected = _selected.contains(file.key) && !search;
-    Widget? image;
-    if (file.preview &&
-        !file.folder &&
-        _online &&
-        _prefs.enabled('thumbnails', fallback: true) &&
-        store != null) {
-      image = FutureBuilder<Uint8List>(
-        future: _preview.get(
-          '${file.key}:${file.etag}',
-          () => store.cloud.bytes(
-            store.cloud.previewUri(file),
-            limit: 1024 * 1024,
-          ),
-        ),
-        builder: (context, snapshot) => snapshot.hasData
-            ? Image.memory(
-                snapshot.data!,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => const SizedBox.shrink(),
-              )
-            : const SizedBox.shrink(),
-      );
-    }
+    final image = _thumbnail(file);
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -1051,6 +1059,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     );
     final icon = TypeIcon(file, image: image, expand: grid);
     return Material(
+      // Keyed so that ink highlights never carry over to another entry
+      // when the listing is replaced (e.g. after opening a folder).
+      key: ValueKey(file.key),
       color: p.surface,
       child: InkWell(
         onTap: open ?? () => _selection ? _toggleSelected(file) : _open(file),
@@ -1060,7 +1071,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         child: Padding(
           padding: grid
               ? const EdgeInsets.all(13)
-              : const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+              // The right inset is 2.25 px wider so the actions column sits
+              // 17.5 px from the edge, like the wordmark on the left.
+              : const EdgeInsets.fromLTRB(10, 11, 12.25, 11),
           child: grid
               ? Stack(
                   children: [
@@ -1080,7 +1093,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     if (_selection && !search)
                       Positioned(
                         top: 5,
-                        left: 5,
+                        right: 5,
                         child: SelectionCheck(selected),
                       ),
                     if (!_selection || search)
@@ -1091,13 +1104,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   constraints: const BoxConstraints(minHeight: 43),
                   child: Row(
                     children: [
-                      if (_selection && !search) ...[
-                        SelectionCheck(selected),
-                        const SizedBox(width: 12),
-                      ],
                       icon,
                       const SizedBox(width: 12),
                       Expanded(child: content),
+                      if (_selection && !search)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          child: SelectionCheck(selected),
+                        ),
                       if (!_selection || search) more,
                     ],
                   ),
@@ -1817,7 +1831,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       const Expanded(child: Wordmark()),
-                      _avatarButton(),
+                      // Centred above the toolbar's last button (the tool
+                      // group is itself shifted 4.75 px to the right); its right
+                      // edge is 17.5 px from the screen edge, like the wordmark.
+                      Transform.translate(
+                        offset: const Offset(6.75, 0),
+                        child: _avatarButton(),
+                      ),
                     ],
                   ),
                 ),
