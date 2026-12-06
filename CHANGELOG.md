@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [2026.49.19] - 2026-12-06
+
+### Changed
+
+- Remove the divider under the page header and tighten the side margins in grid view.
+- In multi-select mode, replace the row of action chips with a temporary actions button above the search and add buttons, shown once something is selected.
+- Keep the One UI bottom bar the same size on every page by reserving the space of the search and add buttons.
+- Rework the Trash: the select-all control is now a button in the app bar, and Restore and Delete sit on a single row at the bottom of the screen, only while something is selected. Deleting still asks for confirmation. The empty-trash button is gone: select all, then delete.
+
+### Fixed
+
+- Show the account's real profile photo in the accounts menu, and align the name, server and check mark properly.
+
 ## [2026.49.18] - 2026-12-06
 
 ### Added

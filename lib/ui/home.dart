@@ -741,6 +741,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       selected: tabs.indexOf(_tab),
       onSelected: (index) => unawaited(_switch(tabs[index])),
       actions: _inlineActions ? _fab(inline: true) : null,
+      // Search (48) + gap (12) + add (53): the width the files page uses.
+      actionsWidth: _inlineActions ? 113 : 0,
     );
   }
 
@@ -1145,9 +1147,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final files = _visibleFiles();
     final p = Palette.of(context);
     final readme = _readmeOf(files);
-    final hasHeader =
-        (readme != null && !_selection && _store != null) ||
-        (_selection && _selected.isNotEmpty);
+    final hasHeader = readme != null && !_selection && _store != null;
     return [
       if (readme != null && !_selection && _store != null)
         SliverToBoxAdapter(
@@ -1162,8 +1162,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             ),
           ),
         ),
-      if (_selection && _selected.isNotEmpty)
-        SliverToBoxAdapter(child: _bulkChips()),
       if (files.isEmpty && !_loading && _error == null)
         SliverToBoxAdapter(
           child: EmptyNotice(
@@ -1173,7 +1171,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ),
       if (files.isNotEmpty && _grid)
         SliverPadding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
           sliver: SliverGrid.builder(
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 2,
@@ -1215,57 +1213,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           ),
         ),
     ];
-  }
-
-  Widget _bulkChips() {
-    final p = Palette.of(context);
-    Widget chip(IconData icon, String label, String action) => Padding(
-      padding: const EdgeInsets.only(right: 7),
-      child: Material(
-        color: p.surface,
-        shape: RoundedRectangleBorder(
-          side: BorderSide(color: p.line),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => unawaited(_bulk(action)),
-          child: SizedBox(
-            height: 36,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, size: 21, color: p.ink),
-                  const SizedBox(width: 5),
-                  Text(
-                    label,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    return Padding(
-      padding: const EdgeInsets.only(top: 8, bottom: 17),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            chip(LucideIcons.download, t('Exporter', 'Export'), 'export'),
-            chip(LucideIcons.share2, t('Partager', 'Share'), 'share'),
-            chip(LucideIcons.trash2, t('Supprimer', 'Delete'), 'delete'),
-          ],
-        ),
-      ),
-    );
   }
 
   Widget _count(String label) => Padding(
@@ -1743,9 +1690,47 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       ],
     );
     if (inline) return actions;
+    final bulk = _bulkButton();
     return Padding(
       padding: const EdgeInsets.only(right: 4),
-      child: Transform.translate(offset: const Offset(0, 3), child: actions),
+      child: Transform.translate(
+        offset: const Offset(0, 3),
+        child: bulk == null
+            ? actions
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [bulk, const SizedBox(height: 12), actions],
+              ),
+      ),
+    );
+  }
+
+  /// Temporary button shown above the page actions while items are selected;
+  /// it opens the list of actions for the selection.
+  Widget? _bulkButton() {
+    if (!_selection || _selected.isEmpty || _store == null) return null;
+    final p = Palette.of(context);
+    return Tooltip(
+      message: t('Actions sur la sélection', 'Actions on selection'),
+      child: Material(
+        color: p.surface,
+        elevation: 4,
+        shadowColor: const Color(0x1517231f),
+        shape: RoundedRectangleBorder(
+          side: BorderSide(color: p.line),
+          borderRadius: BorderRadius.circular(17),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => unawaited(_bulk()),
+          child: SizedBox(
+            width: 53,
+            height: 53,
+            child: Icon(LucideIcons.ellipsis, size: 25, color: p.accent),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1818,7 +1803,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         resizeToAvoidBottomInset: false,
         extendBody: true,
         bottomNavigationBar: _nav(),
-        floatingActionButton: _inlineActions ? null : _fab(),
+        floatingActionButton: _inlineActions ? _bulkButton() : _fab(),
         body: SafeArea(
           bottom: false,
           child: Column(
@@ -1846,7 +1831,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               ),
               // Always visible, unlike the list's own borders which scroll away.
               // Left out when there is nothing to separate from the toolbar.
-              if (_hasItems())
+              if (_hasItems() && !_grid)
                 // With a README on top, the line only fades in once the page
                 // is scrolled, so it doesn't cut the README off at rest.
                 if (_folder != null &&

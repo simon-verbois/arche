@@ -37,38 +37,87 @@ extension _AccountActions on _HomeState {
         .trim()
         .split(RegExp(r'\s+'))
         .where((word) => word.isNotEmpty);
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-      leading: CircleAvatar(
-        radius: 19.5,
-        backgroundColor: Palette.of(context).soft,
-        foregroundColor: Palette.of(context).accent,
-        child: Text(
-          words
-              .take(2)
-              .map((word) => word.characters.first.toUpperCase())
-              .join(),
-          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+    const size = 39.0;
+    final initials = Text(
+      words.take(2).map((word) => word.characters.first.toUpperCase()).join(),
+      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+    );
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: size / 2,
+              backgroundColor: p.soft,
+              foregroundColor: p.accent,
+              // Only the active account's photo is loaded.
+              child: active && _avatar != null
+                  ? FutureBuilder<Uint8List>(
+                      future: _avatar,
+                      builder: (context, snapshot) => snapshot.hasData
+                          ? ClipOval(
+                              child: Image.memory(
+                                snapshot.data!,
+                                width: size,
+                                height: size,
+                                cacheWidth:
+                                    (size *
+                                            MediaQuery.devicePixelRatioOf(
+                                              context,
+                                            ))
+                                        .round(),
+                                fit: BoxFit.cover,
+                                // Initials stay until the photo is decoded.
+                                frameBuilder: (_, image, frame, sync) =>
+                                    frame == null && !sync ? initials : image,
+                                errorBuilder: (_, _, _) => initials,
+                              ),
+                            )
+                          : initials,
+                    )
+                  : initials,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      height: 1.2,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    item.server.host,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: p.muted,
+                      height: 1.2,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(
+              active ? LucideIcons.check : LucideIcons.chevronRight,
+              size: 21,
+              color: active ? p.accent : p.muted,
+            ),
+          ],
         ),
       ),
-      title: Text(
-        item.name,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-      ),
-      subtitle: Text(
-        item.server.host,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(fontSize: 11.5, color: p.muted),
-      ),
-      trailing: Icon(
-        active ? LucideIcons.check : LucideIcons.chevronRight,
-        size: 21,
-        color: active ? p.accent : p.muted,
-      ),
-      onTap: onTap,
     );
   }
 
@@ -716,11 +765,66 @@ class _TrashPageState extends State<TrashPage> {
   final selected = <String>{};
   bool busy = false;
   Space get space => widget.spaces[index];
+  List<CloudFile> loaded = const [];
   late Future<List<CloudFile>> files = _load();
 
-  Future<List<CloudFile>> _load() => widget.spaces.isEmpty
-      ? Future.value([])
-      : widget.cloud.entries(widget.cloud.trash(space));
+  Future<List<CloudFile>> _load() async {
+    loaded = const [];
+    if (widget.spaces.isEmpty) return [];
+    final items = await widget.cloud.entries(widget.cloud.trash(space));
+    loaded = items;
+    // The select-all button in the app bar depends on the loaded entries.
+    if (mounted) setState(() {});
+    return items;
+  }
+
+  void _toggleAll() => setState(() {
+    final all =
+        loaded.isNotEmpty && loaded.every((f) => selected.contains(f.key));
+    if (all) {
+      selected.clear();
+    } else {
+      selected.addAll(loaded.map((file) => file.key));
+    }
+  });
+
+  Widget _overlayButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback? onPressed,
+    required Color color,
+    required Color foreground,
+  }) => Material(
+    color: color,
+    elevation: 4,
+    shadowColor: const Color(0x1517231f),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: onPressed,
+      child: SizedBox(
+        height: 53,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 21, color: foreground),
+              const SizedBox(width: 9),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: foreground,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 
   Future<void> _apply(List<CloudFile> items, {required String mode}) async {
     String t(String fr, String en) => tr(context, fr, en);
@@ -729,37 +833,32 @@ class _TrashPageState extends State<TrashPage> {
         !await confirm(
           context,
           t('Suppression définitive', 'Delete permanently'),
-          mode == 'empty'
-              ? t('Vider cette corbeille ?', 'Empty this trash?')
-              : t(
-                  'Supprimer définitivement les éléments sélectionnés ?',
-                  'Permanently delete selected items?',
-                ),
+          t(
+            'Supprimer définitivement les éléments sélectionnés ?',
+            'Permanently delete selected items?',
+          ),
+          confirmLabel: t('Supprimer', 'Delete'),
         )) {
       return;
     }
     if (!mounted) return;
     setState(() => busy = true);
     try {
-      if (mode == 'empty') {
-        await widget.cloud.delete(widget.cloud.trash(space));
-      } else {
-        for (final file in items) {
-          if (mode == 'restore') {
-            final original = file.original;
-            if (original == null) continue;
-            final parts = original
-                .split('/')
-                .where((part) => part.isNotEmpty)
-                .toList();
-            if (parts.any((part) => part == '..' || part == '.')) continue;
-            final root = widget.cloud.url(
-              '/dav/spaces/${Uri.encodeComponent(space.id)}',
-            );
-            await widget.cloud.relocate(file.uri, childUri(root, parts));
-          } else {
-            await widget.cloud.delete(file.uri);
-          }
+      for (final file in items) {
+        if (mode == 'restore') {
+          final original = file.original;
+          if (original == null) continue;
+          final parts = original
+              .split('/')
+              .where((part) => part.isNotEmpty)
+              .toList();
+          if (parts.any((part) => part == '..' || part == '.')) continue;
+          final root = widget.cloud.url(
+            '/dav/spaces/${Uri.encodeComponent(space.id)}',
+          );
+          await widget.cloud.relocate(file.uri, childUri(root, parts));
+        } else {
+          await widget.cloud.delete(file.uri);
         }
       }
     } catch (error) {
@@ -781,139 +880,139 @@ class _TrashPageState extends State<TrashPage> {
   @override
   Widget build(BuildContext context) {
     String t(String fr, String en) => tr(context, fr, en);
+    final p = Palette.of(context);
+    final everything =
+        loaded.isNotEmpty && loaded.every((f) => selected.contains(f.key));
+    final batch = loaded.where((file) => selected.contains(file.key)).toList();
     return Scaffold(
       appBar: AppBar(
         title: Text(t('Corbeille', 'Trash')),
         actions: [
-          if (widget.spaces.isNotEmpty)
+          if (loaded.isNotEmpty)
             IconButton(
-              onPressed: busy ? null : () => _apply([], mode: 'empty'),
-              tooltip: t('Vider la corbeille', 'Empty trash'),
-              icon: const Icon(LucideIcons.trash2),
+              onPressed: busy ? null : _toggleAll,
+              tooltip: everything
+                  ? t('Tout désélectionner', 'Select none')
+                  : t('Tout sélectionner', 'Select all'),
+              isSelected: everything,
+              icon: const Icon(LucideIcons.squareCheckBig),
+              selectedIcon: Icon(LucideIcons.squareCheckBig, color: p.accent),
             ),
+          const SizedBox(width: 4),
         ],
       ),
-      body: Column(
+      body: Stack(
         children: [
-          if (widget.spaces.length > 1)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: ChipStrip(
-                [
-                  for (final entry in widget.spaces)
-                    entry.type == 'personal'
-                        ? t('Mes fichiers', 'My files')
-                        : entry.name,
-                ],
-                index,
-                (next) {
-                  if (busy || index == next) return;
-                  setState(() {
-                    index = next;
-                    selected.clear();
-                    files = _load();
-                  });
-                },
-              ),
-            ),
-          Expanded(
-            child: FutureBuilder(
-              future: files,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (snapshot.hasError) {
-                  return EmptyNotice(widget.errorText(snapshot.error!));
-                }
-                final items = snapshot.data ?? [];
-                if (items.isEmpty) {
-                  return EmptyNotice(
-                    t('Corbeille vide', 'Trash is empty'),
-                    icon: LucideIcons.trash2,
-                  );
-                }
-                final batch = items
-                    .where((file) => selected.contains(file.key))
-                    .toList();
-                return Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Wrap(
-                          spacing: 8,
-                          children: [
-                            TextButton(
-                              onPressed: busy
-                                  ? null
-                                  : () => setState(() {
-                                      if (batch.length == items.length) {
-                                        selected.clear();
-                                      } else {
-                                        selected.addAll(
-                                          items.map((file) => file.key),
-                                        );
-                                      }
-                                    }),
-                              child: Text(
-                                batch.length == items.length
-                                    ? t('Tout désélectionner', 'Select none')
-                                    : t('Tout sélectionner', 'Select all'),
-                              ),
+          Column(
+            children: [
+              if (widget.spaces.length > 1)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: ChipStrip(
+                    [
+                      for (final entry in widget.spaces)
+                        entry.type == 'personal'
+                            ? t('Mes fichiers', 'My files')
+                            : entry.name,
+                    ],
+                    index,
+                    (next) {
+                      if (busy || index == next) return;
+                      setState(() {
+                        index = next;
+                        selected.clear();
+                        files = _load();
+                      });
+                    },
+                  ),
+                ),
+              Expanded(
+                child: FutureBuilder(
+                  future: files,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState != ConnectionState.done) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    if (snapshot.hasError) {
+                      return EmptyNotice(widget.errorText(snapshot.error!));
+                    }
+                    final items = snapshot.data ?? [];
+                    if (items.isEmpty) {
+                      return EmptyNotice(
+                        t('Corbeille vide', 'Trash is empty'),
+                        icon: LucideIcons.trash2,
+                      );
+                    }
+                    return Column(
+                      children: [
+                        Expanded(
+                          child: ListView.builder(
+                            padding: EdgeInsets.only(
+                              bottom: batch.isEmpty ? 0 : 100,
                             ),
-                            if (batch.isNotEmpty) ...[
-                              TextButton(
-                                onPressed: busy
+                            itemCount: items.length,
+                            itemBuilder: (context, index) {
+                              final file = items[index];
+                              return CheckboxListTile(
+                                value: selected.contains(file.key),
+                                title: Text(file.name),
+                                secondary: TypeIcon(file),
+                                subtitle: Text(fileMeta(context, file)),
+                                onChanged: busy
                                     ? null
-                                    : () => _apply(batch, mode: 'restore'),
-                                child: Text(t('Restaurer', 'Restore')),
-                              ),
-                              TextButton(
-                                onPressed: busy
-                                    ? null
-                                    : () => _apply(batch, mode: 'delete'),
-                                child: Text(
-                                  t(
-                                    'Supprimer définitivement',
-                                    'Delete permanently',
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
+                                    : (value) => setState(() {
+                                        if (value == true) {
+                                          selected.add(file.key);
+                                        } else {
+                                          selected.remove(file.key);
+                                        }
+                                      }),
+                              );
+                            },
+                          ),
                         ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+          if (batch.isNotEmpty)
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: 16,
+              child: SafeArea(
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _overlayButton(
+                        icon: LucideIcons.undo2,
+                        label: t('Restaurer', 'Restore'),
+                        onPressed: busy
+                            ? null
+                            : () => _apply(batch, mode: 'restore'),
+                        color: p.accent,
+                        foreground: p.onAccent,
                       ),
                     ),
+                    const SizedBox(width: 12),
                     Expanded(
-                      child: ListView.builder(
-                        itemCount: items.length,
-                        itemBuilder: (context, index) {
-                          final file = items[index];
-                          return CheckboxListTile(
-                            value: selected.contains(file.key),
-                            title: Text(file.name),
-                            secondary: TypeIcon(file),
-                            subtitle: Text(fileMeta(context, file)),
-                            onChanged: busy
-                                ? null
-                                : (value) => setState(() {
-                                    if (value == true) {
-                                      selected.add(file.key);
-                                    } else {
-                                      selected.remove(file.key);
-                                    }
-                                  }),
-                          );
-                        },
+                      child: _overlayButton(
+                        icon: LucideIcons.trash2,
+                        label: t('Supprimer', 'Delete'),
+                        onPressed: busy
+                            ? null
+                            : () => _apply(batch, mode: 'delete'),
+                        color: p.surface,
+                        foreground: p.danger,
                       ),
                     ),
                   ],
-                );
-              },
+                ),
+              ),
             ),
-          ),
         ],
       ),
     );

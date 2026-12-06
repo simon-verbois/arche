@@ -18,11 +18,16 @@ class PillNavBar extends StatelessWidget {
     required this.selected,
     required this.onSelected,
     this.actions,
+    this.actionsWidth = 0,
   });
   final List<NavTab> tabs;
   final int selected;
   final ValueChanged<int> onSelected;
   final Widget? actions;
+
+  /// Space kept for the actions even when a page has none, so the bar keeps
+  /// the same size on every page.
+  final double actionsWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -63,7 +68,19 @@ class PillNavBar extends StatelessWidget {
                 ),
               ),
             ),
-            if (actions != null) ...[const SizedBox(width: 12), actions!],
+            if (actionsWidth > 0) ...[
+              const SizedBox(width: 12),
+              SizedBox(
+                width: actionsWidth,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [?actions],
+                ),
+              ),
+            ] else if (actions != null) ...[
+              const SizedBox(width: 12),
+              actions!,
+            ],
           ],
         ),
       ),
