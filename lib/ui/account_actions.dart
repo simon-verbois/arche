@@ -794,16 +794,21 @@ class _TrashPageState extends State<TrashPage> {
     required VoidCallback? onPressed,
     required Color color,
     required Color foreground,
-  }) => Material(
+  }) => GlassSurface(
     color: color,
+    opacity: color == Palette.of(context).accent ? .9 : .78,
     elevation: 4,
     shadowColor: const Color(0x1517231f),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
-    clipBehavior: Clip.antiAlias,
+    shape: RoundedRectangleBorder(
+      side: color == Palette.of(context).accent
+          ? BorderSide.none
+          : BorderSide(color: Palette.of(context).line),
+      borderRadius: BorderRadius.circular(kBarControlSize / 3),
+    ),
     child: InkWell(
       onTap: onPressed,
       child: SizedBox(
-        height: 53,
+        height: kBarControlSize,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 18),
           child: Row(
@@ -885,22 +890,7 @@ class _TrashPageState extends State<TrashPage> {
         loaded.isNotEmpty && loaded.every((f) => selected.contains(f.key));
     final batch = loaded.where((file) => selected.contains(file.key)).toList();
     return Scaffold(
-      appBar: AppBar(
-        title: Text(t('Corbeille', 'Trash')),
-        actions: [
-          if (loaded.isNotEmpty)
-            IconButton(
-              onPressed: busy ? null : _toggleAll,
-              tooltip: everything
-                  ? t('Tout désélectionner', 'Select none')
-                  : t('Tout sélectionner', 'Select all'),
-              isSelected: everything,
-              icon: const Icon(LucideIcons.squareCheckBig),
-              selectedIcon: Icon(LucideIcons.squareCheckBig, color: p.accent),
-            ),
-          const SizedBox(width: 4),
-        ],
-      ),
+      appBar: AppBar(title: Text(t('Corbeille', 'Trash'))),
       body: Stack(
         children: [
           Column(
@@ -947,9 +937,7 @@ class _TrashPageState extends State<TrashPage> {
                       children: [
                         Expanded(
                           child: ListView.builder(
-                            padding: EdgeInsets.only(
-                              bottom: batch.isEmpty ? 0 : 100,
-                            ),
+                            padding: const EdgeInsets.only(bottom: 100),
                             itemCount: items.length,
                             itemBuilder: (context, index) {
                               final file = items[index];
@@ -978,7 +966,7 @@ class _TrashPageState extends State<TrashPage> {
               ),
             ],
           ),
-          if (batch.isNotEmpty)
+          if (loaded.isNotEmpty)
             Positioned(
               left: 16,
               right: 16,
@@ -986,27 +974,55 @@ class _TrashPageState extends State<TrashPage> {
               child: SafeArea(
                 child: Row(
                   children: [
-                    Expanded(
-                      child: _overlayButton(
-                        icon: LucideIcons.undo2,
-                        label: t('Restaurer', 'Restore'),
-                        onPressed: busy
-                            ? null
-                            : () => _apply(batch, mode: 'restore'),
-                        color: p.accent,
-                        foreground: p.onAccent,
+                    if (batch.isNotEmpty) ...[
+                      Expanded(
+                        child: _overlayButton(
+                          icon: LucideIcons.undo2,
+                          label: t('Restaurer', 'Restore'),
+                          onPressed: busy
+                              ? null
+                              : () => _apply(batch, mode: 'restore'),
+                          color: p.accent,
+                          foreground: p.onAccent,
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _overlayButton(
+                          icon: LucideIcons.trash2,
+                          label: t('Supprimer', 'Delete'),
+                          onPressed: busy
+                              ? null
+                              : () => _apply(batch, mode: 'delete'),
+                          color: p.surface,
+                          foreground: p.danger,
+                        ),
+                      ),
+                    ] else
+                      const Spacer(),
                     const SizedBox(width: 12),
-                    Expanded(
-                      child: _overlayButton(
-                        icon: LucideIcons.trash2,
-                        label: t('Supprimer', 'Delete'),
-                        onPressed: busy
-                            ? null
-                            : () => _apply(batch, mode: 'delete'),
+                    Tooltip(
+                      message: everything
+                          ? t('Tout désélectionner', 'Select none')
+                          : t('Tout sélectionner', 'Select all'),
+                      child: GlassSurface(
                         color: p.surface,
-                        foreground: p.danger,
+                        elevation: 4,
+                        shadowColor: const Color(0x1517231f),
+                        shape: CircleBorder(side: BorderSide(color: p.line)),
+                        child: InkWell(
+                          onTap: busy ? null : _toggleAll,
+                          customBorder: const CircleBorder(),
+                          child: SizedBox(
+                            width: kBarControlSize,
+                            height: kBarControlSize,
+                            child: Icon(
+                              LucideIcons.squareCheckBig,
+                              size: 22,
+                              color: everything ? p.accent : p.muted,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ],

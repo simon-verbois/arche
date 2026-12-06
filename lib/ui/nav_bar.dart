@@ -1,6 +1,51 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 
 import 'style.dart';
+
+/// Height shared by the navigation pill and the round/square action buttons
+/// next to it, so everything in the bar lines up.
+const double kBarControlSize = 48;
+
+/// Frosted surface used by the bar and its buttons: a translucent fill over a
+/// light blur of the content scrolling underneath. The child may use ink
+/// effects (InkWell) as usual.
+class GlassSurface extends StatelessWidget {
+  const GlassSurface({
+    super.key,
+    required this.color,
+    required this.shape,
+    required this.child,
+    this.opacity = .78,
+    this.elevation = 3,
+    this.shadowColor = const Color(0x2217231f),
+  });
+  final Color color;
+  final ShapeBorder shape;
+  final Widget child;
+  final double opacity;
+  final double elevation;
+  final Color shadowColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      elevation: elevation,
+      shadowColor: shadowColor,
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+        child: ColoredBox(
+          color: color.withValues(alpha: opacity),
+          child: Material(type: MaterialType.transparency, child: child),
+        ),
+      ),
+    );
+  }
+}
 
 class NavTab {
   const NavTab(this.icon, this.label);
@@ -42,15 +87,13 @@ class PillNavBar extends StatelessWidget {
         child: Row(
           children: [
             Expanded(
-              child: Material(
+              child: GlassSurface(
                 color: p.surface,
-                elevation: 3,
-                shadowColor: const Color(0x2217231f),
                 shape: StadiumBorder(side: BorderSide(color: p.line)),
                 child: SizedBox(
-                  height: 64,
+                  height: kBarControlSize,
                   child: Padding(
-                    padding: const EdgeInsets.all(6),
+                    padding: const EdgeInsets.all(4),
                     child: Row(
                       children: [
                         for (var i = 0; i < tabs.length; i++)

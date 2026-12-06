@@ -741,8 +741,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       selected: tabs.indexOf(_tab),
       onSelected: (index) => unawaited(_switch(tabs[index])),
       actions: _inlineActions ? _fab(inline: true) : null,
-      // Search (48) + gap (12) + add (53): the width the files page uses.
-      actionsWidth: _inlineActions ? 113 : 0,
+      // Search + gap (12) + add: the width the files page uses.
+      actionsWidth: _inlineActions ? kBarControlSize * 2 + 12 : 0,
     );
   }
 
@@ -1647,18 +1647,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       children: [
         Tooltip(
           message: t('Rechercher', 'Search'),
-          child: Material(
+          child: GlassSurface(
             color: p.surface,
             elevation: 2,
             shadowColor: const Color(0x1817231f),
             shape: CircleBorder(side: BorderSide(color: p.line)),
-            clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: _search,
               customBorder: const CircleBorder(),
               child: SizedBox(
-                width: 48,
-                height: 48,
+                width: kBarControlSize,
+                height: kBarControlSize,
                 child: Icon(LucideIcons.search, size: 22, color: p.accent),
               ),
             ),
@@ -1668,20 +1667,20 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           const SizedBox(width: 12),
           Tooltip(
             message: t('Ajouter', 'Add'),
-            child: Material(
+            child: GlassSurface(
               color: p.accent,
+              opacity: .9,
               elevation: 4,
               shadowColor: const Color(0x1517231f),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(17),
+                borderRadius: BorderRadius.circular(kBarControlSize / 3),
               ),
-              clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: _add,
                 child: SizedBox(
-                  width: 53,
-                  height: 53,
-                  child: Icon(LucideIcons.plus, size: 25, color: p.onAccent),
+                  width: kBarControlSize,
+                  height: kBarControlSize,
+                  child: Icon(LucideIcons.plus, size: 23, color: p.onAccent),
                 ),
               ),
             ),
@@ -1713,21 +1712,20 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final p = Palette.of(context);
     return Tooltip(
       message: t('Actions sur la sélection', 'Actions on selection'),
-      child: Material(
+      child: GlassSurface(
         color: p.surface,
         elevation: 4,
         shadowColor: const Color(0x1517231f),
         shape: RoundedRectangleBorder(
           side: BorderSide(color: p.line),
-          borderRadius: BorderRadius.circular(17),
+          borderRadius: BorderRadius.circular(kBarControlSize / 3),
         ),
-        clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () => unawaited(_bulk()),
           child: SizedBox(
-            width: 53,
-            height: 53,
-            child: Icon(LucideIcons.ellipsis, size: 25, color: p.accent),
+            width: kBarControlSize,
+            height: kBarControlSize,
+            child: Icon(LucideIcons.ellipsis, size: 23, color: p.accent),
           ),
         ),
       ),
@@ -1738,17 +1736,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (_store?.transfers.any((item) => item.finished) != true) return null;
     final button = Tooltip(
       message: t('Effacer les tâches terminées', 'Clear completed tasks'),
-      child: Material(
+      child: GlassSurface(
         color: Palette.of(context).accent,
+        opacity: .9,
         elevation: 4,
         shadowColor: const Color(0x1517231f),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
-        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(kBarControlSize / 3),
+        ),
         child: InkWell(
           onTap: () => _guard(() => _store!.clearCompleted()),
           child: SizedBox(
-            width: 53,
-            height: 53,
+            width: kBarControlSize,
+            height: kBarControlSize,
             child: Icon(
               LucideIcons.trash2,
               size: 23,

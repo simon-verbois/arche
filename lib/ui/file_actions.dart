@@ -833,6 +833,10 @@ class _SearchOverlayState extends State<_SearchOverlay>
     with WidgetsBindingObserver {
   final _query = TextEditingController();
   bool _keyboardSeen = false;
+  // Set when the search is validated with the keyboard's action key: the
+  // keyboard then hides to show the results, which must not close the panel.
+  bool _submitted = false;
+  final _focus = FocusNode();
   Timer? _timer;
   CancelToken? _cancel;
   List<CloudFile> _results = [];
@@ -845,6 +849,11 @@ class _SearchOverlayState extends State<_SearchOverlay>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Tapping the field again reopens the keyboard; closing it then closes
+    // the search as usual.
+    _focus.addListener(() {
+      if (_focus.hasFocus) _submitted = false;
+    });
   }
 
   // Android's back button first hides the keyboard without telling Flutter, so
@@ -857,6 +866,7 @@ class _SearchOverlayState extends State<_SearchOverlay>
       _keyboardSeen = true;
     } else if (_keyboardSeen) {
       _keyboardSeen = false;
+      if (_submitted) return;
       final route = ModalRoute.of(context);
       if (route != null && route.isCurrent) Navigator.of(context).pop();
     }
@@ -868,6 +878,7 @@ class _SearchOverlayState extends State<_SearchOverlay>
     _timer?.cancel();
     _cancel?.cancel();
     _query.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -885,6 +896,14 @@ class _SearchOverlayState extends State<_SearchOverlay>
     });
     if (!_pending) return;
     _timer = Timer(const Duration(milliseconds: 260), _load);
+  }
+
+  void _submit(String _) {
+    _submitted = true;
+    if (_timer?.isActive == true) {
+      _timer!.cancel();
+      unawaited(_load());
+    }
   }
 
   Future<void> _load() async {
@@ -938,7 +957,10 @@ class _SearchOverlayState extends State<_SearchOverlay>
             10,
             16,
             10,
-            MediaQuery.viewInsetsOf(context).bottom + 110,
+            // Right above the keyboard when it is open, above the bar otherwise.
+            MediaQuery.viewInsetsOf(context).bottom > 0
+                ? MediaQuery.viewInsetsOf(context).bottom + 12
+                : 110,
           ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 440),
@@ -983,8 +1005,10 @@ class _SearchOverlayState extends State<_SearchOverlay>
                                   Expanded(
                                     child: TextField(
                                       controller: _query,
+                                      focusNode: _focus,
                                       autofocus: true,
                                       onChanged: _schedule,
+                                      onSubmitted: _submit,
                                       textInputAction: TextInputAction.search,
                                       decoration: InputDecoration(
                                         hintText: tr(
@@ -1026,10 +1050,9 @@ class _SearchOverlayState extends State<_SearchOverlay>
                     Flexible(
                       fit: FlexFit.loose,
                       child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxHeight: (MediaQuery.sizeOf(context).height * .7)
-                              .clamp(0.0, 620.0),
-                        ),
+                        // Grows with the results up to the space left above the
+                        // keyboard (the padding around the panel bounds it).
+                        constraints: const BoxConstraints(maxHeight: 900),
                         child: _resultsView(context, hasQuery),
                       ),
                     ),

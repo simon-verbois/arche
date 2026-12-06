@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [2026.49.20] - 2026-12-06
+
+### Changed
+
+- Give the One UI navigation pill, the search and add buttons, and the selection and clear-tasks buttons the same 48 dp size, with a light translucent, blurred glass background.
+- Trash: the select-all control is now a floating button at the bottom right, next to Restore and Delete.
+- Search: the panel grows with its results up to the space left above the keyboard, and validating with the keyboard's search key keeps the results open (the keyboard just hides).
+
 ## [2026.49.19] - 2026-12-06
 
 ### Changed
