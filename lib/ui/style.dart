@@ -751,70 +751,144 @@ Future<T?> archeSheet<T>(
   Widget? header,
 }) {
   final p = Palette.of(context);
+  // Flutter removes the top padding inside a sheet that ignores the safe area,
+  // so the status bar height is read here.
+  final statusBar = MediaQuery.viewPaddingOf(context).top;
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
-    useSafeArea: true,
-    backgroundColor: p.surface,
+    // The sheet may reach the very top of the screen; the handle keeps clear of
+    // the status bar by itself (see _SheetFrame).
+    useSafeArea: false,
+    // The surface (color, shadow, rounded top) is drawn by _SheetFrame, which
+    // squares the corners once the sheet fills the screen.
+    backgroundColor: Colors.transparent,
     barrierColor: const Color(0x99000000),
-    elevation: 12,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
-    builder: (context) => SafeArea(
-      top: false,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * .89,
-        ),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 10, 20, 22),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Center(
-                child: Container(
-                  width: 35,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 15),
-                  decoration: BoxDecoration(
-                    color: p.line,
-                    borderRadius: BorderRadius.circular(5),
-                  ),
+    elevation: 0,
+    builder: (context) => _SheetFrame(
+      surface: p.surface,
+      line: p.line,
+      statusBar: statusBar,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          header ??
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -.4,
+                        ),
+                      ),
+                    ),
+                    ArcheIconButton(
+                      icon: LucideIcons.x,
+                      tooltip: tr(context, 'Fermer', 'Close'),
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ],
                 ),
               ),
-              header ??
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 14),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 19,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -.4,
-                            ),
-                          ),
-                        ),
-                        ArcheIconButton(
-                          icon: LucideIcons.x,
-                          tooltip: tr(context, 'Fermer', 'Close'),
-                          onPressed: () => Navigator.pop(context),
-                        ),
-                      ],
-                    ),
-                  ),
-              body(context),
-            ],
-          ),
-        ),
+          body(context),
+        ],
       ),
     ),
   );
+}
+
+/// The sheet grows with its content up to the full screen height, and only then
+/// scrolls. The handle stays outside the scrolling part so it never moves and
+/// can always be dragged down to close the sheet. Once the sheet reaches the
+/// top of the screen the handle is moved below the status bar.
+class _SheetFrame extends StatefulWidget {
+  const _SheetFrame({
+    required this.surface,
+    required this.line,
+    required this.statusBar,
+    required this.child,
+  });
+  final Color surface, line;
+  final double statusBar;
+  final Widget child;
+  @override
+  State<_SheetFrame> createState() => _SheetFrameState();
+}
+
+class _SheetFrameState extends State<_SheetFrame> {
+  static const _handle = 10.0 + 4 + 15, _bottom = 22.0;
+  final _content = GlobalKey();
+  bool _full = false;
+
+  void _measure() {
+    if (!mounted) return;
+    final box = _content.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final media = MediaQuery.of(context);
+    final total =
+        box.size.height +
+        _bottom +
+        _handle +
+        media.viewPadding.bottom +
+        widget.statusBar;
+    final full = total >= media.size.height;
+    if (full != _full) setState(() => _full = full);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+    final inner = SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 35,
+            height: 4,
+            margin: EdgeInsets.only(
+              top: 10 + (_full ? widget.statusBar : 0),
+              bottom: 15,
+            ),
+            decoration: BoxDecoration(
+              color: widget.line,
+              borderRadius: BorderRadius.circular(5),
+            ),
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, _bottom),
+              child: KeyedSubtree(key: _content, child: widget.child),
+            ),
+          ),
+        ],
+      ),
+    );
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: _full ? 0 : 24),
+      duration: const Duration(milliseconds: 150),
+      builder: (context, radius, child) => Material(
+        color: widget.surface,
+        elevation: 12,
+        // Same as Flutter's own bottom sheet surface: no shadow, no tint.
+        shadowColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(radius)),
+        ),
+        child: child,
+      ),
+      child: inner,
+    );
+  }
 }
 
 class ActionRow extends StatelessWidget {

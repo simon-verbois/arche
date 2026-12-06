@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:collection/collection.dart' show compareNatural;
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show SynchronousFuture, listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_appauth/flutter_appauth.dart';
@@ -69,6 +70,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Space? _space;
   bool _transferService = false;
   bool _loading = false, _online = false, _selection = false;
+  // Path key of the folder shown from the disk cache while the server is still
+  // being asked: it can be used right away.
+  String? _cachedKey;
   bool _sharesHaveItems = false;
   int _revision = 0, _favoriteFilter = 0, _shareFilter = 0, _transferFilter = 0;
   int _transferLimit = 50;
@@ -287,6 +291,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       _selection = false;
       _error = null;
       _online = false;
+      _cachedKey = null;
       _loading = account != null;
     });
     _scheduleRecovery();
@@ -296,6 +301,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       if (!mounted || revision != _revision) return;
       _store = store;
       unawaited(store.syncEdits().catchError((Object _) {}));
+      unawaited(_loadAvatar(store));
       unawaited(
         Future.wait([store.cloud.capabilities(), store.cloud.userPermissions()])
             .then((values) {
@@ -314,6 +320,24 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           final personal = _personal;
           if (personal != null) _stack.add((personal.root, ''));
         });
+        // Show the last known content right away; the server refreshes it below.
+        final folder = _folder;
+        if (folder != null) {
+          final listing = await store
+              .cached(folder)
+              .then<FolderListing?>(
+                (value) => value,
+                onError: (Object _) => null,
+              );
+          if (!mounted || revision != _revision) return;
+          if (listing != null) {
+            setState(() {
+              _listing = listing;
+              _files = listing.files;
+              _cachedKey = OpenCloud.pathKey(folder);
+            });
+          }
+        }
       }
       final spaces = await store.cloud.spaces();
       if (!mounted || revision != _revision) return;
@@ -325,11 +349,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         _stack.clear();
         final personal = _personal;
         if (personal != null) _stack.add((personal.root, ''));
-        _avatar = store.cloud.bytes(
-          store.cloud.url('/graph/v1.0/me/photo/\$value'),
-          limit: 1024 * 1024,
-        );
-        unawaited(_avatar!.then<void>((_) {}, onError: (Object _) {}));
       });
       if (_folder == null) throw StateError('OpenCloud drive');
       await _loadFolder();
@@ -346,16 +365,51 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
   }
 
+  /// Shows the stored profile photo at once, then refreshes it from the server.
+  Future<void> _loadAvatar(AccountStorage store) async {
+    bool current() => mounted && identical(store, _store);
+    Uint8List? shown;
+    try {
+      shown = await store.cachedAvatar();
+    } catch (_) {}
+    if (!current()) return;
+    if (shown != null) {
+      setState(() {
+        _avatar = SynchronousFuture(shown!);
+      });
+    }
+    try {
+      final fresh = await store.cloud.bytes(
+        store.cloud.url('/graph/v1.0/me/photo/\$value'),
+        limit: 1024 * 1024,
+      );
+      if (!current() || listEquals(shown, fresh)) return;
+      setState(() {
+        _avatar = SynchronousFuture(fresh);
+      });
+      await store.rememberAvatar(fresh);
+    } on DioException catch (error) {
+      // No photo any more: forget the stored one. Other failures keep it.
+      if (error.response?.statusCode == 404 && current()) {
+        setState(() => _avatar = null);
+        await store.rememberAvatar(null).catchError((Object _) {});
+      }
+    } catch (_) {}
+  }
+
   Future<void> _loadFolder({bool refresh = false}) async {
     final store = _store;
     final folder = _folder;
     if (store == null || folder == null) return;
     final revision = ++_revision;
+    // Keep the cached view usable only for the folder it was loaded for.
+    final keep = _cachedKey == OpenCloud.pathKey(folder);
     setState(() {
       _loading = true;
+      if (!keep) _cachedKey = null;
       _error = null;
     });
-    if (!refresh && _scroll.hasClients) _scroll.jumpTo(0);
+    if (!refresh && !keep && _scroll.hasClients) _scroll.jumpTo(0);
     try {
       final listing = await store.list(folder);
       if (!mounted || revision != _revision) return;
@@ -363,6 +417,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         _listing = listing;
         _files = listing.files;
         _online = true;
+        _cachedKey = null;
       });
       unawaited(store.syncOffline(listing.files).catchError((Object _) {}));
     } catch (error) {
@@ -371,6 +426,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       setState(() {
         _listing = cached;
         _files = cached?.files ?? [];
+        _cachedKey = null;
         final status = error is DioException
             ? error.response?.statusCode
             : null;
@@ -955,7 +1011,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final store = _store;
     if (!file.preview ||
         file.folder ||
-        !_online ||
         !_prefs.enabled('thumbnails', fallback: true) ||
         store == null) {
       return null;
@@ -963,8 +1018,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     return FutureBuilder<Uint8List>(
       future: _preview.get(
         '${file.key}:${file.etag}',
-        () =>
-            store.cloud.bytes(store.cloud.previewUri(file), limit: 1024 * 1024),
+        () => store.loadImage(
+          '${file.key}:${file.etag}',
+          () => store.cloud.bytes(
+            store.cloud.previewUri(file),
+            limit: 1024 * 1024,
+          ),
+          network: _online,
+        ),
       ),
       builder: (context, snapshot) => snapshot.hasData
           ? Image.memory(
@@ -1252,18 +1313,21 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       ),
     );
     final image = space.illustration;
-    final cloud = _cloud;
-    if (image == null || cloud == null || !cloud.trusted(image) || !_online) {
-      return icon;
-    }
+    final store = _store;
+    final cloud = store?.cloud;
+    if (image == null || store == null || !cloud!.trusted(image)) return icon;
     return FutureBuilder<Uint8List>(
       future: _preview.get(
         'space:${space.id}:$image',
-        () => cloud.bytes(
-          image.replace(
-            queryParameters: {'preview': '1', 'x': '128', 'y': '128'},
+        () => store.loadImage(
+          'space:${space.id}:$image',
+          () => cloud.bytes(
+            image.replace(
+              queryParameters: {'preview': '1', 'x': '128', 'y': '128'},
+            ),
+            limit: 1024 * 1024,
           ),
-          limit: 1024 * 1024,
+          network: _online,
         ),
       ),
       builder: (context, snapshot) => snapshot.hasData
@@ -1554,7 +1618,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ? _transfers
         : const <TransferBatch>[];
     return IgnorePointer(
-      ignoring: _loading,
+      ignoring: _loading && _cachedKey == null,
       child: RefreshIndicator(
         onRefresh: () async {
           if (_folder != null) {

@@ -397,6 +397,88 @@ class AccountStorage extends ChangeNotifier {
     return listing;
   }
 
+  // Small images (thumbnails, space illustrations, profile photo) are kept on
+  // disk so they show up at launch without waiting for the network. Keys carry
+  // the etag, so an entry never goes stale; the folder is size-bounded.
+  static const _imageBudget = 96 * 1024 * 1024;
+  int _imageWrites = 0;
+  Directory get _imageDirectory => Directory('${directory.path}/thumbs');
+  File get _avatarFile => _file('avatar');
+
+  Future<Uint8List?> _readImage(File file) async {
+    try {
+      final bytes = await file.readAsBytes();
+      unawaited(file.setLastModified(DateTime.now()).catchError((Object _) {}));
+      return bytes;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  Future<void> _writeImage(File file, Uint8List bytes) async {
+    await file.parent.create(recursive: true);
+    final stage = File(
+      '${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp',
+    );
+    await stage.writeAsBytes(bytes, flush: true);
+    await stage.rename(file.path);
+  }
+
+  /// The image stored under [key], else [fetch]ed and stored. When [network]
+  /// is false only the disk is consulted, so nothing is requested while offline.
+  Future<Uint8List> loadImage(
+    String key,
+    Future<Uint8List> Function() fetch, {
+    bool network = true,
+  }) async {
+    final file = File('${_imageDirectory.path}/${digest(key)}');
+    final stored = await _readImage(file);
+    if (stored != null) return stored;
+    if (!network) throw StateError('Offline');
+    final bytes = await fetch();
+    if (!_closed) {
+      unawaited(
+        _writeImage(file, bytes)
+            .then((_) => ++_imageWrites % 50 == 0 ? _pruneImages() : null)
+            .catchError((Object _) {}),
+      );
+    }
+    return bytes;
+  }
+
+  Future<void> _pruneImages() async {
+    final dir = _imageDirectory;
+    if (!await dir.exists()) return;
+    final entries = <(File, int, DateTime)>[];
+    var total = 0;
+    await for (final item in dir.list(followLinks: false)) {
+      if (item is! File) continue;
+      final stat = await item.stat();
+      total += stat.size;
+      entries.add((item, stat.size, stat.modified));
+    }
+    entries.sort((a, b) => a.$3.compareTo(b.$3));
+    for (final (file, size, _) in entries) {
+      if (total <= _imageBudget) break;
+      try {
+        await file.delete();
+      } on FileSystemException {
+        continue;
+      }
+      total -= size;
+    }
+  }
+
+  Future<Uint8List?> cachedAvatar() => _readImage(_avatarFile);
+
+  Future<void> rememberAvatar(Uint8List? bytes) async {
+    if (bytes == null) {
+      if (await _avatarFile.exists()) await _avatarFile.delete();
+    } else {
+      await _writeImage(_avatarFile, bytes);
+    }
+  }
+
   bool isFavorite(CloudFile file) =>
       _favoriteChanges[file.key] ??
       (file.favorite || favorites.containsKey(file.key));
@@ -1072,20 +1154,25 @@ class AccountStorage extends ChangeNotifier {
   }
 
   Future<int> size({bool pinned = false}) async {
-    final target = Directory(
-      '${directory.path}/${pinned ? 'offline' : 'view'}',
-    );
-    if (!await target.exists()) return 0;
     var total = 0;
-    await for (final item in target.list(recursive: true, followLinks: false)) {
-      if (item is File) total += await item.length();
+    for (final name in pinned ? ['offline'] : ['view', 'thumbs']) {
+      final target = Directory('${directory.path}/$name');
+      if (!await target.exists()) continue;
+      await for (final item in target.list(
+        recursive: true,
+        followLinks: false,
+      )) {
+        if (item is File) total += await item.length();
+      }
     }
     return total;
   }
 
   Future<void> clearCache() async {
-    final target = Directory('${directory.path}/view');
-    if (await target.exists()) await target.delete(recursive: true);
+    for (final name in ['view', 'thumbs']) {
+      final target = Directory('${directory.path}/$name');
+      if (await target.exists()) await target.delete(recursive: true);
+    }
   }
 
   void _kick() {

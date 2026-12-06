@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [2026.49.22] - 2026-12-06
+
+### Changed
+
+- Faster start: the last known folder content, the profile picture, thumbnails and space illustrations are now shown immediately from a disk cache while the server is asked in the background, instead of appearing after two network round trips. The cache keys carry the file's etag, so a thumbnail never goes stale, and it is bounded to 96 MB (cleared with Settings → Cache).
+- Bottom drawers: the handle stays fixed at the top while the content scrolls, the drawer grows with its content up to the full screen height before it scrolls, and it can be dragged down to close. It can now reach the very top of the screen (the handle stays below the status bar) and its top corners become square when it does.
+- PDF reader: pages are now rendered at the size of the screen instead of 200 dpi. On a 50-page document of full-resolution photos a page took 29 MB (and reserved ~90 MB while rendering, out of a 100 MB budget, so pages were rendered one at a time and evicted at once); it now takes 7 MB, and the cache holds about 20 pages, so scrolling back no longer re-renders them, the page position is saved once scrolling pauses, and scrolling no longer rebuilds the viewer.
+
 ## [2026.49.21] - 2026-12-06
 
 ### Changed

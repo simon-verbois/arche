@@ -1290,8 +1290,65 @@ class _PdfReaderState extends State<_PdfReader> {
       : 1;
   int _total = 0;
   bool _searching = false;
+  Timer? _saveTimer;
+
+  // Built once: a new params object on every rebuild makes the viewer compare
+  // and re-apply them while the user is scrolling.
+  late final _params = PdfViewerParams(
+    backgroundColor: const Color(0xffe9edeb),
+    underflowAnchor: PdfPageAnchor.center,
+    textSelectionParams: const PdfTextSelectionParams(),
+    pagePaintCallbacks: [_search.pageTextMatchPaintCallback],
+    // Cheaper on memory with no measurable cost in render time.
+    limitRenderingCache: true,
+    // About 20 screen-sized pages (7 MB each) instead of 14: long documents
+    // full of photos keep the pages just scrolled past.
+    maxImageBytesCachedOnMemory: 160 * 1024 * 1024,
+    getPageRenderingScale: _renderingScale,
+    onViewerReady: (document, controller) {
+      if (mounted) setState(() => _total = document.pages.length);
+    },
+    onPageChanged: (page) {
+      if (page == null || page == _page) return;
+      // Nothing on screen shows the page number: no rebuild while scrolling.
+      _page = page;
+      if (widget.remember) {
+        _saveTimer?.cancel();
+        _saveTimer = Timer(const Duration(milliseconds: 800), _savePage);
+      }
+    },
+  );
+
+  /// pdfrx renders every page at 200 dpi (2.8×) in one pass, far beyond what a
+  /// phone shows: on a page full of images that is ~2× the pixels to decode,
+  /// convert and keep, and the memory budget then holds half as many pages, so
+  /// scrolling back re-renders them. Fit the page to the screen instead; zoomed
+  /// views still get a sharp render of the visible part.
+  double _renderingScale(
+    BuildContext context,
+    PdfPage page,
+    PdfViewerController controller,
+    double estimatedScale,
+  ) {
+    final media = MediaQuery.of(context);
+    final fit = media.size.width * media.devicePixelRatio / page.width;
+    final scale = math.min(estimatedScale, math.max(fit * 1.1, 1.0));
+    // pdfrx's own guard for pages that are huge in points.
+    final longest = math.max(page.width, page.height) * scale;
+    return longest > 2000 ? scale * 2000 / longest : scale;
+  }
+
+  void _savePage() {
+    if (!widget.remember) return;
+    unawaited(widget.preferences.store.setString(widget.positionKey, '$_page'));
+  }
+
   @override
   void dispose() {
+    if (_saveTimer?.isActive ?? false) {
+      _saveTimer!.cancel();
+      _savePage();
+    }
     _search.dispose();
     super.dispose();
   }
@@ -1371,27 +1428,7 @@ class _PdfReaderState extends State<_PdfReader> {
           widget.file.path,
           controller: _controller,
           initialPageNumber: _page,
-          params: PdfViewerParams(
-            backgroundColor: const Color(0xffe9edeb),
-            underflowAnchor: PdfPageAnchor.center,
-            textSelectionParams: const PdfTextSelectionParams(),
-            pagePaintCallbacks: [_search.pageTextMatchPaintCallback],
-            onViewerReady: (document, controller) {
-              if (mounted) setState(() => _total = document.pages.length);
-            },
-            onPageChanged: (page) {
-              if (page == null || !mounted || page == _page) return;
-              setState(() => _page = page);
-              if (widget.remember) {
-                unawaited(
-                  widget.preferences.store.setString(
-                    widget.positionKey,
-                    '$page',
-                  ),
-                );
-              }
-            },
-          ),
+          params: _params,
         ),
       ),
     ],
