@@ -17,11 +17,15 @@ class GlassSurface extends StatelessWidget {
     required this.color,
     required this.shape,
     required this.child,
+    this.gradient,
     this.opacity = .78,
-    this.elevation = 3,
-    this.shadowColor = const Color(0x2217231f),
+    this.elevation = 0,
+    this.shadowColor = const Color(0x1017231f),
   });
   final Color color;
+
+  /// Replaces the flat fill (used for the main actions).
+  final Gradient? gradient;
   final ShapeBorder shape;
   final Widget child;
   final double opacity;
@@ -38,8 +42,11 @@ class GlassSurface extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: BackdropFilter(
         filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-        child: ColoredBox(
-          color: color.withValues(alpha: opacity),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: gradient == null ? color.withValues(alpha: opacity) : null,
+            gradient: gradient,
+          ),
           child: Material(type: MaterialType.transparency, child: child),
         ),
       ),
@@ -88,12 +95,18 @@ class PillNavBar extends StatelessWidget {
           children: [
             Expanded(
               child: GlassSurface(
-                color: p.surface,
+                color: p.bg,
+                opacity: .45,
                 shape: StadiumBorder(side: BorderSide(color: p.line)),
                 child: SizedBox(
                   height: kBarControlSize,
                   child: Padding(
-                    padding: const EdgeInsets.all(4),
+                    // Tabs add 2 on each side: 2 + 2 here = 4, the same gap
+                    // as above and below the selected pill.
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 2,
+                      vertical: 4,
+                    ),
                     child: Row(
                       children: [
                         for (var i = 0; i < tabs.length; i++)

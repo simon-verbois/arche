@@ -13,6 +13,7 @@ import 'cloud/session.dart';
 import 'cloud/recovery.dart';
 import 'platform.dart';
 import 'ui/home.dart';
+import 'ui/updates.dart';
 import 'ui/localizations.dart';
 import 'ui/preferences.dart';
 import 'ui/style.dart';
@@ -65,9 +66,12 @@ Future<void> main() async {
 }
 
 class Arche extends StatefulWidget {
-  const Arche(this.preferences, this.sessions, {super.key});
+  const Arche(this.preferences, this.sessions, {super.key, this.updates});
   final Preferences preferences;
   final Sessions sessions;
+
+  /// Update checker; the app builds its own unless a test provides one.
+  final UpdateController? updates;
   @override
   State<Arche> createState() => _ArcheState();
 }
@@ -163,7 +167,11 @@ class _ArcheState extends State<Arche> with WidgetsBindingObserver {
         locale: widget.preferences.locale,
         supportedLocales: appLocales,
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: Home(widget.sessions, widget.preferences),
+        home: Home(
+          widget.sessions,
+          widget.preferences,
+          updates: widget.updates,
+        ),
         builder: (context, child) {
           final theme = Theme.of(context);
           return AnnotatedRegion<SystemUiOverlayStyle>(

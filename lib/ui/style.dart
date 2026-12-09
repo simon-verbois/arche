@@ -23,9 +23,19 @@ class Palette {
   Color get ink => dark ? const Color(0xffeaf3ff) : const Color(0xff0e1d33);
   Color get muted => dark ? const Color(0xff9db3d1) : const Color(0xff5a6b84);
   Color get line => dark ? const Color(0xff24406a) : const Color(0xffdde6f3);
-  Color get accent => dark ? const Color(0xff22c1e8) : const Color(0xff1769e0);
+  // Logo colors: cyan, green and navy. Dark theme text and icons use the logo
+  // cyan as is; on white it is darkened until it reads (5:1).
+  Color get accent => dark ? const Color(0xff22c1e8) : const Color(0xff0a7a93);
   Color get onAccent => dark ? const Color(0xff04101f) : Colors.white;
-  Color get soft => dark ? const Color(0xff17406b) : const Color(0xffdceaff);
+  Color get soft => dark ? const Color(0xff17406b) : const Color(0xffd7f1f7);
+
+  /// The logo gradient, for the main actions, with the logo's navy on top.
+  LinearGradient get brandGradient => const LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [Color(0xff22c1e8), Color(0xff7be495)],
+  );
+  Color get onBrand => const Color(0xff0b1b33);
   Color get lime => dark ? const Color(0xff7be495) : const Color(0xff1b9a5a);
   Color get danger => dark ? const Color(0xffff9fa8) : const Color(0xffb3261e);
 
@@ -967,12 +977,15 @@ class SheetDivider extends StatelessWidget {
 ButtonStyle sheetPrimaryStyle(BuildContext context) {
   final p = Palette.of(context);
   return FilledButton.styleFrom(
-    backgroundColor: p.accent,
-    foregroundColor: p.onAccent,
+    backgroundColor: p.brandGradient.colors.first,
+    foregroundColor: p.onBrand,
     minimumSize: const Size.fromHeight(45),
     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-    textStyle: const TextStyle(fontWeight: FontWeight.w700),
+    textStyle: const TextStyle(
+      fontFamily: 'Inter',
+      fontWeight: FontWeight.w700,
+    ),
   );
 }
 

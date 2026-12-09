@@ -5,15 +5,20 @@
 //   flutter test scripts/ui_screenshots_test.dart --update-goldens
 //
 // Add a scenario here for every UI change and look at the PNGs afterwards.
+import 'dart:async';
 import 'dart:io';
+
+import 'package:dio/dio.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:arche/cloud/opencloud.dart';
 import 'package:arche/cloud/session.dart';
+import 'package:arche/cloud/updates.dart';
 import 'package:arche/main.dart';
 import 'package:arche/ui/preferences.dart';
+import 'package:arche/ui/updates.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 final _server = Uri.https('example.org');
@@ -30,7 +35,7 @@ final _account = Account(
   null,
   basic: true,
 );
-const _names = [
+const _defaultNames = [
   ('Archives', true),
   ('Documents', true),
   ('Photos', true),
@@ -38,6 +43,8 @@ const _names = [
   ('Project notes.md', false),
   ('Winter photos.zip', false),
 ];
+
+var _names = _defaultNames;
 
 // Delay applied to every response, to look at what shows before the server
 // answers.
@@ -139,6 +146,30 @@ Future<void> _capture(String name) => expectLater(
   find.byType(MaterialApp),
   matchesGoldenFile('../artifacts/review/$name.png'),
 );
+
+// An update checker that finds a newer release and downloads it forever, so the
+// download state can be looked at.
+class _FakeUpdater extends Updater {
+  final finish = Completer<File>();
+  @override
+  Future<AppRelease?> latest() async => AppRelease(
+    version: '2026.50.1',
+    notes: '### Added\n\n- Update check at launch, with a download and install screen in Settings.\n\n### Changed\n\n- The logo colors are now used across the app.\n- Smaller space under the wordmark.',
+    apkName: 'eu.arche.arche_2026500001.apk',
+    apkUrl: Uri.parse('https://example.org/a.apk'),
+    size: 96125830,
+    sha256: 'ab',
+  );
+  @override
+  Future<File> download(
+    AppRelease release, {
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancel,
+  }) {
+    onProgress?.call(41, 100);
+    return finish.future;
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -311,4 +342,133 @@ void main() {
       await tester.runAsync(() => server.close(force: true));
     }
   });
+
+  for (final dark in [false, true]) {
+    testWidgets(
+      'floating bar uses the top bar color (${dark ? 'dark' : 'light'})',
+      (tester) async {
+        _delay = Duration.zero;
+        dispatcher.platformBrightnessTestValue = dark
+            ? Brightness.dark
+            : Brightness.light;
+        final (preferences, sessions, server) = await setup(
+          tester,
+          const Size(377, 769),
+        );
+        try {
+          // Long list: rows scroll under the floating bar.
+          _names = [
+            ('Garden plan.pdf', false),
+            for (var i = 1; i <= 14; i++) ('Report $i.pdf', false),
+          ];
+          await preferences.put('navigation', 'oneui');
+          await launch(tester, preferences, sessions, server);
+          await _capture('floating-bar-long-${dark ? 'dark' : 'light'}');
+          // Text and icons scroll under the bar: that is where the blur shows.
+          await tester.drag(
+            find.byType(Scrollable).first,
+            const Offset(0, -75),
+          );
+          await _settle(tester);
+          await _capture('floating-bar-scrolled-${dark ? 'dark' : 'light'}');
+        } finally {
+          _names = _defaultNames;
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(() => server.close(force: true));
+        }
+      },
+    );
+  }
+
+  for (final dark in [false, true]) {
+    testWidgets(
+      'brand colors: default navigation and drawer (${dark ? 'dark' : 'light'})',
+      (tester) async {
+        _delay = Duration.zero;
+        dispatcher.platformBrightnessTestValue = dark
+            ? Brightness.dark
+            : Brightness.light;
+        final (preferences, sessions, server) = await setup(
+          tester,
+          const Size(377, 769),
+        );
+        try {
+          await launch(tester, preferences, sessions, server);
+          await _capture('colors-default-nav-${dark ? 'dark' : 'light'}');
+          await tester.tap(find.byTooltip('Actions for Garden plan.pdf'));
+          await tester.pumpAndSettle();
+          await _settle(tester);
+          await _capture('colors-drawer-${dark ? 'dark' : 'light'}');
+        } finally {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(() => server.close(force: true));
+        }
+      },
+    );
+  }
+
+  for (final dark in [false, true]) {
+    testWidgets(
+      'updates: launch prompt, screen and Settings (${dark ? 'dark' : 'light'})',
+      (tester) async {
+        _delay = Duration.zero;
+        dispatcher.platformBrightnessTestValue = dark
+            ? Brightness.dark
+            : Brightness.light;
+        final (preferences, sessions, server) = await setup(
+          tester,
+          const Size(377, 769),
+        );
+        final updates = UpdateController(
+          updater: _FakeUpdater(),
+          current: '2026.49.22',
+          supported: true,
+        );
+        final name = dark ? 'dark' : 'light';
+        try {
+          await tester.runAsync(
+            () => HttpOverrides.runWithHttpOverrides(() async {
+              await tester.pumpWidget(
+                Arche(preferences, sessions, updates: updates),
+              );
+              await _waitFor(tester, find.text('Update available'));
+            }, _Overrides(server.port)),
+          );
+          await _settle(tester);
+          await _capture('update-1-prompt-$name');
+          // Shown once: the version is remembered.
+          expect(preferences.value('updatePrompted', ''), '2026.50.1');
+
+          await tester.tap(find.text('Update'));
+          await tester.pumpAndSettle();
+          await _settle(tester, 300);
+          await tester.pumpAndSettle();
+          await _capture('update-2-screen-$name');
+
+          await tester.tap(find.text('Download and install'));
+          await tester.pump(const Duration(milliseconds: 100));
+          await _capture('update-3-downloading-$name');
+          await tester.tap(find.text('Cancel'));
+          await tester.pumpAndSettle();
+          // Close the screen, then open Settings from the accounts drawer.
+          await tester.tap(find.byTooltip('Close'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip('Accounts'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Settings'));
+          await tester.pumpAndSettle();
+          await tester.dragUntilVisible(
+            find.text('Check at launch'),
+            find.byType(ListView).last,
+            const Offset(0, -200),
+          );
+          await tester.pumpAndSettle();
+          await _capture('update-4-settings-$name');
+        } finally {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(() => server.close(force: true));
+        }
+      },
+    );
+  }
 }

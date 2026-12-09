@@ -61,6 +61,8 @@ void main() {
       tester.getCenter(find.text('Changelog')).dy,
       lessThan(tester.getCenter(find.text('OpenCloud')).dy),
     );
+    await tester.ensureVisible(find.text('Changelog'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Changelog'));
     await tester.pumpAndSettle();
 

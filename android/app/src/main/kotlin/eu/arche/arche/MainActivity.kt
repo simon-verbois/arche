@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.ryanheise.audioservice.AudioServiceFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -116,6 +117,23 @@ class MainActivity : AudioServiceFragmentActivity() {
                             }
                         }
                         result.success(null)
+                    }
+                    "installApk" -> {
+                        val file = privateFile(call.argument<String>("path")!!)
+                        require(file.name.endsWith(".apk") && file.parentFile?.name == "updates")
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+                            // The user must first allow Arche to install apps; the screen comes back here.
+                            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                            result.success("permission")
+                        } else {
+                            val uri = fileUri(file)
+                            startActivity(Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, "application/vnd.android.package-archive")
+                                clipData = ClipData.newRawUri(file.name, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            })
+                            result.success("started")
+                        }
                     }
                     "document" -> {
                         val file = privateFile(call.argument<String>("path")!!)

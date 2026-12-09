@@ -12,6 +12,7 @@ import '../cloud/opencloud.dart';
 import '../cloud/storage.dart';
 import '../platform.dart';
 import 'changelog.dart';
+import 'updates.dart';
 import 'localizations.dart';
 import 'style.dart';
 
@@ -105,6 +106,7 @@ class SettingsPage extends StatelessWidget {
   const SettingsPage(
     this.preferences, {
     super.key,
+    this.updates,
     this.storage,
     this.accountItems = const [],
     this.createSpace,
@@ -114,6 +116,7 @@ class SettingsPage extends StatelessWidget {
     this.removeAccount,
   });
   final Preferences preferences;
+  final UpdateController? updates;
   final AccountStorage? storage;
   final List<Widget> accountItems;
   final Future<void> Function()? createSpace;
@@ -126,7 +129,7 @@ class SettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     String t(String fr, String en) => tr(context, fr, en);
     return ListenableBuilder(
-      listenable: preferences,
+      listenable: Listenable.merge([preferences, ?updates]),
       builder: (context, _) {
         Widget group(String title, List<Widget> children) => Padding(
           padding: const EdgeInsets.only(bottom: 18),
@@ -213,8 +216,9 @@ class SettingsPage extends StatelessWidget {
                       'navigation',
                       t('Barre de navigation', 'Navigation bar'),
                       {'material': 'Material', 'oneui': 'One UI'},
+                      fallback: 'oneui',
                     ),
-                    if (preferences.value('navigation', 'material') == 'oneui')
+                    if (preferences.value('navigation', 'oneui') == 'oneui')
                       choose(
                         'navigationActions',
                         t('Boutons d’action', 'Action buttons'),
@@ -477,6 +481,11 @@ class SettingsPage extends StatelessWidget {
                         onTap: removeAccount,
                       ),
                   ]),
+                  if (updates != null && updates!.supported)
+                    group(
+                      t('Mises à jour', 'Updates'),
+                      updateSettings(context, updates!, preferences),
+                    ),
                   group(t('À propos', 'About'), [
                     FutureBuilder(
                       future: _version,

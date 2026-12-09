@@ -200,6 +200,7 @@ extension _AccountActions on _HomeState {
     MaterialPageRoute<void>(
       builder: (_) => SettingsPage(
         _prefs,
+        updates: _updates,
         storage: _store,
         accountItems: [
           for (final item in widget.sessions.accounts)
@@ -798,9 +799,10 @@ class _TrashPageState extends State<TrashPage> {
     required Color foreground,
   }) => GlassSurface(
     color: color,
-    opacity: color == Palette.of(context).accent ? .9 : .78,
-    elevation: 4,
-    shadowColor: const Color(0x1517231f),
+    gradient: color == Palette.of(context).accent
+        ? Palette.of(context).brandGradient
+        : null,
+    opacity: .78,
     shape: RoundedRectangleBorder(
       side: color == Palette.of(context).accent
           ? BorderSide.none
@@ -985,7 +987,7 @@ class _TrashPageState extends State<TrashPage> {
                               ? null
                               : () => _apply(batch, mode: 'restore'),
                           color: p.accent,
-                          foreground: p.onAccent,
+                          foreground: p.onBrand,
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -996,7 +998,7 @@ class _TrashPageState extends State<TrashPage> {
                           onPressed: busy
                               ? null
                               : () => _apply(batch, mode: 'delete'),
-                          color: p.surface,
+                          color: p.bg,
                           foreground: p.danger,
                         ),
                       ),
@@ -1008,9 +1010,7 @@ class _TrashPageState extends State<TrashPage> {
                           ? t('Tout désélectionner', 'Select none')
                           : t('Tout sélectionner', 'Select all'),
                       child: GlassSurface(
-                        color: p.surface,
-                        elevation: 4,
-                        shadowColor: const Color(0x1517231f),
+                        color: p.bg,
                         shape: CircleBorder(side: BorderSide(color: p.line)),
                         child: InkWell(
                           onTap: busy ? null : _toggleAll,

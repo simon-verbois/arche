@@ -18,6 +18,7 @@ import '../cloud/storage.dart';
 import '../platform.dart';
 import "audio.dart";
 import 'nav_bar.dart';
+import 'updates.dart';
 import 'preferences.dart';
 import 'preview_cache.dart';
 import 'reader.dart';
@@ -41,14 +42,16 @@ final _readmeName = RegExp(
 );
 
 class Home extends StatefulWidget {
-  const Home(this.sessions, this.preferences, {super.key});
+  const Home(this.sessions, this.preferences, {super.key, this.updates});
   final Sessions sessions;
   final Preferences preferences;
+  final UpdateController? updates;
   @override
   State<Home> createState() => _HomeState();
 }
 
 class _HomeState extends State<Home> with WidgetsBindingObserver {
+  late final _updates = widget.updates ?? UpdateController();
   final _loadingStores = <String, Future<AccountStorage>>{};
   Future<void> _activation = Future<void>.value();
   bool _storesRestored = false;
@@ -115,7 +118,20 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       if (!mounted) return;
       unawaited(_restoreOtherStores());
       await _checkIncoming();
+      await _checkUpdate();
     });
+  }
+
+  /// At launch: look for a newer release, and offer it the first time only.
+  Future<void> _checkUpdate() async {
+    if (!_updates.supported || !_prefs.enabled('updateCheck', fallback: true)) {
+      return;
+    }
+    final release = await _updates.check(quiet: true);
+    if (release == null || !mounted) return;
+    if (_prefs.value('updatePrompted', '') == release.version) return;
+    await _prefs.put('updatePrompted', release.version);
+    if (mounted) await showUpdatePrompt(context, _updates);
   }
 
   @override
@@ -123,6 +139,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _prefs.removeListener(_preferenceChanged);
     _scroll.dispose();
+    if (widget.updates == null) _updates.dispose();
     if (Platform.isAndroid) Phone.channel.setMethodCallHandler(null);
     for (final storage in _stores.values) {
       storage.removeListener(_storageChanged);
@@ -780,7 +797,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     );
   }
 
-  bool get _oneUi => _prefs.value('navigation', 'material') == 'oneui';
+  bool get _oneUi => _prefs.value('navigation', 'oneui') == 'oneui';
 
   /// One UI layout with the page actions next to the bar (default) rather than
   /// floating above a full-width bar.
@@ -1726,9 +1743,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         Tooltip(
           message: t('Rechercher', 'Search'),
           child: GlassSurface(
-            color: p.surface,
-            elevation: 2,
-            shadowColor: const Color(0x1817231f),
+            color: p.bg,
             shape: CircleBorder(side: BorderSide(color: p.line)),
             child: InkWell(
               onTap: _search,
@@ -1747,9 +1762,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             message: t('Ajouter', 'Add'),
             child: GlassSurface(
               color: p.accent,
-              opacity: .9,
-              elevation: 4,
-              shadowColor: const Color(0x1517231f),
+              gradient: p.brandGradient,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(kBarControlSize / 3),
               ),
@@ -1758,7 +1771,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 child: SizedBox(
                   width: kBarControlSize,
                   height: kBarControlSize,
-                  child: Icon(LucideIcons.plus, size: 23, color: p.onAccent),
+                  child: Icon(LucideIcons.plus, size: 23, color: p.onBrand),
                 ),
               ),
             ),
@@ -1791,9 +1804,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     return Tooltip(
       message: t('Actions sur la sélection', 'Actions on selection'),
       child: GlassSurface(
-        color: p.surface,
-        elevation: 4,
-        shadowColor: const Color(0x1517231f),
+        color: p.bg,
         shape: RoundedRectangleBorder(
           side: BorderSide(color: p.line),
           borderRadius: BorderRadius.circular(kBarControlSize / 3),
@@ -1816,9 +1827,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       message: t('Effacer les tâches terminées', 'Clear completed tasks'),
       child: GlassSurface(
         color: Palette.of(context).accent,
-        opacity: .9,
-        elevation: 4,
-        shadowColor: const Color(0x1517231f),
+        gradient: Palette.of(context).brandGradient,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(kBarControlSize / 3),
         ),
@@ -1830,7 +1839,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             child: Icon(
               LucideIcons.trash2,
               size: 23,
-              color: Palette.of(context).onAccent,
+              color: Palette.of(context).onBrand,
             ),
           ),
         ),
@@ -1888,9 +1897,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               SizedBox(
-                height: 56,
+                height: 48,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [

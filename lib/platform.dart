@@ -77,6 +77,17 @@ class Phone {
     return PhoneDownload(result['id']! as int, result['uri']! as String);
   }
 
+  /// Hands a downloaded APK to the system installer. Returns `false` when
+  /// Android first needs the user to allow installing apps from Arche (the
+  /// settings screen is opened for that); the caller offers to try again.
+  static Future<bool> installApk(File file) async {
+    if (!Platform.isAndroid) return false;
+    final result = await channel.invokeMethod<String>('installApk', {
+      'path': file.path,
+    });
+    return result == 'started';
+  }
+
   static Future<void> closeDownload(PhoneDownload download, bool keep) async {
     if (!Platform.isAndroid) return;
     await channel.invokeMethod<void>('closeDownload', {

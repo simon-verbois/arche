@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [2026.50.1] - 2026-12-09
+
+### Added
+
+- Update check on Android: at launch Arche looks for a newer release on the project's GitHub page and, once per new version, offers it in a dialog. A new Updates section in Settings checks on demand, shows the release notes, downloads the APK, verifies its SHA-256 and opens the system installer (Android first asks you to allow Arche to install apps). The launch check can be turned off in Settings.
+
+### Changed
+
+- The logo colors (cyan, green, navy) are now used across the app: the light theme's accent is a darker cyan instead of blue, and the main actions (add, clear tasks, restore) use the logo gradient with navy icons.
+- One UI floating navigation is now the default. The bar and its buttons take the top bar's color, lose their shadow, and the bar is more translucent.
+- Less space under the wordmark, and the selected tab pill is evenly spaced from the bar's edge.
+- The app icon's cloud is about 5 % smaller.
+
 ## [2026.49.22] - 2026-12-06
 
 ### Changed
