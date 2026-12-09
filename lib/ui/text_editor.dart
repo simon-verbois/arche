@@ -123,99 +123,159 @@ class _TextEditorState extends State<_TextEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _text,
-    builder: (context, _) => PopScope(
-      canPop: !_dirty && !_saving,
-      onPopInvokedWithResult: (popped, _) {
-        if (!popped && !_saving) _back();
-      },
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text(widget.file.name, overflow: TextOverflow.ellipsis),
-          leading: IconButton(
-            onPressed: _saving ? null : _back,
-            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-            icon: const BackButtonIcon(),
-          ),
-          actions: [
-            IconButton(
-              onPressed: _dirty && !_saving ? _save : null,
-              tooltip: t('Enregistrer', 'Save'),
-              icon: const Icon(LucideIcons.save),
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return ListenableBuilder(
+      listenable: _text,
+      builder: (context, _) => PopScope(
+        canPop: !_dirty && !_saving,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped && !_saving) _back();
+        },
+        child: Scaffold(
+          backgroundColor: p.bg,
+          appBar: AppBar(
+            backgroundColor: p.surface,
+            toolbarHeight: 66,
+            leadingWidth: 48,
+            titleSpacing: 0,
+            shape: Border(bottom: BorderSide(color: p.line)),
+            leading: Padding(
+              padding: const EdgeInsets.only(left: 10),
+              child: ArcheIconButton(
+                icon: LucideIcons.arrowLeft,
+                tooltip: t('Retour', 'Back'),
+                onPressed: _saving ? null : _back,
+              ),
             ),
-          ],
-        ),
-        body: FutureBuilder(
-          future: _loaded,
-          builder: (context, snapshot) {
-            if (snapshot.hasError) {
-              final error = snapshot.error;
-              return EmptyNotice(
-                error is FormatException
-                    ? t(
-                        'L’éditeur utilise le texte UTF-8.',
-                        'The editor uses UTF-8 text.',
-                      )
-                    : error is StateError && error.message == 'Pending edit'
-                    ? t(
-                        'Une modification est déjà en cours. Consultez les tâches.',
-                        'A change is already in progress. Check Tasks.',
-                      )
-                    : error is FileSystemException && error.message == 'Size'
-                    ? t(
-                        'Ce fichier dépasse la limite d’édition de 4 Mo.',
-                        'This file exceeds the 4 MB editing limit.',
-                      )
-                    : t(
-                        'Impossible de charger le fichier.',
-                        'Could not load the file.',
-                      ),
-              );
-            }
-            if (snapshot.connectionState != ConnectionState.done) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            return SafeArea(
-              child: Column(
-                children: [
-                  Expanded(
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 900),
-                        child: TextField(
-                          controller: _text,
-                          readOnly: _saving,
-                          expands: true,
-                          minLines: null,
-                          maxLines: null,
-                          spellCheckConfiguration:
-                              const SpellCheckConfiguration.disabled(),
-                          autocorrect: false,
-                          textAlignVertical: TextAlignVertical.top,
-                          style: const TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 14,
-                            height: 1.5,
-                          ),
-                          decoration: InputDecoration(
-                            semanticCounterText: '',
-                            hintText: t('Contenu du fichier', 'File contents'),
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                            contentPadding: const EdgeInsets.all(18),
+            title: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.file.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (widget.file.size != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      units(context, widget.file.size!),
+                      style: TextStyle(fontSize: 11.5, color: p.muted),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          // Floats over the text, bottom right, like the reading tools.
+          floatingActionButton: _ready
+              ? FloatingActionButton(
+                  onPressed: _dirty && !_saving ? _save : null,
+                  tooltip: t('Enregistrer', 'Save'),
+                  elevation: 0,
+                  focusElevation: 0,
+                  hoverElevation: 0,
+                  highlightElevation: 0,
+                  backgroundColor: _dirty ? p.accent : p.soft,
+                  foregroundColor: _dirty ? p.onAccent : p.muted,
+                  disabledElevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: _saving
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(strokeWidth: 2.5),
+                        )
+                      : const Icon(LucideIcons.save),
+                )
+              : null,
+          body: FutureBuilder(
+            future: _loaded,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                final error = snapshot.error;
+                return EmptyNotice(
+                  error is FormatException
+                      ? t(
+                          'L’éditeur utilise le texte UTF-8.',
+                          'The editor uses UTF-8 text.',
+                        )
+                      : error is StateError && error.message == 'Pending edit'
+                      ? t(
+                          'Une modification est déjà en cours. Consultez les tâches.',
+                          'A change is already in progress. Check Tasks.',
+                        )
+                      : error is FileSystemException && error.message == 'Size'
+                      ? t(
+                          'Ce fichier dépasse la limite d’édition de 4 Mo.',
+                          'This file exceeds the 4 MB editing limit.',
+                        )
+                      : t(
+                          'Impossible de charger le fichier.',
+                          'Could not load the file.',
+                        ),
+                );
+              }
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              return SafeArea(
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 900),
+                          child: TextField(
+                            controller: _text,
+                            readOnly: _saving,
+                            expands: true,
+                            minLines: null,
+                            maxLines: null,
+                            spellCheckConfiguration:
+                                const SpellCheckConfiguration.disabled(),
+                            autocorrect: false,
+                            textAlignVertical: TextAlignVertical.top,
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 14,
+                              height: 1.5,
+                            ),
+                            decoration: InputDecoration(
+                              semanticCounterText: '',
+                              hintText: t(
+                                'Contenu du fichier',
+                                'File contents',
+                              ),
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              // Room to scroll the last lines clear of the floating button.
+                              contentPadding: const EdgeInsets.fromLTRB(
+                                18,
+                                18,
+                                18,
+                                96,
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-            );
-          },
+                  ],
+                ),
+              );
+            },
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

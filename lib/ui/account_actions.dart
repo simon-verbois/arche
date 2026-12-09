@@ -317,6 +317,7 @@ extension _AccountActions on _HomeState {
         final folder = await _chooseDestination(
           store,
           [_personal, ..._projects].whereType<Space>().toList(),
+          confirmLabel: t('Importer ici', 'Import here'),
         );
         if (folder == null) return;
         for (final item in incoming) {
@@ -894,6 +895,7 @@ class _TrashPageState extends State<TrashPage> {
         loaded.isNotEmpty && loaded.every((f) => selected.contains(f.key));
     final batch = loaded.where((file) => selected.contains(file.key)).toList();
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(title: Text(t('Corbeille', 'Trash'))),
       body: Stack(
         children: [

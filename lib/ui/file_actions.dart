@@ -416,6 +416,7 @@ extension _FileActions on _HomeState {
     final destination = await _chooseDestination(
       store,
       [_personal, ..._projects].whereType<Space>().toList(),
+      confirmLabel: t('Extraire ici', 'Extract here'),
     );
     if (destination == null || !mounted || !identical(store, _store)) return;
     final task = await store.queueArchive(file, destination);
@@ -618,6 +619,7 @@ extension _FileActions on _HomeState {
     AccountStorage store,
     List<Space> spaces, {
     List<CloudFile> exclude = const [],
+    String? confirmLabel,
   }) => Navigator.push<Uri>(
     context,
     MaterialPageRoute(
@@ -627,6 +629,7 @@ extension _FileActions on _HomeState {
         exclude: exclude,
         showHidden: _prefs.enabled('hidden'),
         errorText: _message,
+        confirmLabel: confirmLabel,
       ),
     ),
   );
@@ -640,6 +643,9 @@ extension _FileActions on _HomeState {
       store,
       [_personal, ..._projects].whereType<Space>().toList(),
       exclude: files,
+      confirmLabel: copy
+          ? t('Copier ici', 'Copy here')
+          : t('Déplacer ici', 'Move here'),
     );
     if (to == null) return;
     try {
@@ -1166,12 +1172,16 @@ class DestinationPage extends StatefulWidget {
     required this.exclude,
     required this.showHidden,
     required this.errorText,
+    this.confirmLabel,
   });
   final AccountStorage store;
   final List<Space> spaces;
   final List<CloudFile> exclude;
   final bool showHidden;
   final String Function(Object) errorText;
+
+  /// Label of the main button, e.g. "Move here".
+  final String? confirmLabel;
   @override
   State<DestinationPage> createState() => _DestinationPageState();
 }
@@ -1193,6 +1203,9 @@ class _DestinationPageState extends State<DestinationPage> {
       listing = stack.isEmpty ? null : widget.store.cloud.list(stack.last.$1);
     });
   }
+
+  void retry() =>
+      setState(() => listing = widget.store.cloud.list(stack.last.$1));
 
   Future<void> createFolder() async {
     final parent = stack.lastOrNull;
@@ -1226,6 +1239,224 @@ class _DestinationPageState extends State<DestinationPage> {
     }
   }
 
+  String _spaceName(Space space) => space.type == 'personal'
+      ? tr(context, 'Mes fichiers', 'My files')
+      : space.name;
+
+  Widget _row({
+    required Widget icon,
+    required String name,
+    required VoidCallback onTap,
+    required bool last,
+  }) {
+    final p = Palette.of(context);
+    return Column(
+      children: [
+        InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                icon,
+                const SizedBox(width: 13),
+                Expanded(
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Icon(LucideIcons.chevronRight, size: 20, color: p.muted),
+              ],
+            ),
+          ),
+        ),
+        if (!last) Divider(height: 1, color: p.line),
+      ],
+    );
+  }
+
+  Widget _tile(IconData icon) {
+    final p = Palette.of(context);
+    return Container(
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(
+        color: p.soft,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Icon(icon, size: 20, color: p.accent),
+    );
+  }
+
+  Widget _group(String? title, List<Widget> rows) {
+    final p = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (title != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8, left: 3),
+              child: Text(
+                title,
+                style: TextStyle(color: p.muted, fontWeight: FontWeight.w700),
+              ),
+            ),
+          Panel(radius: 14, child: Column(children: rows)),
+        ],
+      ),
+    );
+  }
+
+  Widget _spaces() {
+    final personal = widget.spaces.where((s) => s.type == 'personal').toList();
+    final projects = widget.spaces.where((s) => s.type != 'personal').toList();
+    Widget rows(List<Space> spaces, IconData icon) => Column(
+      children: [
+        for (var i = 0; i < spaces.length; i++)
+          _row(
+            icon: _tile(icon),
+            name: _spaceName(spaces[i]),
+            last: i == spaces.length - 1,
+            onTap: () => open(spaces[i].root, _spaceName(spaces[i])),
+          ),
+      ],
+    );
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(19, 12, 19, 32),
+      children: [
+        if (personal.isNotEmpty)
+          _group(null, [rows(personal, LucideIcons.hardDrive)]),
+        if (projects.isNotEmpty)
+          _group(tr(context, 'Espaces', 'Spaces'), [
+            rows(projects, LucideIcons.layoutGrid),
+          ]),
+      ],
+    );
+  }
+
+  Widget _folders(FolderListing data) {
+    final folders =
+        visibleCloudFiles(data.files, widget.showHidden)
+            .where(
+              (file) =>
+                  file.folder &&
+                  !widget.exclude.any(
+                    (item) =>
+                        item.key == file.key ||
+                        file.uri.path.startsWith(
+                          '${OpenCloud.pathKey(item.uri)}/',
+                        ),
+                  ),
+            )
+            .toList()
+          ..sort(_compareFileNames);
+    if (folders.isEmpty) {
+      return EmptyNotice(
+        icon: LucideIcons.folderOpen,
+        tr(context, 'Aucun sous-dossier', 'No subfolders'),
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(19, 12, 19, 32),
+      children: [
+        _group(null, [
+          for (var i = 0; i < folders.length; i++)
+            _row(
+              icon: _tile(LucideIcons.folder),
+              name: folders[i].name,
+              last: i == folders.length - 1,
+              onTap: () => open(folders[i].uri, folders[i].name),
+            ),
+        ]),
+      ],
+    );
+  }
+
+  /// The bar under the list: where the files will go, and the button.
+  Widget _bar(FolderListing? data) {
+    final p = Palette.of(context);
+    final ready = data != null;
+    final canDrop =
+        ready && (data.folder.allows('C') || data.folder.allows('K'));
+    final canCreate = ready && data.folder.allows('K');
+    return Material(
+      color: p.surface,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: p.line)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(19, 12, 19, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (ready && !canDrop)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text(
+                      tr(
+                        context,
+                        'Vous ne pouvez pas ajouter d’éléments ici.',
+                        'You can’t add items here.',
+                      ),
+                      style: TextStyle(color: p.muted, fontSize: 12),
+                    ),
+                  ),
+                Row(
+                  children: [
+                    if (canCreate) ...[
+                      Expanded(
+                        flex: 5,
+                        child: OutlinedButton.icon(
+                          style: sheetSecondaryStyle(context),
+                          onPressed: createFolder,
+                          icon: const Icon(LucideIcons.folderPlus, size: 19),
+                          label: Text(
+                            tr(context, 'Nouveau', 'New'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
+                    Expanded(
+                      flex: 8,
+                      child: FilledButton(
+                        style: sheetPrimaryStyle(context),
+                        onPressed: canDrop
+                            ? () => Navigator.pop(context, stack.last.$1)
+                            : null,
+                        child: Text(
+                          widget.confirmLabel ??
+                              tr(
+                                context,
+                                'Choisir ce dossier',
+                                'Choose this folder',
+                              ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: stack.isEmpty,
@@ -1233,121 +1464,55 @@ class _DestinationPageState extends State<DestinationPage> {
       if (!didPop && stack.isNotEmpty) back();
     },
     child: Scaffold(
+      // There is no text field here: the keyboard of the "New folder" dialog
+      // must never resize the page behind it.
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
         leading: stack.isEmpty ? null : BackButton(onPressed: back),
         title: Text(
           stack.lastOrNull?.$2 ?? tr(context, 'Destination', 'Destination'),
         ),
       ),
-      body: FutureBuilder(
-        future: listing,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return EmptyNotice(widget.errorText(snapshot.error!));
-          }
-          if (stack.isNotEmpty &&
-              snapshot.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final data = snapshot.data;
-          if (stack.isEmpty) {
-            return ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                for (final space in widget.spaces)
-                  ListTile(
-                    leading: const Icon(LucideIcons.folder),
-                    title: Text(
-                      space.type == 'personal'
-                          ? tr(context, 'Mes fichiers', 'My files')
-                          : space.name,
-                    ),
-                    trailing: const Icon(LucideIcons.chevronRight),
-                    onTap: () => open(
-                      space.root,
-                      space.type == 'personal'
-                          ? tr(context, 'Mes fichiers', 'My files')
-                          : space.name,
-                    ),
-                  ),
-              ],
-            );
-          }
-          final folders =
-              visibleCloudFiles(
-                    data?.files ?? const <CloudFile>[],
-                    widget.showHidden,
-                  )
-                  .where(
-                    (file) =>
-                        file.folder &&
-                        !widget.exclude.any(
-                          (item) =>
-                              item.key == file.key ||
-                              file.uri.path.startsWith(
-                                '${OpenCloud.pathKey(item.uri)}/',
-                              ),
-                        ),
-                  )
-                  .toList()
-                ..sort(_compareFileNames);
-          return Column(
-            children: [
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    for (final file in folders)
-                      ListTile(
-                        leading: TypeIcon(file),
-                        title: Text(file.name),
-                        trailing: const Icon(LucideIcons.chevronRight),
-                        onTap: () => open(file.uri, file.name),
-                      ),
-                  ],
-                ),
+      body: stack.isEmpty
+          ? Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 680),
+                child: _spaces(),
               ),
-              if (data?.folder.allows('K') == true)
-                SafeArea(
-                  top: false,
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            style: sheetSecondaryStyle(context),
-                            onPressed: createFolder,
-                            icon: const Icon(LucideIcons.plus, size: 18),
-                            label: Text(
-                              tr(context, 'Nouveau dossier', 'New folder'),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: FilledButton(
-                            onPressed: () =>
-                                Navigator.pop(context, stack.last.$1),
-                            child: Text(
-                              tr(
-                                context,
-                                'Choisir ce dossier',
-                                'Choose this folder',
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                      ],
+            )
+          : FutureBuilder(
+              future: listing,
+              builder: (context, snapshot) {
+                final data = snapshot.data;
+                final Widget content;
+                if (snapshot.hasError) {
+                  content = EmptyNotice(
+                    widget.errorText(snapshot.error!),
+                    action: TextButton(
+                      onPressed: retry,
+                      child: Text(tr(context, 'Réessayer', 'Retry')),
                     ),
-                  ),
-                ),
-            ],
-          );
-        },
-      ),
+                  );
+                } else if (data == null) {
+                  content = const Center(child: CircularProgressIndicator());
+                } else {
+                  content = _folders(data);
+                }
+                return Column(
+                  children: [
+                    Expanded(
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 680),
+                          child: content,
+                        ),
+                      ),
+                    ),
+                    _bar(data),
+                  ],
+                );
+              },
+            ),
     ),
   );
 }

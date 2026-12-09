@@ -199,6 +199,7 @@ class SettingsPage extends StatelessWidget {
 
         final files = storage;
         return Scaffold(
+          resizeToAvoidBottomInset: false,
           appBar: AppBar(title: Text(t('Paramètres', 'Settings'))),
           body: Center(
             child: ConstrainedBox(
@@ -599,6 +600,7 @@ class AssociationPage extends StatelessWidget {
     builder: (context, _) {
       String t(String fr, String en) => tr(context, fr, en);
       return Scaffold(
+        resizeToAvoidBottomInset: false,
         appBar: AppBar(
           title: Text(t('Applications par défaut', 'Default apps')),
         ),

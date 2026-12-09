@@ -112,7 +112,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('My files'));
     await tester.pumpAndSettle();
-    expect(find.text('New folder'), findsOneWidget);
+    expect(find.text('New'), findsOneWidget);
     expect(find.text('Choose this folder'), findsOneWidget);
     final positions = [
       for (final name in ['Archive', 'Documents 2', 'documents 10', 'notes'])
@@ -120,7 +120,7 @@ void main() {
     ];
     expect(positions, orderedEquals([...positions]..sort()));
 
-    await tester.tap(find.text('New folder'));
+    await tester.tap(find.text('New'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
     await tester.enterText(find.byType(TextFormField), 'Test');

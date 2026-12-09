@@ -83,8 +83,14 @@ class _Overrides extends HttpOverrides {
       _FixtureHttpClient(super.createHttpClient(context), port);
 }
 
-String _entry(String name, bool folder, {bool root = false}) {
-  final uri = root ? _root : childUri(_root, [name]);
+String _entry(
+  String name,
+  bool folder, {
+  bool root = false,
+  Uri? parent,
+  Uri? self,
+}) {
+  final uri = self ?? (root ? _root : childUri(parent ?? _root, [name]));
   return '''
     <d:response><d:href>${uri.path}</d:href><d:propstat><d:prop>
     <d:displayname>$name</d:displayname>
@@ -190,6 +196,42 @@ Future<void> _serve(HttpRequest request) async {
     case '/graph/v1.0/me/photo/\$value':
       response.headers.contentType = ContentType('image', 'png');
       response.add(File('assets/brand/app-icon.png').readAsBytesSync());
+    case final path
+        when path.startsWith('/dav/spaces/personal/') &&
+            request.method == 'GET':
+      if (path.endsWith('.png')) {
+        response.headers.contentType = ContentType('image', 'png');
+        response.add(File('assets/brand/app-icon.png').readAsBytesSync());
+      } else if (path.endsWith('.txt')) {
+        response.headers.contentType = ContentType('text', 'plain');
+        response.write(
+          'Shopping list\n\n- Bread\n- Olive oil\n- Tomatoes\n- Coffee\n- Lemons\n\nRemember to check the opening hours before leaving.\n',
+        );
+      } else {
+        response.headers.contentType = ContentType('text', 'markdown');
+        response.write(
+          '# Project notes\n\nA short **summary** of the project, with a [link](https://example.org) and a list:\n\n- First point\n- Second point\n- Third point\n\n## Details\n\n```dart\nvoid main() => print("hello");\n```\n\n> A quote to finish.\n',
+        );
+      }
+    case final path
+        when path.startsWith('/dav/spaces/personal/') &&
+            path.split('/').last.contains('.'):
+      final file = _server.resolve(path);
+      response.statusCode = 207;
+      response.headers.contentType = ContentType('application', 'xml');
+      response.write('''
+        <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+        ${_entry(Uri.decodeComponent(path.split('/').last), false, self: file)}
+        </d:multistatus>''');
+    case final path when path.startsWith('/dav/spaces/personal/'):
+      final folder = _server.resolve(path);
+      response.statusCode = 207;
+      response.headers.contentType = ContentType('application', 'xml');
+      response.write('''
+        <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+        ${_entry(path.split('/').last, true, self: folder)}
+        ${['Taxes', 'Receipts'].map((e) => _entry(e, true, parent: folder)).join()}
+        </d:multistatus>''');
     case '/dav/spaces/personal':
       response.statusCode = 207;
       response.headers.contentType = ContentType('application', 'xml');
@@ -271,6 +313,13 @@ void main() {
       ),
     ]) {
       final loader = FontLoader(family)..addFont(rootBundle.load(asset));
+      await loader.load();
+    }
+    // Android's monospace font stands in as Noto Sans Mono, when installed.
+    final mono = File('/usr/share/fonts/google-noto-vf/NotoSansMono[wght].ttf');
+    if (mono.existsSync()) {
+      final loader = FontLoader('monospace')
+        ..addFont(Future.value(ByteData.sublistView(mono.readAsBytesSync())));
       await loader.load();
     }
   });
@@ -682,6 +731,137 @@ void main() {
         await tester.tap(find.text('Manage access'));
       });
       await _capture('access-empty');
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
+
+  for (final dark in [false, true]) {
+    testWidgets('move: destination page (${dark ? 'dark' : 'light'})', (
+      tester,
+    ) async {
+      _delay = Duration.zero;
+      dispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      final name = dark ? 'dark' : 'light';
+      final (preferences, sessions, server) = await setup(
+        tester,
+        const Size(377, 769),
+      );
+      try {
+        await launch(tester, preferences, sessions, server);
+        await tester.tap(find.byTooltip('Actions for Garden plan.pdf'));
+        await tester.pumpAndSettle();
+        await access(tester, server, () => tester.tap(find.text('Move')));
+        await _capture('move-1-spaces-$name');
+        await access(tester, server, () => tester.tap(find.text('My files')));
+        await _capture('move-2-folders-$name');
+        await access(tester, server, () => tester.tap(find.text('Documents')));
+        await _capture('move-3-subfolders-$name');
+        await access(
+          tester,
+          server,
+          () => tester.tap(
+            find.text('New').evaluate().isEmpty
+                ? find.text('New folder')
+                : find.text('New'),
+          ),
+        );
+        await _capture('move-4-new-folder-$name');
+        // The keyboard of the dialog still up (or sliding away): the page must
+        // keep its size.
+        tester.view.viewInsets = const FakeViewPadding(bottom: 1000);
+        await tester.pump();
+        await _capture('move-5-keyboard-$name');
+        tester.view.resetViewInsets();
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() => server.close(force: true));
+      }
+    });
+  }
+
+  for (final dark in [false, true]) {
+    testWidgets('readers and editor (${dark ? 'dark' : 'light'})', (
+      tester,
+    ) async {
+      _delay = Duration.zero;
+      dispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      final name = dark ? 'dark' : 'light';
+      final (preferences, sessions, server) = await setup(
+        tester,
+        const Size(377, 769),
+      );
+      Future<void> step(Future<void> Function() body) =>
+          access(tester, server, body);
+      try {
+        _names = [
+          ..._defaultNames,
+          ('Shopping list.txt', false),
+          ('Sunset.png', false),
+        ];
+        await launch(tester, preferences, sessions, server);
+
+        // Markdown reader.
+        await step(() => tester.tap(find.text('Project notes.md')));
+        await step(() => _pumpReal(tester, 600));
+        await _capture('readers-1-markdown-$name');
+        await step(() => tester.tap(find.byTooltip('Actions')));
+        await _capture('readers-2-markdown-menu-$name');
+        await step(() => tester.tapAt(const Offset(188, 60)));
+        await step(() => tester.tap(find.byTooltip('Back')));
+
+        // Text reader, then the editor.
+        await step(() => tester.tap(find.text('Shopping list.txt')));
+        await step(() => _pumpReal(tester, 600));
+        await _capture('readers-3-text-$name');
+        await step(() => tester.tap(find.byTooltip('Actions')));
+        await _capture('readers-4-text-menu-$name');
+        await step(() => tester.tap(find.text('Edit text')));
+        await step(() => _pumpReal(tester, 600));
+        await _capture('readers-5-editor-$name');
+        await step(
+          () => tester.enterText(
+            find.byType(TextField),
+            'Shopping list\n\n- Bread\n- Olive oil\n- Cheese\n',
+          ),
+        );
+        await _capture('readers-6-editor-edited-$name');
+        await step(() => tester.tap(find.byTooltip('Back')));
+        await _capture('readers-7-editor-discard-$name');
+      } finally {
+        _names = _defaultNames;
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() => server.close(force: true));
+      }
+    });
+  }
+
+  testWidgets('reader: a keyboard opened over it does not resize it', (
+    tester,
+  ) async {
+    _delay = Duration.zero;
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    try {
+      await launch(tester, preferences, sessions, server);
+      await access(
+        tester,
+        server,
+        () => tester.tap(find.text('Project notes.md')),
+      );
+      await access(tester, server, () => _pumpReal(tester, 600));
+      await _capture('reader-1');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 1000);
+      await tester.pump();
+      await _capture('reader-2-keyboard');
+      tester.view.resetViewInsets();
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(() => server.close(force: true));

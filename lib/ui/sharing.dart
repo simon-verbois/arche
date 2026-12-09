@@ -664,6 +664,7 @@ class _PermissionsPageState extends State<PermissionsPage> {
     String t(String fr, String en) => tr(context, fr, en);
     final data = _data;
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
         title: Text(
           widget.isSpace

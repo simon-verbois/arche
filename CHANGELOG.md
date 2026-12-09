@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [2026.50.3] - 2026-12-09
+
+### Changed
+
+- The destination screen (Move, Copy, Extract, Import) is redesigned like the rest of the app: spaces and folders in rounded cards with icon tiles, and a bottom bar with a New folder button and a full-width action named after what you are doing (Move here, Copy here, Extract here, Import here) instead of a truncated "Choose this fol…". An empty folder says so, and a folder you cannot add to disables the button with an explanation (it was enough to be allowed to add files, not only folders, to drop into a folder).
+
+- The text editor uses the same header as the readers (back arrow, file name and size) and its Save button floats at the bottom right over the text, greyed out until something changes.
+
+### Fixed
+
+- Destination screen: when the keyboard of the New folder dialog was up, the page behind shrank and its buttons jumped to the middle of the screen. The page now keeps its size. The same fix applies to the document reader (a keyboard opened by Go to page or the search field cut the page to the top half of the screen), Settings, Default apps, Manage access and Trash, none of which has a text field of its own.
+
 ## [2026.50.2] - 2026-12-09
 
 ### Changed

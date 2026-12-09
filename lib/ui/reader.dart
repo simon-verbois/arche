@@ -1085,6 +1085,9 @@ class _ReaderPageState extends State<ReaderPage> {
     final p = Palette.of(context);
     final size = _file.size;
     return Scaffold(
+      // The keyboard of the go-to-page sheet or of the search field must not
+      // resize the document behind it.
+      resizeToAvoidBottomInset: false,
       backgroundColor: p.bg,
       appBar: _chrome
           ? AppBar(
