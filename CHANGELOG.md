@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [2026.50.2] - 2026-12-09
+
+### Changed
+
+- Manage access is redesigned to match the rest of the app: a header card with the item, a filled Invite button next to Create link, separate People and groups and Links sections with round icons, and the link type, password and expiry shown under each link. Actions no longer flash a full-screen spinner (a thin bar shows instead), and the Invite and Create link screens follow the same style.
+
+### Fixed
+
+- Searching for people or groups to invite showed no results in debug builds because of a `setState` returning a Future.
+- The revoke confirmation and the role choice no longer open while the page is already greyed out as busy.
+
 ## [2026.50.1] - 2026-12-09
 
 ### Added

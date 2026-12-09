@@ -6,6 +6,7 @@
 //
 // Add a scenario here for every UI change and look at the PNGs afterwards.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -95,11 +96,94 @@ String _entry(String name, bool folder, {bool root = false}) {
     </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>''';
 }
 
+// Permissions of the item opened in "Manage access", changed by the page.
+List<Map<String, dynamic>> _shares = [];
+const _roles = [
+  {
+    'id': 'viewer',
+    'displayName': 'Can view',
+    'description': 'View and download.',
+  },
+  {
+    'id': 'editor',
+    'displayName': 'Can edit',
+    'description': 'View, upload, edit, delete.',
+  },
+];
+
+Future<bool> _servePermissions(HttpRequest request, String body) async {
+  final path = request.uri.path;
+  final match = RegExp(
+    r'^/graph/v1beta1/drives/[^/]+/items/[^/]+/(permissions|invite|createLink)(?:/([^/]+))?$',
+  ).firstMatch(path);
+  if (match == null) return false;
+  final response = request.response..headers.contentType = ContentType.json;
+  final data = body.isEmpty ? <String, dynamic>{} : jsonDecode(body) as Map;
+  switch ((request.method, match.group(1))) {
+    case ('GET', 'permissions'):
+      response.write(
+        jsonEncode({
+          '@libre.graph.permissions.roles.allowedValues': _roles,
+          'value': _shares,
+        }),
+      );
+    case ('POST', 'invite'):
+      final recipient = (data['recipients'] as List).first as Map;
+      _shares.add({
+        'id': 'u${_shares.length}',
+        'roles': data['roles'],
+        'grantedToV2': {
+          recipient['@libre.graph.recipient.type']: {
+            'id': recipient['objectId'],
+            'displayName': recipient['objectId'] == 'g1'
+                ? 'Family'
+                : 'Alice Martin',
+          },
+        },
+      });
+      response.write(jsonEncode({'value': _shares}));
+    case ('POST', 'createLink'):
+      final link = {
+        'id': 'l${_shares.length}',
+        'hasPassword': data['password'] != null,
+        'link': {
+          'type': data['type'],
+          'webUrl': 'https://example.org/s/abc${_shares.length}',
+          '@libre.graph.displayName': data['displayName'] ?? '',
+        },
+      };
+      _shares.add(link);
+      response.write(jsonEncode(link));
+    case ('DELETE', 'permissions'):
+      _shares.removeWhere((share) => share['id'] == match.group(2));
+      response.statusCode = HttpStatus.noContent;
+    case ('PATCH', 'permissions'):
+      _shares.firstWhere((share) => share['id'] == match.group(2))['roles'] =
+          data['roles'];
+      response.write('{}');
+    default:
+      response.statusCode = HttpStatus.notFound;
+  }
+  await response.close();
+  return true;
+}
+
 Future<void> _serve(HttpRequest request) async {
-  await request.drain<void>();
+  final body = await utf8.decodeStream(request);
   if (_delay > Duration.zero) await Future<void>.delayed(_delay);
+  if (await _servePermissions(request, body)) return;
   final response = request.response;
   switch (request.uri.path) {
+    case '/graph/v1.0/users':
+      response.headers.contentType = ContentType.json;
+      response.write(
+        jsonEncode({
+          'value': [
+            {'id': 'u1', 'displayName': 'Alice Martin'},
+            {'id': 'u2', 'displayName': 'Alicia Keys'},
+          ],
+        }),
+      );
     case '/graph/v1.0/me/drives':
       response.headers.contentType = ContentType.json;
       response.write('{"value":[{"id":"personal","driveType":"personal"}]}');
@@ -471,4 +555,136 @@ void main() {
       },
     );
   }
+
+  Future<void> access(
+    WidgetTester tester,
+    HttpServer server,
+    Future<void> Function() body,
+  ) => tester.runAsync(
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      await body();
+      await _pumpReal(tester, 400);
+    }, _Overrides(server.port)),
+  );
+
+  for (final dark in [false, true]) {
+    testWidgets(
+      'manage access: list, invite, link, revoke (${dark ? 'dark' : 'light'})',
+      (tester) async {
+        _delay = Duration.zero;
+        dispatcher.platformBrightnessTestValue = dark
+            ? Brightness.dark
+            : Brightness.light;
+        final name = dark ? 'dark' : 'light';
+        final (preferences, sessions, server) = await setup(
+          tester,
+          const Size(377, 769),
+        );
+        try {
+          _shares = [
+            {
+              'id': 'a',
+              'roles': ['editor'],
+              'grantedToV2': {
+                'user': {'id': 'u1', 'displayName': 'Alice Martin'},
+              },
+            },
+            {
+              'id': 'b',
+              'roles': ['viewer'],
+              'grantedToV2': {
+                'group': {'id': 'g1', 'displayName': 'Family'},
+              },
+            },
+            {
+              'id': 'c',
+              'hasPassword': true,
+              'expirationDateTime': '2027-01-31T23:59:59Z',
+              'link': {
+                'type': 'view',
+                'webUrl': 'https://example.org/s/abc',
+                '@libre.graph.displayName': 'Holiday photos',
+              },
+            },
+          ];
+          await launch(tester, preferences, sessions, server);
+          await tester.tap(find.byTooltip('Actions for Documents'));
+          await tester.pumpAndSettle();
+          await access(tester, server, () async {
+            await tester.tap(find.text('Manage access'));
+          });
+          await _capture('access-1-list-$name');
+
+          // Row menu, then revoke.
+          await access(tester, server, () => tester.tap(find.text('Family')));
+          await _capture('access-2-row-menu-$name');
+          await access(
+            tester,
+            server,
+            () => tester.tap(find.text('Revoke access')),
+          );
+          await _capture('access-3-confirm-$name');
+          await access(tester, server, () => tester.tap(find.text('Confirm')));
+          expect(_shares.length, 2);
+          expect(find.text('Family'), findsNothing);
+          await _capture('access-4-after-revoke-$name');
+
+          // Invite: search, pick, choose a role.
+          await access(tester, server, () => tester.tap(find.text('Invite')));
+          await access(
+            tester,
+            server,
+            () => tester.enterText(find.byType(TextField), 'ali'),
+          );
+          await access(tester, server, () => _pumpReal(tester, 800));
+          await _capture('access-5-search-$name');
+          await access(
+            tester,
+            server,
+            () => tester.tap(find.text('Alicia Keys')),
+          );
+          await _capture('access-6-role-$name');
+          await access(tester, server, () => tester.tap(find.text('Can view')));
+          expect(_shares.length, 3);
+          await _capture('access-7-after-invite-$name');
+
+          // Create a link.
+          await access(
+            tester,
+            server,
+            () => tester.tap(find.text('Create link')),
+          );
+          await _capture('access-8-link-form-$name');
+          await access(tester, server, () => tester.tap(find.text('Save')));
+          expect(_shares.length, 4);
+          await _capture('access-9-link-sheet-$name');
+        } finally {
+          _shares = [];
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(() => server.close(force: true));
+        }
+      },
+    );
+  }
+
+  testWidgets('manage access: nothing shared yet', (tester) async {
+    _delay = Duration.zero;
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    try {
+      _shares = [];
+      await launch(tester, preferences, sessions, server);
+      await tester.tap(find.byTooltip('Actions for Documents'));
+      await tester.pumpAndSettle();
+      await access(tester, server, () async {
+        await tester.tap(find.text('Manage access'));
+      });
+      await _capture('access-empty');
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
 }

@@ -314,12 +314,40 @@ class PermissionsPage extends StatefulWidget {
 }
 
 class _PermissionsPageState extends State<PermissionsPage> {
-  late Future<Json> _permissions = _load();
+  Json? _data;
+  Object? _failure;
   bool busy = false;
 
-  Future<Json> _load() =>
-      widget.cloud.graph('GET', '${widget.path}/permissions', beta: true);
-  void _reload() => setState(() => _permissions = _load());
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refresh());
+  }
+
+  /// Loads the permissions. The list already on screen stays until the new one
+  /// arrives, so an action never flashes a full-screen spinner.
+  Future<void> _refresh() async {
+    try {
+      final data = await widget.cloud.graph(
+        'GET',
+        '${widget.path}/permissions',
+        beta: true,
+      );
+      if (mounted) {
+        setState(() {
+          _data = data;
+          _failure = null;
+        });
+      }
+    } catch (error) {
+      if (!mounted) return;
+      if (_data == null) {
+        setState(() => _failure = error);
+      } else {
+        _error(context, widget.errorText(error));
+      }
+    }
+  }
 
   Future<void> _run(Future<void> Function() work) async {
     if (busy) return;
@@ -328,14 +356,9 @@ class _PermissionsPageState extends State<PermissionsPage> {
       await work();
     } catch (error) {
       if (mounted) _error(context, widget.errorText(error));
-    } finally {
-      if (mounted) {
-        setState(() {
-          busy = false;
-          _permissions = _load();
-        });
-      }
     }
+    await _refresh();
+    if (mounted) setState(() => busy = false);
   }
 
   Future<Json?> _chooseRole(Json response, {String? current}) async {
@@ -363,9 +386,9 @@ class _PermissionsPageState extends State<PermissionsPage> {
       ),
     );
     if (!mounted || identity == null) return;
+    final role = await _chooseRole(response);
+    if (role == null) return;
     await _run(() async {
-      final role = await _chooseRole(response);
-      if (role == null) return;
       await widget.cloud.graph(
         'POST',
         '${widget.path}/invite',
@@ -381,6 +404,19 @@ class _PermissionsPageState extends State<PermissionsPage> {
         },
       );
     });
+  }
+
+  /// Opens the link form (it reports its own errors), then reloads.
+  Future<void> _linkForm({Json? permission}) async {
+    await editLink(
+      context,
+      widget.cloud,
+      widget.path,
+      folder: widget.folder,
+      permission: permission,
+      errorText: widget.errorText,
+    );
+    if (mounted) await _refresh();
   }
 
   Future<void> _edit(Json permission, Json response) async {
@@ -415,32 +451,25 @@ class _PermissionsPageState extends State<PermissionsPage> {
     if (!mounted || action == null) return;
     if (action == 'link') {
       await linkActions(context, url!);
-      return;
-    }
-    await _run(() async {
-      if (action == 'delete') {
-        if (await confirm(
-          context,
-          tr(context, 'Révoquer l’accès', 'Revoke access'),
-          permissionName(context, permission),
-        )) {
-          await widget.cloud.graph('DELETE', endpoint, beta: true);
-        }
-      } else if (url != null) {
-        await editLink(
-          context,
-          widget.cloud,
-          widget.path,
-          folder: widget.folder,
-          permission: permission,
-          errorText: widget.errorText,
-        );
-      } else {
-        final current = (permission['roles'] as List?)
-            ?.whereType<String>()
-            .firstOrNull;
-        final role = await _chooseRole(response, current: current);
-        if (role == null) return;
+    } else if (action == 'delete') {
+      final revoke = await confirm(
+        context,
+        tr(context, 'Révoquer l’accès', 'Revoke access'),
+        permissionName(context, permission),
+      );
+      if (!revoke || !mounted) return;
+      await _run(() async {
+        await widget.cloud.graph('DELETE', endpoint, beta: true);
+      });
+    } else if (url != null) {
+      await _linkForm(permission: permission);
+    } else {
+      final current = (permission['roles'] as List?)
+          ?.whereType<String>()
+          .firstOrNull;
+      final role = await _chooseRole(response, current: current);
+      if (role == null) return;
+      await _run(() async {
         await widget.cloud.graph(
           'PATCH',
           endpoint,
@@ -449,13 +478,191 @@ class _PermissionsPageState extends State<PermissionsPage> {
             'roles': [role['id']],
           },
         );
-      }
-    });
+      });
+    }
+  }
+
+  Widget _header(BuildContext context) {
+    final p = Palette.of(context);
+    final kind = widget.isSpace
+        ? tr(context, 'Espace', 'Space')
+        : widget.folder
+        ? tr(context, 'Dossier', 'Folder')
+        : tr(context, 'Fichier', 'File');
+    return Panel(
+      radius: 14,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            _RoundIcon(
+              widget.isSpace
+                  ? LucideIcons.layoutGrid
+                  : widget.folder
+                  ? LucideIcons.folder
+                  : LucideIcons.file,
+              rounded: false,
+            ),
+            const SizedBox(width: 13),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(kind, style: TextStyle(color: p.muted, fontSize: 12)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _actions(BuildContext context, Json response, bool canInvite) {
+    String t(String fr, String en) => tr(context, fr, en);
+    final invite = canInvite
+        ? FilledButton.icon(
+            style: sheetPrimaryStyle(context).copyWith(
+              minimumSize: const WidgetStatePropertyAll(Size.fromHeight(48)),
+            ),
+            onPressed: busy ? null : () => _invite(response),
+            icon: const Icon(LucideIcons.userPlus, size: 19),
+            label: Text(t('Inviter', 'Invite')),
+          )
+        : null;
+    final link = widget.isSpace
+        ? null
+        : OutlinedButton.icon(
+            style: sheetSecondaryStyle(context).copyWith(
+              minimumSize: const WidgetStatePropertyAll(Size.fromHeight(48)),
+            ),
+            onPressed: busy ? null : _linkForm,
+            icon: const Icon(LucideIcons.link, size: 19),
+            label: Text(t('Créer un lien', 'Create link')),
+          );
+    return Row(
+      children: [
+        if (invite != null) Expanded(child: invite),
+        if (invite != null && link != null) const SizedBox(width: 10),
+        if (link != null) Expanded(child: link),
+      ],
+    );
+  }
+
+  Widget _section(
+    BuildContext context,
+    String title,
+    List<Json> permissions,
+    List<Json> roles,
+    Json response,
+  ) {
+    final p = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8, left: 3),
+            child: Row(
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '${permissions.length}',
+                  style: TextStyle(color: p.muted, fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+          Panel(
+            radius: 14,
+            child: Column(
+              children: [
+                for (var i = 0; i < permissions.length; i++) ...[
+                  if (i > 0) Divider(height: 1, color: p.line),
+                  _permissionRow(context, permissions[i], roles, response),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _permissionRow(
+    BuildContext context,
+    Json permission,
+    List<Json> roles,
+    Json response,
+  ) {
+    final p = Palette.of(context);
+    final isLink = shareUrl(permission) != null;
+    final isGroup = asJson(asJson(permission['grantedToV2'])['group'])
+        .isNotEmpty;
+    final detail = _permissionDetail(context, permission, roles);
+    return InkWell(
+      onTap: busy ? null : () => _edit(permission, response),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            _RoundIcon(
+              isLink
+                  ? LucideIcons.link
+                  : isGroup
+                  ? LucideIcons.users
+                  : LucideIcons.user,
+            ),
+            const SizedBox(width: 13),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    permissionName(context, permission),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  if (detail != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      detail,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: p.muted, fontSize: 12),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(LucideIcons.ellipsis, size: 20, color: p.muted),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     String t(String fr, String en) => tr(context, fr, en);
+    final data = _data;
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -464,109 +671,142 @@ class _PermissionsPageState extends State<PermissionsPage> {
               : t('Gérer les accès', 'Manage access'),
         ),
       ),
-      body: FutureBuilder(
-        future: _permissions,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            return EmptyNotice(
-              widget.errorText(snapshot.error!),
-              action: TextButton(
-                onPressed: _reload,
-                child: Text(t('Réessayer', 'Retry')),
-              ),
-            );
-          }
-          final response = snapshot.data ?? {};
-          final roles = jsonList(
-            response['@libre.graph.permissions.roles.allowedValues'],
-          );
-          final permissions = jsonList(response['value']);
-          return ListView(
-            padding: const EdgeInsets.all(19),
-            children: [
-              Text(
-                widget.title,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 22,
-                ),
-              ),
-              const SizedBox(height: 12),
-              if (widget.canShare)
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    if (roles.isNotEmpty)
-                      OutlinedButton.icon(
-                        onPressed: busy ? null : () => _invite(response),
-                        icon: const Icon(LucideIcons.userPlus),
-                        label: Text(t('Inviter', 'Invite')),
-                      ),
-                    if (!widget.isSpace)
-                      OutlinedButton.icon(
-                        onPressed: busy
-                            ? null
-                            : () => _run(() async {
-                                await editLink(
-                                  context,
-                                  widget.cloud,
-                                  widget.path,
-                                  folder: widget.folder,
-                                  errorText: widget.errorText,
-                                );
-                              }),
-                        icon: const Icon(LucideIcons.link),
-                        label: Text(t('Créer un lien', 'Create link')),
-                      ),
+      body: data == null
+          ? _failure == null
+                ? const Center(child: CircularProgressIndicator())
+                : EmptyNotice(
+                    widget.errorText(_failure!),
+                    action: TextButton(
+                      onPressed: () {
+                        setState(() => _failure = null);
+                        unawaited(_refresh());
+                      },
+                      child: Text(t('Réessayer', 'Retry')),
+                    ),
+                  )
+          : _content(context, data),
+    );
+  }
+
+  Widget _content(BuildContext context, Json response) {
+    String t(String fr, String en) => tr(context, fr, en);
+    final roles = jsonList(
+      response['@libre.graph.permissions.roles.allowedValues'],
+    );
+    final permissions = jsonList(response['value']);
+    final links = [
+      for (final permission in permissions)
+        if (shareUrl(permission) != null) permission,
+    ];
+    final people = [
+      for (final permission in permissions)
+        if (shareUrl(permission) == null) permission,
+    ];
+    final canInvite = widget.canShare && roles.isNotEmpty;
+    final canLink = widget.canShare && !widget.isSpace;
+    return Column(
+      children: [
+        SizedBox(
+          height: 3,
+          child: busy ? const LinearProgressIndicator() : null,
+        ),
+        Expanded(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 680),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(19, 12, 19, 32),
+                children: [
+                  _header(context),
+                  if (canInvite || canLink) ...[
+                    const SizedBox(height: 14),
+                    _actions(context, response, canInvite),
                   ],
-                ),
-              if (permissions.isEmpty)
-                EmptyNotice(
-                  t('Aucun accès supplémentaire', 'No additional access'),
-                ),
-              if (permissions.isNotEmpty)
-                Panel(
-                  child: Column(
-                    children: [
-                      for (final permission in permissions)
-                        ListTile(
-                          leading: Icon(
-                            shareUrl(permission) != null
-                                ? LucideIcons.link
-                                : LucideIcons.user,
-                          ),
-                          title: Text(permissionName(context, permission)),
-                          subtitle: _permissionDetail(
-                            context,
-                            permission,
-                            roles,
-                          ),
-                          onTap: busy
-                              ? null
-                              : () => _edit(permission, response),
-                          trailing: const Icon(LucideIcons.ellipsis, size: 20),
-                        ),
-                    ],
-                  ),
-                ),
-            ],
-          );
-        },
-      ),
+                  if (people.isNotEmpty)
+                    _section(
+                      context,
+                      widget.isSpace
+                          ? t('Membres', 'Members')
+                          : t('Personnes et groupes', 'People and groups'),
+                      people,
+                      roles,
+                      response,
+                    ),
+                  if (links.isNotEmpty)
+                    _section(
+                      context,
+                      t('Liens', 'Links'),
+                      links,
+                      roles,
+                      response,
+                    ),
+                  if (permissions.isEmpty)
+                    EmptyNotice(
+                      icon: LucideIcons.users,
+                      widget.isSpace
+                          ? t('Aucun membre', 'No members')
+                          : widget.canShare
+                          ? t(
+                              'Pas encore partagé. Invitez des personnes ou créez un lien.',
+                              'Not shared yet. Invite people or create a link.',
+                            )
+                          : t(
+                              'Aucun accès supplémentaire',
+                              'No additional access',
+                            ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
 
-Widget? _permissionDetail(
+/// A soft tile with an icon, for a person, a group, a link or the item itself.
+class _RoundIcon extends StatelessWidget {
+  const _RoundIcon(this.icon, {this.rounded = true});
+  final IconData icon;
+  final bool rounded;
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Container(
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(
+        color: p.soft,
+        shape: rounded ? BoxShape.circle : BoxShape.rectangle,
+        borderRadius: rounded ? null : BorderRadius.circular(10),
+      ),
+      child: Icon(icon, size: 20, color: p.accent),
+    );
+  }
+}
+
+String linkTypeLabel(BuildContext context, String type) => switch (type) {
+  'view' => tr(context, 'Lecture seule', 'View only'),
+  'edit' => tr(context, 'Modification', 'Can edit'),
+  'internal' => tr(context, 'Interne', 'Internal'),
+  'blocksDownload' => tr(
+    context,
+    'Lecture sans téléchargement',
+    'View without download',
+  ),
+  'upload' => tr(context, 'Lecture et ajout de fichiers', 'View and upload'),
+  'createOnly' => tr(context, 'Dépôt uniquement', 'Upload only'),
+  _ => type,
+};
+
+String? _permissionDetail(
   BuildContext context,
   Json permission,
   List<Json> roles,
 ) {
   final ids = (permission['roles'] as List? ?? []).whereType<String>();
+  final linkType = asJson(permission['link'])['type'] as String?;
   final label = [
     for (final id in ids)
       roles
@@ -574,13 +814,18 @@ Widget? _permissionDetail(
               .firstOrNull?['displayName']
               ?.toString() ??
           id,
+    if (linkType != null) linkTypeLabel(context, linkType),
     if (permission['hasPassword'] == true)
       tr(context, 'Protégé par mot de passe', 'Password protected'),
     if (DateTime.tryParse(permission['expirationDateTime'] as String? ?? '')
         case final DateTime expiration)
-      dateLabel(context, expiration),
+      tr(
+        context,
+        'Expire le ${dateLabel(context, expiration)}',
+        'Expires ${dateLabel(context, expiration)}',
+      ),
   ].join(' · ');
-  return label.isEmpty ? null : Text(label);
+  return label.isEmpty ? null : label;
 }
 
 class _RecipientPage extends StatefulWidget {
@@ -604,15 +849,16 @@ class _RecipientPageState extends State<_RecipientPage> {
       return;
     }
     timer = Timer(const Duration(milliseconds: 260), () {
-      setState(
-        () => results = widget.cloud
-            .graph(
-              'GET',
-              type == 'user' ? '/users' : '/groups',
-              query: {'\$search': term},
-            )
-            .then((data) => jsonList(data['value'])),
-      );
+      final request = widget.cloud
+          .graph(
+            'GET',
+            type == 'user' ? '/users' : '/groups',
+            query: {'\$search': term},
+          )
+          .then((data) => jsonList(data['value']));
+      setState(() {
+        results = request;
+      });
     });
   }
 
@@ -625,68 +871,118 @@ class _RecipientPageState extends State<_RecipientPage> {
   @override
   Widget build(BuildContext context) {
     String t(String fr, String en) => tr(context, fr, en);
+    final p = Palette.of(context);
     return Scaffold(
       appBar: AppBar(title: Text(t('Inviter', 'Invite'))),
-      body: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 19),
-        child: Column(
-          children: [
-            ChipStrip(
-              [t('Utilisateurs', 'Users'), t('Groupes', 'Groups')],
-              type == 'user' ? 0 : 1,
-              (index) {
-                setState(() {
-                  type = index == 0 ? 'user' : 'group';
-                  results = null;
-                });
-                search(term);
-              },
-            ),
-            TextField(
-              autofocus: true,
-              onChanged: search,
-              decoration: InputDecoration(
-                labelText: t('Rechercher', 'Search'),
-                prefixIcon: const Icon(LucideIcons.search),
-              ),
-            ),
-            Expanded(
-              child: FutureBuilder(
-                future: results,
-                builder: (context, snapshot) {
-                  if (results == null) return const SizedBox.shrink();
-                  if (snapshot.connectionState != ConnectionState.done) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  if (snapshot.hasError) {
-                    return EmptyNotice(widget.errorText(snapshot.error!));
-                  }
-                  final people = (snapshot.data ?? [])
-                      .where((item) => item['id'] != null)
-                      .toList();
-                  return people.isEmpty
-                      ? EmptyNotice(t('Aucun résultat', 'No results'))
-                      : ListView(
-                          children: [
-                            for (final person in people)
-                              ListTile(
-                                leading: Icon(
-                                  type == 'user'
-                                      ? LucideIcons.user
-                                      : LucideIcons.users,
-                                ),
-                                title: Text(
-                                  (person['displayName'] ??
-                                          person['mail'] ??
-                                          person['id'])
-                                      .toString(),
-                                ),
-                                onTap: () =>
-                                    Navigator.pop(context, (person, type)),
-                              ),
-                          ],
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 680),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 19),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: 4),
+                ChipStrip(
+                  [t('Utilisateurs', 'Users'), t('Groupes', 'Groups')],
+                  type == 'user' ? 0 : 1,
+                  (index) {
+                    setState(() {
+                      type = index == 0 ? 'user' : 'group';
+                      results = null;
+                    });
+                    search(term);
+                  },
+                ),
+                TextField(
+                  autofocus: true,
+                  onChanged: search,
+                  decoration: InputDecoration(
+                    hintText: type == 'user'
+                        ? t('Rechercher une personne', 'Search for a person')
+                        : t('Rechercher un groupe', 'Search for a group'),
+                    prefixIcon: const Icon(LucideIcons.search),
+                  ),
+                ),
+                Expanded(
+                  child: FutureBuilder(
+                    future: results,
+                    builder: (context, snapshot) {
+                      if (results == null) return const SizedBox.shrink();
+                      if (snapshot.connectionState != ConnectionState.done) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      if (snapshot.hasError) {
+                        return EmptyNotice(widget.errorText(snapshot.error!));
+                      }
+                      final people = (snapshot.data ?? [])
+                          .where((item) => item['id'] != null)
+                          .toList();
+                      if (people.isEmpty) {
+                        return EmptyNotice(
+                          icon: LucideIcons.searchX,
+                          t('Aucun résultat', 'No results'),
                         );
-                },
+                      }
+                      return ListView(
+                        padding: const EdgeInsets.only(top: 14, bottom: 32),
+                        children: [
+                          Panel(
+                            radius: 14,
+                            child: Column(
+                              children: [
+                                for (var i = 0; i < people.length; i++) ...[
+                                  if (i > 0) Divider(height: 1, color: p.line),
+                                  _recipientRow(people[i]),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _recipientRow(Json person) {
+    final p = Palette.of(context);
+    final mail = person['mail'] as String?;
+    final name = (person['displayName'] ?? mail ?? person['id']).toString();
+    return InkWell(
+      onTap: () => Navigator.pop(context, (person, type)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            _RoundIcon(type == 'user' ? LucideIcons.user : LucideIcons.users),
+            const SizedBox(width: 13),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  if (mail != null && mail != name) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      mail,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: p.muted, fontSize: 12),
+                    ),
+                  ],
+                ],
               ),
             ),
           ],
@@ -926,17 +1222,16 @@ class _LinkFormState extends State<_LinkForm> {
   Widget build(BuildContext context) {
     String t(String fr, String en) => tr(context, fr, en);
     final types = {
-      'view': t('Lecture seule', 'View only'),
-      'edit': t('Modification', 'Can edit'),
-      'internal': t('Interne', 'Internal'),
-      'blocksDownload': t(
-        'Lecture sans téléchargement',
-        'View without download',
-      ),
-      if (widget.folder && _publicLinks['upload'] != false)
-        'upload': t('Lecture et ajout de fichiers', 'View and upload'),
-      if (widget.folder && _publicLinks['supports_upload_only'] != false)
-        'createOnly': t('Dépôt uniquement', 'Upload only'),
+      for (final type in [
+        'view',
+        'edit',
+        'internal',
+        'blocksDownload',
+        if (widget.folder && _publicLinks['upload'] != false) 'upload',
+        if (widget.folder && _publicLinks['supports_upload_only'] != false)
+          'createOnly',
+      ])
+        type: linkTypeLabel(context, type),
     };
     return Scaffold(
       appBar: AppBar(
@@ -946,112 +1241,128 @@ class _LinkFormState extends State<_LinkForm> {
               : t('Modifier le lien', 'Edit link'),
         ),
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(19),
-        children: [
-          TextField(
-            controller: _name,
-            decoration: InputDecoration(
-              labelText: t('Nom du lien', 'Link name'),
-            ),
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            initialValue: types.containsKey(_type) ? _type : types.keys.first,
-            decoration: InputDecoration(
-              labelText: t('Permissions', 'Permissions'),
-            ),
-            items: [
-              for (final type in types.entries)
-                DropdownMenuItem(value: type.key, child: Text(type.value)),
-            ],
-            onChanged: _busy
-                ? null
-                : (value) => setState(() {
-                    _type = value!;
-                    _removePassword = false;
-                    _errorText = null;
-                  }),
-          ),
-          const SizedBox(height: 12),
-          if (_type != 'internal')
-            TextField(
-              controller: _password,
-              obscureText: true,
-              enabled: !_removePassword,
-              decoration: InputDecoration(
-                labelText: _requiresPassword
-                    ? t('Mot de passe requis', 'Password required')
-                    : t('Mot de passe', 'Password'),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 680),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(19, 12, 19, 32),
+            children: [
+              TextField(
+                controller: _name,
+                decoration: InputDecoration(
+                  labelText: t('Nom du lien', 'Link name'),
+                ),
               ),
-            ),
-          if (widget.permission?['hasPassword'] == true &&
-              _type != 'internal' &&
-              !_requiresPassword)
-            CheckboxListTile(
-              value: _removePassword,
-              title: Text(t('Retirer le mot de passe', 'Remove password')),
-              onChanged: _busy
-                  ? null
-                  : (value) => setState(() => _removePassword = value ?? false),
-            ),
-          ListTile(
-            leading: const Icon(LucideIcons.calendar),
-            title: Text(t('Expiration', 'Expiration')),
-            subtitle: Text(
-              _expiration == null
-                  ? t('Aucune', 'None')
-                  : dateLabel(context, _expiration!),
-            ),
-            onTap: _busy
-                ? null
-                : () async {
-                    final now = DateTime.now();
-                    final day = await showDatePicker(
-                      context: context,
-                      firstDate: DateUtils.dateOnly(now),
-                      initialDate: _expiration?.isAfter(now) == true
-                          ? _expiration!.toLocal()
-                          : now,
-                      lastDate: DateTime(now.year + 10),
-                    );
-                    if (mounted && day != null) {
-                      setState(
-                        () => _expiration = DateTime(
-                          day.year,
-                          day.month,
-                          day.day,
-                          23,
-                          59,
-                          59,
-                        ),
-                      );
-                    }
-                  },
-            trailing: _expiration != null && !_mandatoryExpiration
-                ? IconButton(
-                    tooltip: t(
-                      'Retirer la date d’expiration',
-                      'Remove expiry date',
-                    ),
-                    onPressed: _busy
-                        ? null
-                        : () => setState(() => _expiration = null),
-                    icon: const Icon(LucideIcons.x),
-                  )
-                : null,
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: types.containsKey(_type)
+                    ? _type
+                    : types.keys.first,
+                decoration: InputDecoration(
+                  labelText: t('Permissions', 'Permissions'),
+                ),
+                items: [
+                  for (final type in types.entries)
+                    DropdownMenuItem(value: type.key, child: Text(type.value)),
+                ],
+                onChanged: _busy
+                    ? null
+                    : (value) => setState(() {
+                        _type = value!;
+                        _removePassword = false;
+                        _errorText = null;
+                      }),
+              ),
+              const SizedBox(height: 12),
+              if (_type != 'internal')
+                TextField(
+                  controller: _password,
+                  obscureText: true,
+                  enabled: !_removePassword,
+                  decoration: InputDecoration(
+                    labelText: _requiresPassword
+                        ? t('Mot de passe requis', 'Password required')
+                        : t('Mot de passe', 'Password'),
+                  ),
+                ),
+              if (widget.permission?['hasPassword'] == true &&
+                  _type != 'internal' &&
+                  !_requiresPassword)
+                CheckboxListTile(
+                  value: _removePassword,
+                  title: Text(t('Retirer le mot de passe', 'Remove password')),
+                  onChanged: _busy
+                      ? null
+                      : (value) =>
+                            setState(() => _removePassword = value ?? false),
+                ),
+              const SizedBox(height: 12),
+              Panel(
+                radius: 14,
+                child: ListTile(
+                  leading: const Icon(LucideIcons.calendar),
+                  title: Text(t('Expiration', 'Expiration')),
+                  subtitle: Text(
+                    _expiration == null
+                        ? t('Aucune', 'None')
+                        : dateLabel(context, _expiration!),
+                  ),
+                  onTap: _busy
+                      ? null
+                      : () async {
+                          final now = DateTime.now();
+                          final day = await showDatePicker(
+                            context: context,
+                            firstDate: DateUtils.dateOnly(now),
+                            initialDate: _expiration?.isAfter(now) == true
+                                ? _expiration!.toLocal()
+                                : now,
+                            lastDate: DateTime(now.year + 10),
+                          );
+                          if (mounted && day != null) {
+                            setState(
+                              () => _expiration = DateTime(
+                                day.year,
+                                day.month,
+                                day.day,
+                                23,
+                                59,
+                                59,
+                              ),
+                            );
+                          }
+                        },
+                  trailing: _expiration != null && !_mandatoryExpiration
+                      ? IconButton(
+                          tooltip: t(
+                            'Retirer la date d’expiration',
+                            'Remove expiry date',
+                          ),
+                          onPressed: _busy
+                              ? null
+                              : () => setState(() => _expiration = null),
+                          icon: const Icon(LucideIcons.x),
+                        )
+                      : null,
+                ),
+              ),
+              if (_errorText != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    _errorText!,
+                    style: TextStyle(color: Palette.of(context).danger),
+                  ),
+                ),
+              const SizedBox(height: 16),
+              FilledButton(
+                style: sheetPrimaryStyle(context),
+                onPressed: _busy ? null : _submit,
+                child: Text(t('Enregistrer', 'Save')),
+              ),
+            ],
           ),
-          if (_errorText != null)
-            Text(
-              _errorText!,
-              style: TextStyle(color: Palette.of(context).danger),
-            ),
-          const SizedBox(height: 12),
-          FilledButton(
-            onPressed: _busy ? null : _submit,
-            child: Text(t('Enregistrer', 'Save')),
-          ),
-        ],
+        ),
       ),
     );
   }
