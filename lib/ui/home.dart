@@ -108,6 +108,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _prefs.addListener(_preferenceChanged);
+    _updates.addListener(_updateNotice);
     if (Platform.isAndroid) {
       Phone.channel.setMethodCallHandler((call) async {
         if (call.method == 'shareReady') await _checkIncoming();
@@ -120,6 +121,73 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       await _checkIncoming();
       await _checkUpdate();
     });
+  }
+
+  static const _updateNoticeId = 690000;
+  UpdateStage _updateStage = UpdateStage.idle;
+  int _updatePercent = -2;
+
+  /// Mirrors the update download in a notification of its own (channel
+  /// "Updates"), so it can be followed, and found again, with Arche in the
+  /// background. Progress moves in steps of 5 % to spare the notification.
+  void _updateNotice() {
+    if (!Platform.isAndroid || !_prefs.enabled('notifications')) return;
+    final stage = _updates.stage;
+    final before = _updateStage;
+    _updateStage = stage;
+    final release = _updates.release;
+    if (release == null) return;
+    final name = 'Arche ${release.version}';
+    void post(String status, {int? progress, bool terminal = false}) =>
+        unawaited(
+          Phone.notifyDownload(
+            id: _updateNoticeId,
+            name: name,
+            status: status,
+            progress: progress,
+            terminal: terminal,
+            channel: 'updates',
+          ).catchError((Object _) {}),
+        );
+    if (stage == UpdateStage.downloading) {
+      final progress = _updates.progress;
+      final percent = progress == null ? -1 : (progress * 100).floor() ~/ 5 * 5;
+      if (before != UpdateStage.downloading) {
+        _updatePercent = -2;
+        unawaited(Phone.requestNotifications().catchError((Object _) {}));
+      }
+      if (percent == _updatePercent) return;
+      _updatePercent = percent;
+      post(
+        t('Téléchargement de la mise à jour', 'Downloading the update'),
+        progress: percent,
+      );
+    } else if (before == UpdateStage.downloading) {
+      if (_updates.downloaded) {
+        // In the foreground the installer is already on screen.
+        if (WidgetsBinding.instance.lifecycleState ==
+            AppLifecycleState.resumed) {
+          unawaited(
+            Phone.cancelNotification(_updateNoticeId).catchError((Object _) {}),
+          );
+        } else {
+          post(
+            t(
+              'Mise à jour téléchargée, ouvrez Arche pour l’installer',
+              'Update downloaded, open Arche to install it',
+            ),
+            progress: 100,
+            terminal: true,
+          );
+        }
+      } else if (stage == UpdateStage.failed) {
+        post(t('Échec du téléchargement', 'Download failed'), terminal: true);
+      } else {
+        unawaited(
+          Phone.cancelNotification(_updateNoticeId).catchError((Object _) {}),
+        );
+      }
+    }
   }
 
   /// At launch: look for a newer release, and offer it the first time only.
@@ -138,6 +206,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _prefs.removeListener(_preferenceChanged);
+    _updates.removeListener(_updateNotice);
     _scroll.dispose();
     if (widget.updates == null) _updates.dispose();
     if (Platform.isAndroid) Phone.channel.setMethodCallHandler(null);

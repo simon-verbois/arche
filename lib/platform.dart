@@ -122,15 +122,22 @@ class Phone {
     required String status,
     int? progress,
     bool terminal = false,
+    String channel = 'downloads',
   }) async {
     if (!Platform.isAndroid) return;
-    await channel.invokeMethod<void>('notifyDownload', {
+    await Phone.channel.invokeMethod<void>('notifyDownload', {
+      'channel': channel,
       'id': id,
       'name': name,
       'status': status,
       'progress': progress,
       'terminal': terminal,
     });
+  }
+
+  static Future<void> cancelNotification(int id) async {
+    if (!Platform.isAndroid) return;
+    await channel.invokeMethod<void>('cancelNotification', {'id': id});
   }
 
   static Future<List<Map<String, String>>> apps(String mime) async {

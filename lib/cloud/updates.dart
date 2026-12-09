@@ -4,6 +4,10 @@ import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
 
+/// Only the GitHub APK updates itself (`--dart-define=ARCHE_SELF_UPDATE=true`).
+/// Builds for stores or F-Droid leave it off and rely on their own updater.
+const selfUpdate = bool.fromEnvironment('ARCHE_SELF_UPDATE');
+
 /// Turns a calendar version (`YYYY.W.ID`) into the number Android compares, the
 /// same one `scripts/version.sh` puts in `versionCode`. Null for anything else.
 int? versionCode(String version) {

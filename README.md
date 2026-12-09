@@ -40,7 +40,7 @@ when a pinned version changes.
 
 ## Updates
 
-On Android, Arche checks the project's latest GitHub release at launch (the check can be turned off in Settings) and offers a newer version once. Settings → Updates checks on demand, downloads `eu.arche.arche_<code>.apk`, verifies its SHA-256 against the hash GitHub publishes (or `SHA256SUMS`) and hands it to the system installer. Android only accepts the update if it is signed with the same key as the installed app. Only the repository's own `releases/download/<tag>/` files are accepted. The first release containing this feature has to be installed by hand.
+On Android, Arche checks the project's latest GitHub release at launch (the check can be turned off in Settings) and offers a newer version once. Settings → Updates checks on demand, downloads `eu.arche.arche_<code>.apk`, verifies its SHA-256 against the hash GitHub publishes (or `SHA256SUMS`) and hands it to the system installer. Android only accepts the update if it is signed with the same key as the installed app. Only the repository's own `releases/download/<tag>/` files are accepted. The first release containing this feature has to be installed by hand. This is a feature of the GitHub APK only: it is compiled in with `flutter build apk --dart-define=ARCHE_SELF_UPDATE=true` (what the release pipeline does), which also adds the `REQUEST_INSTALL_PACKAGES` permission. Without that flag (F-Droid, Play Store, `flutter run`) neither the check nor the permission exist, and the store updates the app. The download has its own notification category and follows the Notifications setting.
 
 ## Signing in
 

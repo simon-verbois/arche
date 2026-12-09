@@ -30,17 +30,21 @@ enum UpdateProblem { network, verify, install }
 class UpdateController extends ChangeNotifier {
   UpdateController({Updater? updater, this._current, bool? supported})
     : _updater = updater ?? Updater(),
-      supported = supported ?? Platform.isAndroid;
+      supported = supported ?? (Platform.isAndroid && selfUpdate);
 
   final Updater _updater;
   String? _current;
 
-  /// Installing an APK only makes sense on Android.
+  /// Installing an APK only makes sense on Android, in the GitHub build.
   final bool supported;
 
   UpdateStage stage = UpdateStage.idle;
   UpdateProblem? problem;
   AppRelease? release;
+
+  /// The release has been downloaded and checked, whether or not the system
+  /// installer could be shown (it cannot while Arche is in the background).
+  bool downloaded = false;
 
   /// 0..1 while downloading, null when the size is not known.
   double? progress;
@@ -88,6 +92,7 @@ class UpdateController extends ChangeNotifier {
     final target = release;
     if (target == null || stage == UpdateStage.downloading) return;
     progress = 0;
+    downloaded = false;
     _cancel = CancelToken();
     _set(UpdateStage.downloading);
     try {
@@ -99,6 +104,7 @@ class UpdateController extends ChangeNotifier {
           notifyListeners();
         },
       );
+      downloaded = true;
       final started = await Phone.installApk(file);
       _set(started ? UpdateStage.available : UpdateStage.needsPermission);
     } on UpdateException catch (error) {

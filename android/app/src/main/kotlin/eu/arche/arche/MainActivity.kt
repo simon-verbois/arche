@@ -207,8 +207,13 @@ class MainActivity : AudioServiceFragmentActivity() {
                             call.argument<String>("name").orEmpty(),
                             call.argument<String>("status").orEmpty(),
                             call.argument<Int>("progress"),
-                            call.argument<Boolean>("terminal") == true
+                            call.argument<Boolean>("terminal") == true,
+                            if (call.argument<String>("channel") == "updates") UPDATES_CHANNEL else DOWNLOADS_CHANNEL
                         )
+                        result.success(null)
+                    }
+                    "cancelNotification" -> {
+                        cancelNotification(this, call.argument<Int>("id") ?: 0)
                         result.success(null)
                     }
                     "notify" -> {

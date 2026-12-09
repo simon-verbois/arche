@@ -12,12 +12,16 @@ import android.os.Build
 internal const val DOWNLOADS_CHANNEL = "arche_downloads"
 internal const val TRANSFERS_CHANNEL = "arche_transfers"
 internal const val SYNC_CHANNEL = "arche_transfer_service"
+internal const val UPDATES_CHANNEL = "arche_updates"
 
 internal fun configureNotifications(context: Context) {
     if (Build.VERSION.SDK_INT < 26) return
     val manager = context.getSystemService(NotificationManager::class.java)
     manager.createNotificationChannel(NotificationChannel(
         DOWNLOADS_CHANNEL, context.getString(R.string.notification_downloads), NotificationManager.IMPORTANCE_DEFAULT
+    ))
+    manager.createNotificationChannel(NotificationChannel(
+        UPDATES_CHANNEL, context.getString(R.string.notification_updates), NotificationManager.IMPORTANCE_DEFAULT
     ))
     manager.createNotificationChannel(NotificationChannel(
         TRANSFERS_CHANNEL, context.getString(R.string.notification_transfers), NotificationManager.IMPORTANCE_LOW
@@ -75,9 +79,9 @@ internal fun notifyTransfer(context: Context, id: Int, name: String, status: Str
     }
 }
 
-internal fun notifyDownload(context: Context, id: Int, name: String, status: String, progress: Int?, terminal: Boolean) {
+internal fun notifyDownload(context: Context, id: Int, name: String, status: String, progress: Int?, terminal: Boolean, channel: String = DOWNLOADS_CHANNEL) {
     if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-    val builder = notificationBuilder(context, DOWNLOADS_CHANNEL)
+    val builder = notificationBuilder(context, channel)
         .setSmallIcon(if (terminal) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_sys_download)
         .setContentTitle(name)
         .setContentText(status)
@@ -89,4 +93,8 @@ internal fun notifyDownload(context: Context, id: Int, name: String, status: Str
         .setAutoCancel(terminal)
     if (!terminal && progress != null) builder.setProgress(100, progress.coerceIn(0, 100), progress < 0)
     context.getSystemService(NotificationManager::class.java).notify(id, builder.build())
+}
+
+internal fun cancelNotification(context: Context, id: Int) {
+    context.getSystemService(NotificationManager::class.java).cancel(id)
 }

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [2026.50.4] - 2026-12-09
+
+### Added
+
+- The update download now has its own notification, in a new "Updates" notification category (progress while downloading, then "Update downloaded" if Arche is in the background, or the failure). It follows the Notifications setting.
+
+### Changed
+
+- Self-update (the check at launch, the Updates settings and the install permission) is now only part of the APK published on GitHub. Builds made from source without `--dart-define=ARCHE_SELF_UPDATE=true`, such as F-Droid or Play Store builds, no longer contain it and rely on the store to update.
+
 ## [2026.50.3] - 2026-12-09
 
 ### Changed

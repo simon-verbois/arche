@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">Arche</string>
     <string name="notification_downloads">Descargas</string>
+    <string name="notification_updates">Actualizaciones</string>
     <string name="notification_transfers">Tareas</string>
     <string name="notification_sync">Sincronización en segundo plano</string>
     <string name="documents_offline">Mostrando contenido guardado sin conexión</string>
