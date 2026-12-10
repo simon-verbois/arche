@@ -39,14 +39,27 @@ extension _FileActions on _HomeState {
         if (mounted && identical(store, _store) && _folder == folder) {
           await _openFolder(childUri(folder, [name]), name);
         }
-      } else if (action == 'files' || action == 'photos') {
-        final result = await FilePicker.pickFiles(
-          type: action == 'photos' ? FileType.media : FileType.any,
-        );
+      } else if (action == 'files') {
+        final result = await FilePicker.pickFiles();
         if (result.isEmpty || !mounted || !identical(store, _store)) return;
         for (final file in result) {
           final stream = file.readAsByteStream();
           await store.queueUpload(folder, _safeName(file.name), stream);
+        }
+        if (mounted) {
+          _toast(t('Import ajouté aux tâches', 'Import added to tasks'));
+        }
+      } else if (action == 'photos') {
+        // The system photo picker (Android Photo Picker, iOS photo library),
+        // not the documents browser.
+        final result = await ImagePicker().pickMultipleMedia();
+        if (result.isEmpty || !mounted || !identical(store, _store)) return;
+        for (final file in result) {
+          await store.queueUpload(
+            folder,
+            _safeName(file.name),
+            file.openRead(),
+          );
         }
         if (mounted) {
           _toast(t('Import ajouté aux tâches', 'Import added to tasks'));

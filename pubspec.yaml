@@ -1,7 +1,7 @@
 name: arche
 description: Client mobile indépendant pour OpenCloud.
 publish_to: none
-version: 2026.50.4+2026500004
+version: 2026.50.5+2026500005
 
 environment:
   sdk: ^3.13.5
@@ -34,6 +34,7 @@ dependencies:
   markdown: ^7.3.1
   audio_service: ^0.18.19
   just_audio: ^0.10.6
+  image_picker: ^1.2.4
 
 dev_dependencies:
   integration_test:

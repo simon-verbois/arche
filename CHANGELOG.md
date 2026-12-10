@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [2026.50.5] - 2026-12-10
+
+### Fixed
+
+- Add > Import a photo now opens the system photo picker (Android Photo Picker, iOS photo library) with your gallery and multiple selection, instead of the files browser.
+
 ## [2026.50.4] - 2026-12-09
 
 ### Added
