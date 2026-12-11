@@ -139,27 +139,39 @@ class ArcheDocumentsProvider : DocumentsProvider() {
         val name = documentId.substringAfterLast('/')
         val directory = File(context!!.filesDir, "provider-uploads/${UUID.randomUUID()}").apply { mkdirs() }
         val staged = File(directory, name.takeUnless { it.isBlank() } ?: "File")
+        val pending = File(begun["journal"] as String, "${directory.name}.json")
+        val receipt = File(pending.parentFile, "${directory.name}.writing")
         try {
             // A truncating mode starts from nothing; everything else keeps the current content.
             if (!mode.contains('t') && mode != "w") {
                 val answer = host.call("read", mapOf("id" to documentId, "request" to request)) as Map<*, *>
                 File(answer["path"] as String).copyTo(staged, overwrite = true)
             }
+            // Prepare the receipt before the editor gets a descriptor. Publish it only on a clean close.
+            val data = org.json.JSONObject()
+                .put("id", documentId).put("path", staged.absolutePath)
+                .put("etag", etag ?: org.json.JSONObject.NULL)
+            receipt.outputStream().use { out ->
+                out.write(data.toString().toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
             val parsed = ParcelFileDescriptor.parseMode(mode) or ParcelFileDescriptor.MODE_CREATE
             return ParcelFileDescriptor.open(staged, parsed, Handler(writer.looper)) { error ->
                 if (error == null) {
-                    // The client finished cleanly: hand the result to the durable upload queue.
-                    try {
-                        host.call("commit", mapOf("id" to documentId, "path" to staged.absolutePath, "etag" to etag))
-                    } catch (failure: Exception) {
-                        directory.deleteRecursively()
+                    if (receipt.renameTo(pending)) {
+                        // The journal now owns the file, even if the engine stops or the network stalls.
+                        runCatching { host.call("resume") }
+                    } else {
+                        android.util.Log.e("ArcheDocuments", "Could not publish pending document edit")
                     }
                 } else {
+                    receipt.delete()
                     // The writer died mid-way; uploading a partial file would corrupt the original.
                     directory.deleteRecursively()
                 }
             }
         } catch (error: Exception) {
+            receipt.delete()
             directory.deleteRecursively()
             throw error
         }

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show FlutterError, FlutterErrorDetails;
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -18,7 +19,6 @@ const _maxAttempts = 6;
 const _staleAfter = Duration(seconds: 20);
 const _cacheLimit = 1024 * 1024 * 1024;
 const _cacheAge = Duration(days: 3);
-const _pendingAge = Duration(days: 7);
 
 /// Identifies a document exposed to the Android Storage Access Framework.
 ///
@@ -164,11 +164,7 @@ class DocumentsService {
           arguments['id']! as String,
           arguments['request'] as int?,
         ),
-        'commit' => await commit(
-          arguments['id']! as String,
-          arguments['path']! as String,
-          arguments['etag'] as String?,
-        ),
+        'resume' => _scheduleResume(),
         'create' => await create(
           arguments['parent']! as String,
           arguments['mime']! as String,
@@ -420,6 +416,7 @@ class DocumentsService {
     final id = DocId.parse(value);
     final cached = _listings[value];
     if (cached != null && DateTime.now().difference(cached.$1) < _staleAfter) {
+      await _cloud(id.account);
       return {'items': _items(id, cached.$2), 'stale': false};
     }
     final (cloud, _, uri) = await _resolve(id);
@@ -462,7 +459,7 @@ class DocumentsService {
     final file = await _entry(cloud, uri, id);
     if (file.folder) throw const _Failure('unsupported', 'Folder');
     if (!file.allows('W')) throw const _Failure('denied', 'Read only');
-    return {'etag': file.etag};
+    return {'etag': file.etag, 'journal': (await _journal).path};
   }
 
   Future<Map<String, Object?>> read(String value, int? request) async {
@@ -477,7 +474,7 @@ class DocumentsService {
     final version =
         file.etag ?? file.modified?.toIso8601String() ?? '${file.size}';
     final folder = Directory(
-      '${(await _cache).path}/files/${digest('${file.key}:$version')}',
+      '${(await _cache).path}/accounts/${digest(id.account)}/files/${digest('${file.key}:$version')}',
     );
     final target = File('${folder.path}/${localName(file.name)}');
     if (await target.exists()) {
@@ -493,6 +490,7 @@ class DocumentsService {
     try {
       await cloud.download(file.uri, stage, token, (_, _) {});
       await stage.rename(target.path);
+      _cacheWritten(target);
     } finally {
       if (request != null) _cancels.remove(request);
       if (await stage.exists()) await stage.delete();
@@ -511,24 +509,46 @@ class DocumentsService {
     int height,
     int? request,
   ) async {
-    final id = DocId.parse(value);
-    final (cloud, _, uri) = await _resolve(id);
-    final file = await _entry(cloud, uri, id);
-    if (file.folder || !file.preview) {
-      throw const _Failure('unsupported', 'No preview');
+    final token = CancelToken();
+    if (request != null) _cancels[request] = token;
+    try {
+      final id = DocId.parse(value);
+      final (cloud, _, uri) = await _resolve(id);
+      final file = await _entry(cloud, uri, id);
+      if (file.folder || !file.preview) {
+        throw const _Failure('unsupported', 'No preview');
+      }
+      final x = width.clamp(32, 512), y = height.clamp(32, 512);
+      final target = File(
+        '${(await _cache).path}/accounts/${digest(id.account)}/thumbnails/${digest('${file.key}:${file.etag}:$x:$y')}',
+      );
+      if (token.isCancelled) throw token.cancelError!;
+      if (await target.exists()) {
+        await target.setLastModified(DateTime.now());
+        return target.path;
+      }
+      final bytes = await cloud.bytes(
+        file.uri.replace(
+          queryParameters: {'preview': '1', 'x': '$x', 'y': '$y'},
+        ),
+        limit: 2 * 1024 * 1024,
+        cancel: token,
+      );
+      await target.parent.create(recursive: true);
+      final stage = File(
+        '${target.path}.${DateTime.now().microsecondsSinceEpoch}.part',
+      );
+      try {
+        await stage.writeAsBytes(bytes, flush: true);
+        await stage.rename(target.path);
+        _cacheWritten(target);
+      } finally {
+        if (await stage.exists()) await stage.delete();
+      }
+      return target.path;
+    } finally {
+      if (request != null) _cancels.remove(request);
     }
-    final x = width.clamp(32, 512), y = height.clamp(32, 512);
-    final target = File(
-      '${(await _cache).path}/thumbnails/${digest('${file.key}:${file.etag}:$x:$y')}',
-    );
-    if (await target.exists()) return target.path;
-    final bytes = await cloud.bytes(
-      file.uri.replace(queryParameters: {'preview': '1', 'x': '$x', 'y': '$y'}),
-      limit: 2 * 1024 * 1024,
-    );
-    await target.parent.create(recursive: true);
-    await target.writeAsBytes(bytes, flush: true);
-    return target.path;
   }
 
   // Space identifiers contain characters that servers and clients percent-encode
@@ -620,40 +640,26 @@ class DocumentsService {
 
   // ---- Durable uploads -----------------------------------------------------
 
-  /// Uploads [path] as the new content of [value]. The request is journaled
-  /// first so it survives a process stop and is retried on the next start.
-  Future<void> commit(String value, String path, String? etag) async {
-    final entry = File(
-      '${(await _journal).path}/${digest('$value:$path')}.json',
-    );
-    await entry.writeAsString(
-      jsonEncode({
-        'id': value,
-        'path': path,
-        'etag': etag,
-        'created': DateTime.now().toIso8601String(),
-        'attempts': 0,
+  Object? _scheduleResume() {
+    unawaited(
+      resume().catchError((Object error, StackTrace stack) {
+        FlutterError.reportError(
+          FlutterErrorDetails(exception: error, stack: stack),
+        );
       }),
-      flush: true,
     );
-    await _flush(entry);
+    return null;
   }
 
   Future<void> resume() async {
     final directory = await _journal;
-    for (final entity in directory.listSync().whereType<File>()) {
-      if (!entity.path.endsWith('.json')) continue;
-      final data = await _readJson(entity);
-      final created = DateTime.tryParse(data?['created'] as String? ?? '');
-      if (data == null ||
-          created == null ||
-          DateTime.now().difference(created) > _pendingAge ||
-          !await File(data['path'] as String).exists()) {
-        await _discard(entity, data);
-        continue;
+    final uploads = <Future<void>>[];
+    await for (final entity in directory.list()) {
+      if (entity is File && entity.path.endsWith('.json')) {
+        uploads.add(_flush(entity));
       }
-      unawaited(_flush(entity));
     }
+    await Future.wait(uploads);
   }
 
   Future<void> _discard(File entry, Json? data) async {
@@ -682,6 +688,10 @@ class DocumentsService {
         final data = await _readJson(entry);
         if (data == null) return;
         final id = DocId.parse(data['id'] as String);
+        if (!await File(data['path'] as String).exists()) {
+          await _discard(entry, data);
+          return;
+        }
         try {
           await _upload(
             id,
@@ -699,12 +709,12 @@ class DocumentsService {
           final transient =
               status == null || status == 408 || status == 429 || status >= 500;
           if (!transient || attempt + 1 >= _maxAttempts) {
-            await _fail(id, data, permanent: !transient);
+            await _fail(id, permanent: !transient);
             return;
           }
           await Future<void>.delayed(Duration(seconds: 5 * (1 << attempt)));
         } on _Failure {
-          await _discard(entry, data);
+          await _fail(id, permanent: true);
           return;
         }
       }
@@ -714,7 +724,7 @@ class DocumentsService {
     }
   }
 
-  Future<void> _fail(DocId id, Json data, {required bool permanent}) async {
+  Future<void> _fail(DocId id, {required bool permanent}) async {
     await host
         .invokeMethod<void>('notify', {
           'id': id.value.hashCode & 0x7fffffff,
@@ -769,33 +779,63 @@ class DocumentsService {
 
   // ---- Cache ---------------------------------------------------------------
 
-  /// Drops old provider downloads so the cache never grows without bound.
-  Future<void> trimCache() async {
-    final root = Directory('${(await _cache).path}/files');
-    if (!await root.exists()) return;
-    final entries = <(FileSystemEntity, DateTime, int)>[];
-    var total = 0;
-    for (final folder in root.listSync().whereType<Directory>()) {
-      var size = 0;
-      var used = DateTime.fromMillisecondsSinceEpoch(0);
-      for (final file in folder.listSync().whereType<File>()) {
-        size += file.lengthSync();
-        final modified = file.lastModifiedSync();
-        if (modified.isAfter(used)) used = modified;
-      }
-      total += size;
-      entries.add((folder, used, size));
+  int _cacheWrites = 0;
+  bool _trimming = false;
+
+  void _cacheWritten(File file) {
+    if (++_cacheWrites % 16 == 0) {
+      unawaited(trimCache(keep: file.path).catchError((Object _) {}));
     }
-    entries.sort((a, b) => a.$2.compareTo(b.$2));
-    final limit = DateTime.now().subtract(_cacheAge);
-    for (final (folder, used, size) in entries) {
-      if (used.isAfter(limit) && total <= _cacheLimit) continue;
-      try {
-        await folder.delete(recursive: true);
-        total -= size;
-      } on FileSystemException {
-        // In use by a client; try again on the next start.
+  }
+
+  static Future<void> purgeCache(String account) async {
+    final root = await getTemporaryDirectory();
+    final directory = Directory(
+      '${root.path}/provider/accounts/${digest(account)}',
+    );
+    if (await directory.exists()) await directory.delete(recursive: true);
+  }
+
+  Future<void> trimCache({String? keep}) async {
+    if (_trimming) return;
+    _trimming = true;
+    try {
+      final root = await _cache;
+      // Previous versions had a shared namespace which cannot be attributed to accounts.
+      for (final name in ['files', 'thumbnails']) {
+        final legacy = Directory('${root.path}/$name');
+        if (await legacy.exists()) await legacy.delete(recursive: true);
       }
+      final accounts = Directory('${root.path}/accounts');
+      if (!await accounts.exists()) return;
+      final entries = <(File, FileStat)>[];
+      var total = 0;
+      await for (final file in accounts.list(
+        recursive: true,
+        followLinks: false,
+      )) {
+        if (file is! File || file.path.endsWith('.part')) continue;
+        final stat = await file.stat();
+        if (stat.type != FileSystemEntityType.file) continue;
+        total += stat.size;
+        if (file.path != keep) entries.add((file, stat));
+      }
+      entries.sort((a, b) => a.$2.modified.compareTo(b.$2.modified));
+      final cutoff = DateTime.now().subtract(_cacheAge);
+      for (final (file, stat) in entries) {
+        if (stat.modified.isAfter(cutoff) && total <= _cacheLimit) break;
+        try {
+          await file.delete();
+          total -= stat.size;
+          if (file.parent.parent.path.endsWith('/files')) {
+            await file.parent.delete();
+          }
+        } on FileSystemException {
+          // A concurrent request or account removal may have changed the cache.
+        }
+      }
+    } finally {
+      _trimming = false;
     }
   }
 }

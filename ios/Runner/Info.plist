@@ -28,6 +28,8 @@
 	<array><dict>
 		<key>CFBundleURLSchemes</key><array><string>oc</string></array>
 	</dict></array>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Select photos and videos to upload to your OpenCloud account.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Unlock Arche using Face ID.</string>
 	<key>UIBackgroundModes</key>

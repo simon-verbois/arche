@@ -106,6 +106,11 @@ void main() {
     expect(find.byIcon(LucideIcons.arrowDownLeft), findsOneWidget);
     await tester.tap(find.byTooltip('Shares · Received'));
     await tester.pumpAndSettle();
+    expect(
+      find.widgetWithIcon(PopupMenuItem<int>, LucideIcons.check),
+      findsOneWidget,
+    );
+    expect(find.widgetWithText(PopupMenuItem<int>, 'Received'), findsOneWidget);
     await tester.tap(find.text('Links'));
     await tester.pumpAndSettle();
     expect(selected, 3);

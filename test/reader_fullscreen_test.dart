@@ -60,6 +60,7 @@ void main() {
         folder: false,
         mime: 'image/jpeg',
       );
+      String? chosen;
       await tester.pumpWidget(
         MaterialApp(
           locale: const Locale('fr'),
@@ -71,7 +72,9 @@ void main() {
             storage: _ImageStorage(File('assets/brand/app-icon.png')),
             preferences: preferences,
             siblings: [file],
-            onMenu: (_) async {},
+            share: (selected) async {
+              chosen = selected.name;
+            },
             open: (_) async {},
           ),
         ),
@@ -91,6 +94,15 @@ void main() {
       await tester.tap(find.byKey(const Key('readingDocument')));
       await tester.pumpAndSettle();
       expect(find.byType(AppBar), findsOneWidget);
+      tester.view.physicalSize = const Size(390, 320);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Actions'));
+      await tester.pumpAndSettle();
+      expect(find.text('Rotation').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('Partager'));
+      await tester.pumpAndSettle();
+      expect(chosen, file.name);
+      expect(find.byTooltip('Actions'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -126,7 +138,7 @@ void main() {
           storage: storage,
           preferences: preferences,
           siblings: photos,
-          onMenu: (_) async {},
+          share: (_) async {},
           open: (_) async {},
         ),
       ),

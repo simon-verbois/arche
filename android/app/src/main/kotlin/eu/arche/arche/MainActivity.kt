@@ -44,6 +44,7 @@ class MainActivity : AudioServiceFragmentActivity() {
         pendingShare = intent.takeIf { isShare(it) }
         TransferRecoveryJob.foregroundStarting()
         val engine = com.ryanheise.audioservice.AudioServicePlugin.getFlutterEngine(this)
+        if (!engine.plugins.has(SessionLock::class.java)) engine.plugins.add(SessionLock())
         TransferRecoveryJob.foregroundAttached(engine)
         MethodChannel(engine.dartExecutor.binaryMessenger, "eu.arche/startup").setMethodCallHandler { call, result ->
             if (call.method == "awaitTransferRecovery") TransferRecoveryJob.awaitForeground(result)

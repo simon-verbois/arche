@@ -1,8 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../cloud/opencloud.dart';
 import 'localizations.dart';
+
+part 'overlay_menu.dart';
 
 String tr(BuildContext context, String fr, String en) {
   final code = Localizations.localeOf(context).languageCode;
@@ -75,6 +79,15 @@ class Palette {
           fontSize: 20,
           fontWeight: FontWeight.w700,
           letterSpacing: -.4,
+        ),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        elevation: 0,
+        color: surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: line),
         ),
       ),
       bottomSheetTheme: BottomSheetThemeData(
@@ -640,9 +653,13 @@ class PageFilters extends StatelessWidget {
             iconSize: 16,
             inset: 5,
             onPressed: () async {
-              final filter = await actionSheet(context, title, [
+              final filter = await anchoredActions(context, [
                 for (var index = 0; index < options.length; index++)
-                  SheetAction(index, options[index].$1, options[index].$2),
+                  SheetAction(
+                    index,
+                    index == selected ? LucideIcons.check : options[index].$1,
+                    options[index].$2,
+                  ),
               ]);
               if (filter != null && context.mounted) onSelect(filter);
             },

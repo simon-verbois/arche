@@ -44,6 +44,17 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await tester.tap(find.text('Thème'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(PopupMenuItem<String>, 'Sombre'));
+    await tester.pumpAndSettle();
+    expect(preferences.theme, ThemeMode.dark);
+    await tester.tap(find.text('Langue'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
     for (final (label, expected) in [
       ('Compte test', () => switched),
       ('Ajouter une instance', () => added),

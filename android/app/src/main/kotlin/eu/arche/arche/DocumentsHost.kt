@@ -72,6 +72,7 @@ internal class DocumentsHost private constructor(private val context: Context) {
                     loader.startInitialization(context)
                     loader.ensureInitializationComplete(context, null)
                     val flutter = FlutterEngine(context)
+                    flutter.plugins.add(SessionLock())
                     engine = flutter
                     MethodChannel(flutter.dartExecutor.binaryMessenger, "eu.arche/documents-host").setMethodCallHandler { call, result ->
                         hostCall(call, latch, result)
@@ -94,7 +95,6 @@ internal class DocumentsHost private constructor(private val context: Context) {
             "ready" -> latch.countDown()
             "busy" -> setBusy(call.arguments == true)
             "changed" -> notifyChildren(call.argument<String>("id").orEmpty())
-            "rootsChanged" -> notifyRoots()
             "notify" -> notifyTransfer(
                 context, call.argument<Int>("id") ?: 0, call.argument<String>("name").orEmpty(),
                 call.argument<String>("status").orEmpty(), null

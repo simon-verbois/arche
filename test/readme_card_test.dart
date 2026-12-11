@@ -19,6 +19,13 @@ class _MemoryFile implements File {
   Future<String> readAsString({Encoding encoding = utf8}) async => content;
 
   @override
+  Future<int> length() async => utf8.encode(content).length;
+
+  @override
+  Stream<List<int>> openRead([int? start, int? end]) =>
+      Stream.value(utf8.encode(content).sublist(start ?? 0, end));
+
+  @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnsupportedError('Only readAsString is available in this test');
 }

@@ -278,23 +278,15 @@ void main() {
 
       await waitFor(find.text('Guide.md'));
       await tester.tap(find.text('Guide.md'));
-      await waitFor(find.byTooltip('Sommaire'));
-      final contentsButton = find.byWidgetPredicate(
-        (widget) => widget is IconButton && widget.tooltip == 'Sommaire',
-      );
-      for (
-        var attempt = 0;
-        attempt < 60 &&
-            tester.widget<IconButton>(contentsButton).onPressed == null;
-        attempt++
-      ) {
-        await tester.pump(const Duration(milliseconds: 100));
-      }
+      await waitFor(find.widgetWithText(SelectableText, 'Au départ'));
       await tester.pumpAndSettle();
-      await tester.tap(contentsButton);
-      await waitFor(find.widgetWithText(ListTile, 'Dernier chapitre'));
+      await tester.tap(find.byTooltip('Actions'));
+      await waitFor(find.text('Sommaire'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ListTile, 'Dernier chapitre'));
+      await tester.tap(find.text('Sommaire'));
+      await waitFor(find.text('Dernier chapitre').hitTestable().last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dernier chapitre').hitTestable().last);
       await tester.pumpAndSettle();
       final heading = find.widgetWithText(SelectableText, 'Dernier chapitre');
       expect(heading, findsOneWidget);
@@ -328,9 +320,7 @@ void main() {
     } finally {
       await cloud.delete(folder);
       await temp.delete(recursive: true);
-      sessions.accounts.clear();
-      sessions.active = null;
-      await sessions.save();
+      await sessions.remove(account.id);
     }
   }, skip: server.isEmpty || certificate.isEmpty || token.isEmpty);
 }

@@ -102,6 +102,7 @@ class TransferRecoveryJob : JobService() {
             loader.startInitialization(applicationContext)
             loader.ensureInitializationComplete(applicationContext, null)
             val flutter = FlutterEngine(applicationContext)
+            flutter.plugins.add(SessionLock())
             engine = flutter
             channel = MethodChannel(flutter.dartExecutor.binaryMessenger, CHANNEL).apply {
                 setMethodCallHandler { call, result ->

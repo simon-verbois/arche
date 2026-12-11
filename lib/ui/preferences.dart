@@ -158,23 +158,28 @@ class SettingsPage extends StatelessWidget {
             key,
             fallback ?? options.keys.first,
           );
-          return ListTile(
-            title: Text(name),
-            subtitle: Text(options[selected] ?? selected),
-            trailing: const Icon(LucideIcons.chevronRight, size: 18),
-            onTap: () async {
-              final value = await actionSheet(context, name, [
-                for (final option in options.entries)
-                  SheetAction(
-                    option.key,
-                    option.key == selected
-                        ? LucideIcons.check
-                        : LucideIcons.circle,
-                    option.value,
-                  ),
-              ]);
-              if (value != null) await preferences.put(key, value);
-            },
+          return Builder(
+            builder: (anchor) => ListTile(
+              title: Text(name),
+              subtitle: Text(options[selected] ?? selected),
+              trailing: const Icon(LucideIcons.chevronRight, size: 18),
+              onTap: () async {
+                final actions = [
+                  for (final option in options.entries)
+                    SheetAction(
+                      option.key,
+                      option.key == selected
+                          ? LucideIcons.check
+                          : LucideIcons.circle,
+                      option.value,
+                    ),
+                ];
+                final value = options.length <= 3
+                    ? await anchoredActions(anchor, actions, besideRow: true)
+                    : await actionSheet(anchor, name, actions);
+                if (value != null) await preferences.put(key, value);
+              },
+            ),
           );
         }
 

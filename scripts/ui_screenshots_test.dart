@@ -381,8 +381,9 @@ void main() {
 
   Future<(Preferences, Sessions, HttpServer)> setup(
     WidgetTester tester,
-    Size logical,
-  ) async {
+    Size logical, {
+    bool pausedDownload = false,
+  }) async {
     tester.view.devicePixelRatio = 2.625;
     tester.view.physicalSize = logical * 2.625;
     // A status bar and a gesture bar, as on the phone.
@@ -396,6 +397,24 @@ void main() {
     addTearDown(preferences.dispose);
     final directory = Directory.systemTemp.createTempSync('arche-review-');
     addTearDown(() => directory.deleteSync(recursive: true));
+    if (pausedDownload) {
+      final accountDir = Directory('${directory.path}/accounts/${_account.id}')
+        ..createSync(recursive: true);
+      File('${accountDir.path}/state.json').writeAsStringSync(
+        jsonEncode({
+          'transfers': [
+            {
+              'id': 'test-download',
+              'kind': 'download',
+              'uri': _root.resolve('Notes.txt').toString(),
+              'name': 'Notes.txt',
+              'path': '${accountDir.path}/Notes.txt',
+              'status': 'paused',
+            },
+          ],
+        }),
+      );
+    }
     final messenger = tester.binding.defaultBinaryMessenger;
     for (final (channel, result) in <(MethodChannel, Object?)>[
       (const MethodChannel('plugins.flutter.io/path_provider'), directory.path),
@@ -932,6 +951,37 @@ void main() {
     }, _Overrides(server.port)),
   );
 
+  testWidgets('a paused transfer offers resume and cancel in its popup', (
+    tester,
+  ) async {
+    _delay = Duration.zero;
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+      pausedDownload: true,
+    );
+    try {
+      await launch(tester, preferences, sessions, server);
+      await access(tester, server, () => tester.tap(find.byTooltip('Tasks')));
+      await access(tester, server, () => tester.tap(find.text('Notes.txt')));
+      expect(
+        find.widgetWithText(PopupMenuItem<String>, 'Resume'),
+        findsOneWidget,
+      );
+      expect(find.text('Pause'), findsNothing);
+      await _capture('transfer-paused-popup');
+      await access(
+        tester,
+        server,
+        () => tester.tap(find.text('Cancel transfer')),
+      );
+      expect(find.textContaining('Canceled'), findsOneWidget);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
+
   for (final dark in [false, true]) {
     testWidgets(
       'manage access: list, invite, link, revoke (${dark ? 'dark' : 'light'})',
@@ -982,12 +1032,17 @@ void main() {
 
           // Row menu, then revoke.
           await access(tester, server, () => tester.tap(find.text('Family')));
+          expect(
+            find.widgetWithText(PopupMenuItem<String>, 'Revoke access'),
+            findsOneWidget,
+          );
           await _capture('access-2-row-menu-$name');
           await access(
             tester,
             server,
             () => tester.tap(find.text('Revoke access')),
           );
+          expect(_shares.length, 3);
           await _capture('access-3-confirm-$name');
           await access(tester, server, () => tester.tap(find.text('Confirm')));
           expect(_shares.length, 2);
@@ -1152,6 +1207,29 @@ void main() {
         ];
         await launch(tester, preferences, sessions, server);
 
+        if (dark) {
+          await step(() => preferences.put('navigationActions', 'floating'));
+        }
+        await step(() => tester.tap(find.byTooltip('Sort')));
+        await step(() => tester.tap(find.text('Size')));
+        expect(preferences.value('sort', 'name'), 'size');
+        await step(() => tester.tap(find.byTooltip('Sort')));
+        await step(() => tester.tap(find.text('Name')));
+        await step(() => tester.tap(find.byTooltip('Select')));
+        await step(() => tester.tap(find.text('Garden plan.pdf')));
+        await step(() => tester.tap(find.byTooltip('Actions on selection')));
+        expect(
+          find.widgetWithText(PopupMenuItem<String>, 'Export'),
+          findsOneWidget,
+        );
+        await step(() => tester.tapAt(const Offset(20, 40)));
+        await step(() => tester.tap(find.byTooltip('Select')));
+        await step(() => tester.tap(find.byTooltip('Add')));
+        expect(find.byType(PopupMenuItem<String>), findsNWidgets(3));
+        await _capture('home-add-popup-$name');
+        await step(() => tester.tap(find.text('New folder')));
+        await step(() => tester.tap(find.text('Cancel')));
+
         // Markdown reader.
         await step(() => tester.tap(find.text('Project notes.md')));
         await step(() => _pumpReal(tester, 600));
@@ -1176,6 +1254,16 @@ void main() {
         await step(() => tester.tap(find.text('Garden plan.pdf')));
         await step(() => _pumpReal(tester, 1500));
         await _capture('readers-pdf-1-$name');
+        await step(() => tester.tap(find.byTooltip('Actions')));
+        expect(find.text('Delete'), findsNothing);
+        expect(find.text('Find in file'), findsOneWidget);
+        expect(find.textContaining('Go to page'), findsOneWidget);
+        expect(find.text('Share').hitTestable(), findsOneWidget);
+        await _capture('readers-pdf-menu-$name');
+        await step(() => tester.tap(find.text('Find in file')));
+        expect(find.byType(TextField), findsOneWidget);
+        await step(() => tester.tap(find.byTooltip('Close')));
+
         await step(() => tester.tapAt(const Offset(188, 400)));
         await step(() => _pumpReal(tester, 400));
         await _capture('readers-pdf-2-fullscreen-$name');

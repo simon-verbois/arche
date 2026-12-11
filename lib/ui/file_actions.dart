@@ -1,11 +1,11 @@
 part of 'home.dart';
 
 extension _FileActions on _HomeState {
-  Future<void> _add() async {
+  Future<void> _add(BuildContext anchor) async {
     final folder = _folder;
     final store = _store;
     if (folder == null || store == null) return;
-    final action = await actionSheet(context, t('Ajouter', 'Add'), [
+    final action = await anchoredActions(anchor, [
       SheetAction(
         'folder',
         LucideIcons.folder,
@@ -22,7 +22,12 @@ extension _FileActions on _HomeState {
         t('Importer une photo', 'Import a photo'),
       ),
     ]);
-    if (!mounted || !identical(store, _store)) return;
+    if (action == null ||
+        !mounted ||
+        !identical(store, _store) ||
+        _folder != folder) {
+      return;
+    }
     await _guard(() async {
       if (action == 'folder') {
         final name = await _fileName(t('Nouveau dossier', 'New folder'));
@@ -41,7 +46,7 @@ extension _FileActions on _HomeState {
         if (result.isEmpty || !mounted || !identical(store, _store)) return;
         for (final file in result) {
           final stream = file.readAsByteStream();
-          await store.queueUpload(folder, _safeName(file.name), stream);
+          await store.queueUpload(folder, localName(file.name), stream);
         }
         if (mounted) {
           _toast(t('Import ajouté aux tâches', 'Import added to tasks'));
@@ -49,14 +54,38 @@ extension _FileActions on _HomeState {
       } else if (action == 'photos') {
         // The system photo picker (Android Photo Picker, iOS photo library),
         // not the documents browser.
-        final result = await ImagePicker().pickMultipleMedia();
-        if (result.isEmpty || !mounted || !identical(store, _store)) return;
-        for (final file in result) {
-          await store.queueUpload(
-            folder,
-            _safeName(file.name),
-            file.openRead(),
-          );
+        if (_pickingPhotos) return;
+        _pickingPhotos = true;
+        try {
+          if (Platform.isAndroid) {
+            await _recoverPhotos();
+            if (!mounted || !identical(store, _store)) return;
+            final destination = [
+              store.cloud.account.id,
+              folder.toString(),
+              DateTime.now().microsecondsSinceEpoch.toString(),
+            ];
+            await _savePhotoImport(destination);
+            final files = await ImagePicker().pickMultipleMedia(
+              requestFullMetadata: false,
+            );
+            await _finishPhotoImport(destination, files);
+            if (files.isEmpty) return;
+          } else {
+            final files = await ImagePicker().pickMultipleMedia(
+              requestFullMetadata: false,
+            );
+            if (files.isEmpty || !mounted || !identical(store, _store)) return;
+            for (final file in files) {
+              await store.queueUpload(
+                folder,
+                localName(file.name),
+                file.openRead(),
+              );
+            }
+          }
+        } finally {
+          _pickingPhotos = false;
         }
         if (mounted) {
           _toast(t('Import ajouté aux tâches', 'Import added to tasks'));
@@ -65,8 +94,59 @@ extension _FileActions on _HomeState {
     });
   }
 
-  String _safeName(String name) {
-    return localName(name);
+  Future<void> _savePhotoImport(List<String> manifest) async {
+    if (!await _prefs.store.setStringList('photoDestination', manifest)) {
+      throw StateError('Photo destination');
+    }
+  }
+
+  Future<void> _finishPhotoImport(
+    List<String> destination,
+    List<XFile> files,
+  ) async {
+    final pending = [...destination, for (final file in files) file.path];
+    await _savePhotoImport(pending);
+    await _queueSavedPhotos(pending);
+  }
+
+  Future<void> _queueSavedPhotos(List<String> pending) async {
+    final account = widget.sessions.accounts
+        .where((a) => a.id == pending[0])
+        .firstOrNull;
+    if (account != null && pending.length > 3) {
+      final store = await _getStore(account);
+      final folder = Uri.parse(pending[1]);
+      while (pending.length > 3) {
+        final file = XFile(pending[3]);
+        await store.queueUpload(
+          folder,
+          localName(file.name),
+          file.openRead(),
+          importId: digest('${pending[2]}:${pending.length}:${file.path}'),
+        );
+        pending.removeAt(3);
+        await _savePhotoImport(pending);
+      }
+    }
+    await _prefs.store.remove('photoDestination');
+  }
+
+  Future<void> _recoverPhotos() => _photoRecovery ??= _restorePhotoManifest()
+      .whenComplete(() => _photoRecovery = null);
+
+  Future<void> _restorePhotoManifest() async {
+    final pending = _prefs.store.getStringList('photoDestination');
+    if (pending == null) return;
+    if (pending.length > 3) {
+      await _queueSavedPhotos(pending);
+      return;
+    }
+    final result = await ImagePicker().retrieveLostData();
+    if (result.exception case final failure?) {
+      await _prefs.store.remove('photoDestination');
+      throw failure;
+    }
+    await _finishPhotoImport(pending, result.files ?? []);
   }
 
   Future<String?> _fileName(
@@ -92,108 +172,116 @@ extension _FileActions on _HomeState {
         : null,
   );
 
-  Future<void> _fileMenu(CloudFile file, {bool reader = false}) async {
-    final store = _store;
-    if (store == null) return;
+  List<List<SheetAction<String>>> _fileActionGroups(
+    CloudFile file,
+    AccountStorage store,
+  ) {
     final sharing =
         file.id.isNotEmpty &&
         file.allows('R') &&
         asJson(_capabilities['files_sharing'])['api_enabled'] != false;
+    return <List<SheetAction<String>>>[
+      [
+        if (file.downloadable)
+          SheetAction('share', LucideIcons.share2, t('Partager', 'Share')),
+        if (sharing)
+          SheetAction(
+            'permissions',
+            LucideIcons.settings,
+            t('Gérer l’accès', 'Manage access'),
+          ),
+      ],
+      [
+        if (file.folder || file.downloadable)
+          SheetAction(
+            'offline',
+            LucideIcons.cloudDownload,
+            store.available(file)
+                ? t('Disponible hors ligne', 'Available offline')
+                : t('Rendre accessible hors ligne', 'Make available offline'),
+          ),
+      ],
+      [
+        SheetAction(
+          'favorite',
+          LucideIcons.star,
+          store.isFavorite(file)
+              ? t('Retirer des favoris', 'Remove from favorites')
+              : t('Ajouter aux favoris', 'Add to favorites'),
+        ),
+        if (file.downloadable)
+          SheetAction(
+            'download',
+            LucideIcons.download,
+            t('Enregistrer sur l’appareil', 'Save to device'),
+          ),
+        if (file.allows('N'))
+          SheetAction(
+            'rename',
+            LucideIcons.textCursorInput,
+            t('Renommer', 'Rename'),
+          ),
+        if (file.downloadable || file.folder)
+          SheetAction(
+            'copy',
+            LucideIcons.copyPlus,
+            t('Dupliquer', 'Duplicate'),
+          ),
+        if (file.allows('V'))
+          SheetAction('move', LucideIcons.move, t('Déplacer', 'Move')),
+        if (file.downloadable)
+          SheetAction(
+            'choose',
+            LucideIcons.externalLink,
+            t('Ouvrir dans…', 'Open in…'),
+          ),
+        if (!file.folder && file.id.isNotEmpty && file.downloadable)
+          SheetAction(
+            'versions',
+            LucideIcons.history,
+            t('Historique des versions', 'Version history'),
+          ),
+      ],
+      [
+        if (file.allows('D'))
+          SheetAction(
+            'delete',
+            LucideIcons.trash2,
+            t('Supprimer', 'Delete'),
+            danger: true,
+          ),
+      ],
+    ].where((group) => group.isNotEmpty).toList();
+  }
+
+  Future<void> _fileMenu(CloudFile file) async {
+    final store = _store;
+    if (store == null) return;
+    final groups = _fileActionGroups(file, store);
     final action = await archeSheet<String>(
       context,
       file.name,
       (sheet) {
-        Widget row(
-          String value,
-          IconData icon,
-          String label, {
-          bool danger = false,
-          Widget? trailing,
-        }) => ActionRow(
-          icon: icon,
-          label: label,
-          danger: danger,
-          trailing: trailing,
-          onTap: () => Navigator.pop(sheet, value),
-        );
-        final groups = <List<Widget>>[
-          [
-            if (file.downloadable)
-              row('share', LucideIcons.share2, t('Partager', 'Share')),
-            if (sharing)
-              row(
-                'permissions',
-                LucideIcons.settings,
-                t('Gérer l’accès', 'Manage access'),
-              ),
-          ],
-          [
-            if (file.folder || file.downloadable)
-              row(
-                'offline',
-                LucideIcons.cloudDownload,
-                t('Rendre accessible hors ligne', 'Make available offline'),
-                trailing: IgnorePointer(
-                  child: ArcheSwitch(
-                    value: store.available(file),
-                    onChanged: (_) {},
-                  ),
-                ),
-              ),
-          ],
-          [
-            row(
-              'favorite',
-              LucideIcons.star,
-              store.isFavorite(file)
-                  ? t('Retirer des favoris', 'Remove from favorites')
-                  : t('Ajouter aux favoris', 'Add to favorites'),
-            ),
-            if (file.downloadable)
-              row(
-                'download',
-                LucideIcons.download,
-                t('Enregistrer sur l’appareil', 'Save to device'),
-              ),
-            if (file.allows('N'))
-              row(
-                'rename',
-                LucideIcons.textCursorInput,
-                t('Renommer', 'Rename'),
-              ),
-            if (file.downloadable || file.folder)
-              row('copy', LucideIcons.copyPlus, t('Dupliquer', 'Duplicate')),
-            if (file.allows('V'))
-              row('move', LucideIcons.move, t('Déplacer', 'Move')),
-            if (file.downloadable)
-              row(
-                'choose',
-                LucideIcons.externalLink,
-                t('Ouvrir dans…', 'Open in…'),
-              ),
-            if (!file.folder && file.id.isNotEmpty && file.downloadable)
-              row(
-                'versions',
-                LucideIcons.history,
-                t('Historique des versions', 'Version history'),
-              ),
-          ],
-          [
-            if (file.allows('D'))
-              row(
-                'delete',
-                LucideIcons.trash2,
-                t('Supprimer', 'Delete'),
-                danger: true,
-              ),
-          ],
-        ].where((group) => group.isNotEmpty).toList();
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             for (var index = 0; index < groups.length; index++) ...[
               if (index > 0) const SheetDivider(),
-              ...groups[index],
+              for (final item in groups[index])
+                ActionRow(
+                  icon: item.icon,
+                  label: item.label,
+                  danger: item.danger,
+                  trailing: item.value == 'offline'
+                      ? IgnorePointer(
+                          child: ArcheSwitch(
+                            value: store.available(file),
+                            onChanged: (_) {},
+                          ),
+                        )
+                      : null,
+                  onTap: () => Navigator.pop(sheet, item.value),
+                ),
             ],
           ],
         );
@@ -231,6 +319,14 @@ extension _FileActions on _HomeState {
         ),
       ),
     );
+    if (action != null) await _runFileAction(store, file, action);
+  }
+
+  Future<void> _runFileAction(
+    AccountStorage store,
+    CloudFile file,
+    String action,
+  ) async {
     if (!mounted || !identical(store, _store)) return;
     await _guard(() async {
       switch (action) {
@@ -238,7 +334,7 @@ extension _FileActions on _HomeState {
           await Phone.document(
             await store.fileFor(file),
             file.contentType,
-            action!,
+            action,
           );
         case 'download':
           await _downloadFile(store, file);
@@ -655,54 +751,40 @@ extension _FileActions on _HomeState {
     }
   }
 
-  Future<void> _bulk([String? requested]) async {
+  Future<void> _bulk(BuildContext anchor) async {
     final store = _store;
     if (store == null) return;
     final files = _visibleFiles()
         .where((file) => _selected.contains(file.key))
         .toList();
-    final action =
-        requested ??
-        await actionSheet(
-          context,
-          amount(context, files.length, 'élément', 'item'),
-          [
-            if (files.every((file) => file.downloadable)) ...[
-              SheetAction(
-                'export',
-                LucideIcons.download,
-                t('Exporter', 'Export'),
-              ),
-              SheetAction('share', LucideIcons.share2, t('Partager', 'Share')),
-              SheetAction(
-                'download',
-                LucideIcons.arrowDownToLine,
-                t('Télécharger', 'Download'),
-              ),
-            ],
-            if (files.every((file) => file.downloadable || file.folder))
-              SheetAction(
-                'offline',
-                LucideIcons.circleArrowDown,
-                t('Disponible hors ligne', 'Make available offline'),
-              ),
-            if (files.every((file) => file.downloadable || file.folder))
-              SheetAction('copy', LucideIcons.copy, t('Copier', 'Copy')),
-            if (files.every((file) => file.allows('V')))
-              SheetAction(
-                'move',
-                LucideIcons.folderInput,
-                t('Déplacer', 'Move'),
-              ),
-            if (files.every((file) => file.allows('D')))
-              SheetAction(
-                'delete',
-                LucideIcons.trash2,
-                t('Supprimer', 'Delete'),
-                danger: true,
-              ),
-          ],
-        );
+    final action = await anchoredActions(anchor, [
+      if (files.every((file) => file.downloadable)) ...[
+        SheetAction('export', LucideIcons.download, t('Exporter', 'Export')),
+        SheetAction('share', LucideIcons.share2, t('Partager', 'Share')),
+        SheetAction(
+          'download',
+          LucideIcons.arrowDownToLine,
+          t('Télécharger', 'Download'),
+        ),
+      ],
+      if (files.every((file) => file.downloadable || file.folder))
+        SheetAction(
+          'offline',
+          LucideIcons.circleArrowDown,
+          t('Disponible hors ligne', 'Make available offline'),
+        ),
+      if (files.every((file) => file.downloadable || file.folder))
+        SheetAction('copy', LucideIcons.copy, t('Copier', 'Copy')),
+      if (files.every((file) => file.allows('V')))
+        SheetAction('move', LucideIcons.folderInput, t('Déplacer', 'Move')),
+      if (files.every((file) => file.allows('D')))
+        SheetAction(
+          'delete',
+          LucideIcons.trash2,
+          t('Supprimer', 'Delete'),
+          danger: true,
+        ),
+    ]);
     if (!mounted || action == null || !identical(store, _store)) return;
     await _guard(() async {
       switch (action) {
@@ -732,35 +814,31 @@ extension _FileActions on _HomeState {
     });
   }
 
-  Future<void> _sort() async {
+  Future<void> _sort(BuildContext anchor) async {
     final values = {
       'name': t('Nom', 'Name'),
       'date': t('Date', 'Date'),
       'size': t('Taille', 'Size'),
       'type': t('Type', 'Type'),
     };
-    final choice = await actionSheet(
-      context,
-      t('Trier les fichiers', 'Sort files'),
-      [
-        for (final entry in values.entries)
-          SheetAction(
-            entry.key,
-            _prefs.value('sort', 'name') == entry.key
-                ? LucideIcons.check
-                : LucideIcons.circle,
-            entry.value,
-          ),
+    final choice = await anchoredActions(anchor, [
+      for (final entry in values.entries)
         SheetAction(
-          'descending',
-          LucideIcons.arrowDown,
-          _prefs.enabled('descending')
-              ? t('Ordre croissant', 'Ascending order')
-              : t('Ordre décroissant', 'Descending order'),
+          entry.key,
+          _prefs.value('sort', 'name') == entry.key
+              ? LucideIcons.check
+              : LucideIcons.circle,
+          entry.value,
         ),
-      ],
-    );
-    if (choice == null) return;
+      SheetAction(
+        'descending',
+        LucideIcons.arrowDown,
+        _prefs.enabled('descending')
+            ? t('Ordre croissant', 'Ascending order')
+            : t('Ordre décroissant', 'Descending order'),
+      ),
+    ]);
+    if (!mounted || choice == null) return;
     if (choice == 'descending') {
       await _prefs.put('descending', !_prefs.enabled('descending'));
     } else {

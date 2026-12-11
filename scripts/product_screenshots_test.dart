@@ -340,7 +340,7 @@ The north bed is ready for garlic. Leave the south bed covered until spring.
             storage: storage,
             preferences: preferences,
             siblings: [file],
-            onMenu: (_) async {},
+            share: (_) async {},
             open: (_) async {},
           ),
         ),

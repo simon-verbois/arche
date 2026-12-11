@@ -631,11 +631,16 @@ class OpenCloud {
     );
   }
 
-  Future<Uint8List> bytes(Uri uri, {int limit = 5 * 1024 * 1024}) async {
+  Future<Uint8List> bytes(
+    Uri uri, {
+    int limit = 5 * 1024 * 1024,
+    CancelToken? cancel,
+  }) async {
     final response = await request<ResponseBody>(
       'GET',
       uri,
       type: ResponseType.stream,
+      cancel: cancel,
       redirectDownload: true,
     );
     final builder = BytesBuilder(copy: false);

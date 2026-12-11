@@ -418,35 +418,35 @@ class _PermissionsPageState extends State<PermissionsPage> {
     if (mounted) await _refresh();
   }
 
-  Future<void> _edit(Json permission, Json response) async {
+  Future<void> _edit(
+    BuildContext anchor,
+    Json permission,
+    Json response,
+  ) async {
     final endpoint =
         '${widget.path}/permissions/${Uri.encodeComponent(permission['id'].toString())}';
     final url = shareUrl(permission);
-    final action = await actionSheet(
-      context,
-      permissionName(context, permission),
-      [
-        if (url != null)
-          SheetAction(
-            'link',
-            LucideIcons.link,
-            tr(context, 'Copier ou partager', 'Copy or share'),
-          ),
-        if (widget.canShare) ...[
-          SheetAction(
-            'edit',
-            LucideIcons.pencil,
-            tr(context, 'Modifier', 'Edit'),
-          ),
-          SheetAction(
-            'delete',
-            LucideIcons.trash2,
-            tr(context, 'Révoquer l’accès', 'Revoke access'),
-            danger: true,
-          ),
-        ],
+    final action = await anchoredActions(anchor, [
+      if (url != null)
+        SheetAction(
+          'link',
+          LucideIcons.link,
+          tr(context, 'Copier ou partager', 'Copy or share'),
+        ),
+      if (widget.canShare) ...[
+        SheetAction(
+          'edit',
+          LucideIcons.pencil,
+          tr(context, 'Modifier', 'Edit'),
+        ),
+        SheetAction(
+          'delete',
+          LucideIcons.trash2,
+          tr(context, 'Révoquer l’accès', 'Revoke access'),
+          danger: true,
+        ),
       ],
-    );
+    ], besideRow: true);
     if (!mounted || action == null) return;
     if (action == 'link') {
       await linkActions(context, url!);
@@ -593,7 +593,10 @@ class _PermissionsPageState extends State<PermissionsPage> {
               children: [
                 for (var i = 0; i < permissions.length; i++) ...[
                   if (i > 0) Divider(height: 1, color: p.line),
-                  _permissionRow(context, permissions[i], roles, response),
+                  Builder(
+                    builder: (anchor) =>
+                        _permissionRow(anchor, permissions[i], roles, response),
+                  ),
                 ],
               ],
             ),
@@ -615,7 +618,7 @@ class _PermissionsPageState extends State<PermissionsPage> {
         .isNotEmpty;
     final detail = _permissionDetail(context, permission, roles);
     return InkWell(
-      onTap: busy ? null : () => _edit(permission, response),
+      onTap: busy ? null : () => _edit(context, permission, response),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Row(

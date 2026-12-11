@@ -1,0 +1,275 @@
+part of '../reader.dart';
+
+class _OfficePreview extends StatefulWidget {
+  const _OfficePreview({
+    required this.cloud,
+    required this.file,
+    required this.local,
+  });
+  final OpenCloud cloud;
+  final CloudFile file;
+  final File local;
+  @override
+  State<_OfficePreview> createState() => _OfficePreviewState();
+}
+
+class _OfficePreviewState extends State<_OfficePreview> {
+  late final _image = widget.cloud.bytes(
+    widget.file.uri.replace(
+      queryParameters: {'preview': '1', 'x': '1024', 'y': '1024'},
+    ),
+  );
+  Widget _openButton(BuildContext context) => OutlinedButton.icon(
+    onPressed: () async {
+      try {
+        await Phone.document(widget.local, widget.file.contentType, 'choose');
+      } catch (_) {
+        if (context.mounted) {
+          showToast(
+            tr(context, 'Aucune application compatible', 'No compatible app'),
+          );
+        }
+      }
+    },
+    icon: const Icon(LucideIcons.externalLink),
+    label: Text(tr(context, 'Ouvrir avec', 'Open with')),
+  );
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _image,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return EmptyNotice(
+          tr(context, 'Aperçu indisponible', 'Preview unavailable'),
+          action: _openButton(context),
+        );
+      }
+      if (!snapshot.hasData) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      return Column(
+        children: [
+          Expanded(
+            child: Center(
+              child: InteractiveViewer(
+                child: Image.memory(
+                  snapshot.data!,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) => EmptyNotice(
+                    tr(context, 'Aperçu indisponible', 'Preview unavailable'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+class _PdfReader extends StatefulWidget {
+  const _PdfReader({
+    super.key,
+    required this.file,
+    required this.preferences,
+    required this.positionKey,
+    required this.remember,
+    required this.onTap,
+  });
+  final File file;
+  final Preferences preferences;
+  final String positionKey;
+  final bool remember;
+
+  /// A tap on the document (not on a link or a selection): shows or hides the
+  /// bar.
+  final VoidCallback onTap;
+  @override
+  State<_PdfReader> createState() => _PdfReaderState();
+}
+
+class _PdfReaderState extends State<_PdfReader> {
+  final _controller = PdfViewerController();
+  late final _search = PdfTextSearchSession(_controller);
+  late int _page = widget.remember
+      ? int.tryParse(widget.preferences.value(widget.positionKey, '1')) ?? 1
+      : 1;
+  int _total = 0;
+  bool _searching = false;
+  Timer? _saveTimer;
+
+  // Built once: a new params object on every rebuild makes the viewer compare
+  // and re-apply them while the user is scrolling.
+  late final _params = PdfViewerParams(
+    backgroundColor: const Color(0xffe9edeb),
+    underflowAnchor: PdfPageAnchor.center,
+    textSelectionParams: const PdfTextSelectionParams(),
+    pagePaintCallbacks: [_search.pageTextMatchPaintCallback],
+    // Cheaper on memory with no measurable cost in render time.
+    limitRenderingCache: true,
+    // About 20 screen-sized pages (7 MB each) instead of 14: long documents
+    // full of photos keep the pages just scrolled past.
+    maxImageBytesCachedOnMemory: 160 * 1024 * 1024,
+    getPageRenderingScale: _renderingScale,
+    normalizeMatrix: _normalize,
+    onGeneralTap: (context, controller, details) {
+      // The viewer's own gestures win over a detector placed around it.
+      if (details.type == PdfViewerGeneralTapType.tap &&
+          details.tapOn == PdfViewerPart.background) {
+        widget.onTap();
+        return true;
+      }
+      return false;
+    },
+    onViewerReady: (document, controller) {
+      if (mounted) setState(() => _total = document.pages.length);
+    },
+    onPageChanged: (page) {
+      if (page == null || page == _page) return;
+      // Nothing on screen shows the page number: no rebuild while scrolling.
+      _page = page;
+      if (widget.remember) {
+        _saveTimer?.cancel();
+        _saveTimer = Timer(const Duration(milliseconds: 800), _savePage);
+      }
+    },
+  );
+
+  /// Keeps the document inside the view like pdfrx does, but centred on the
+  /// axis where it is smaller than the view (zoomed out), so it never sticks to
+  /// a side.
+  Matrix4 _normalize(
+    Matrix4 matrix,
+    Size view,
+    PdfPageLayout layout,
+    PdfViewerController? controller,
+  ) {
+    final zoom = math.max(matrix.zoom, controller?.minScale ?? 0);
+    final position = matrix.calcPosition(view);
+    double axis(double at, double document, double extent) {
+      final half = extent / 2 / zoom;
+      return document <= half * 2
+          ? document / 2
+          : at.clamp(half, document - half);
+    }
+
+    final x = axis(position.dx, layout.documentSize.width, view.width);
+    final y = axis(position.dy, layout.documentSize.height, view.height);
+    return controller!.calcMatrixFor(Offset(x, y), zoom: zoom, viewSize: view);
+  }
+
+  /// pdfrx renders every page at 200 dpi (2.8×) in one pass, far beyond what a
+  /// phone shows: on a page full of images that is ~2× the pixels to decode,
+  /// convert and keep, and the memory budget then holds half as many pages, so
+  /// scrolling back re-renders them. Fit the page to the screen instead; zoomed
+  /// views still get a sharp render of the visible part.
+  double _renderingScale(
+    BuildContext context,
+    PdfPage page,
+    PdfViewerController controller,
+    double estimatedScale,
+  ) {
+    final media = MediaQuery.of(context);
+    final fit = media.size.width * media.devicePixelRatio / page.width;
+    final scale = math.min(estimatedScale, math.max(fit * 1.1, 1.0));
+    // pdfrx's own guard for pages that are huge in points.
+    final longest = math.max(page.width, page.height) * scale;
+    return longest > 2000 ? scale * 2000 / longest : scale;
+  }
+
+  void _savePage() {
+    if (!widget.remember) return;
+    unawaited(widget.preferences.store.setString(widget.positionKey, '$_page'));
+  }
+
+  @override
+  void dispose() {
+    if (_saveTimer?.isActive ?? false) {
+      _saveTimer!.cancel();
+      _savePage();
+    }
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _jump() async {
+    final value = await askText(
+      context,
+      tr(context, 'Aller à la page', 'Go to page'),
+      initial: '$_page',
+      validate: (text) {
+        final number = int.tryParse(text) ?? 0;
+        return number > 0 && number <= _total ? null : '1–$_total';
+      },
+    );
+    if (value != null && mounted) {
+      await _controller.goToPage(pageNumber: int.parse(value));
+    }
+  }
+
+  List<SheetAction<String>> tools() {
+    return [
+      SheetAction(
+        'search',
+        LucideIcons.search,
+        tr(context, 'Rechercher dans le fichier', 'Find in file'),
+      ),
+      if (_total > 0)
+        SheetAction(
+          'jump',
+          LucideIcons.fileText,
+          '${tr(context, 'Aller à la page', 'Go to page')} · $_page / $_total',
+        ),
+      if (_searching && _search.matches.isNotEmpty) ...[
+        SheetAction(
+          'previous',
+          LucideIcons.chevronUp,
+          tr(context, 'Résultat précédent', 'Previous result'),
+        ),
+        SheetAction(
+          'next',
+          LucideIcons.chevronDown,
+          tr(context, 'Résultat suivant', 'Next result'),
+        ),
+      ],
+    ];
+  }
+
+  Future<void> runTool(String action) async {
+    switch (action) {
+      case 'search':
+        setState(() => _searching = !_searching);
+        if (!_searching) _search.resetTextSearch();
+      case 'jump':
+        await _jump();
+      case 'previous':
+        await _search.goToPrevMatch();
+      case 'next':
+        await _search.goToNextMatch();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      if (_searching)
+        _ReaderSearch(
+          onChange: _search.startTextSearch,
+          close: () {
+            _search.resetTextSearch();
+            setState(() => _searching = false);
+          },
+        ),
+      Expanded(
+        child: PdfViewer.file(
+          widget.file.path,
+          controller: _controller,
+          initialPageNumber: _page,
+          params: _params,
+        ),
+      ),
+    ],
+  );
+}

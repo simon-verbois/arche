@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_appauth/flutter_appauth.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -20,6 +22,7 @@ class Account {
     this.refresh,
     this.expiry, {
     this.basic = false,
+    this.sessionId,
   });
 
   factory Account.fromJson(Json json) => Account(
@@ -33,12 +36,14 @@ class Account {
     json['refresh'] as String?,
     DateTime.tryParse(json['expiry'] as String? ?? ''),
     basic: json['basic'] == true,
+    sessionId: json['sessionId'] as String?,
   );
 
   final Uri server;
   final String user, name, clientId, issuer;
   final List<String> scopes;
   final bool basic;
+  final String? sessionId;
   String access;
   String? refresh;
   DateTime? expiry;
@@ -58,6 +63,7 @@ class Account {
     'refresh': refresh,
     'expiry': expiry?.toIso8601String(),
     'basic': basic,
+    if (sessionId != null) 'sessionId': sessionId,
   };
 }
 
@@ -70,34 +76,74 @@ class Sessions {
   final accounts = <Account>[];
   final _refreshing = <String, Future<void>>{};
   String? active;
-  Future<void> _writing = Future.value();
+  static Future<void> _writing = Future.value();
+  static const _lock = MethodChannel('eu.arche/session-lock');
+
+  static Future<T> _transaction<T>(Future<T> Function() action) {
+    final next = _writing.then((_) async {
+      if (Platform.isAndroid) await _lock.invokeMethod<void>('acquire');
+      try {
+        return await action();
+      } finally {
+        if (Platform.isAndroid) await _lock.invokeMethod<void>('release');
+      }
+    });
+    _writing = next.then<void>((_) {}, onError: (Object _) {});
+    return next;
+  }
 
   Account? get current =>
       accounts.where((account) => account.id == active).firstOrNull;
   static String get redirect =>
       Platform.isIOS ? 'oc://ios.opencloud.eu' : 'oc://android.opencloud.eu';
 
-  Future<void> load() async {
+  static Future<Json> _read() async {
     final stored = await _storage.read(key: _key);
-    if (stored == null) return;
-    final value = jsonDecode(stored) as Json;
-    accounts.addAll(
-      (value['accounts'] as List).map((item) => Account.fromJson(item as Json)),
-    );
+    return stored == null
+        ? {'active': null, 'accounts': <dynamic>[]}
+        : jsonDecode(stored) as Json;
+  }
+
+  static Future<void> _write(Json state) =>
+      _storage.write(key: _key, value: jsonEncode(state));
+
+  Future<void> load() async {
+    final value = await _read();
+    accounts
+      ..clear()
+      ..addAll(
+        (value['accounts'] as List).map(
+          (item) => Account.fromJson(item as Json),
+        ),
+      );
     active = value['active'] as String?;
   }
 
-  Future<void> save() {
-    final snapshot = jsonEncode({
-      'active': active,
-      'accounts': accounts.map((a) => a.toJson()).toList(),
-    });
-    final next = _writing.then(
-      (_) => _storage.write(key: _key, value: snapshot),
-    );
-    _writing = next.catchError((Object _) {});
-    return next;
-  }
+  Future<void> select(String id) => _transaction(() async {
+    final state = await _read();
+    if (!(state['accounts'] as List).cast<Json>().any(
+      (item) => Account.fromJson(item).id == id,
+    )) {
+      throw StateError('Account removed');
+    }
+    state['active'] = id;
+    await _write(state);
+    active = id;
+  });
+
+  Future<void> remove(String id) => _transaction(() async {
+    final state = await _read();
+    final list = state['accounts'] as List;
+    list.removeWhere((item) => Account.fromJson(item as Json).id == id);
+    if (state['active'] == id) {
+      state['active'] = list.isEmpty
+          ? null
+          : Account.fromJson(list.first as Json).id;
+    }
+    await _write(state);
+    accounts.removeWhere((item) => item.id == id);
+    active = state['active'] as String?;
+  });
 
   Future<Account> signIn(
     String address, {
@@ -198,6 +244,7 @@ class Sessions {
           {};
       final user = profile['id'] as String?;
       if (user == null || user.isEmpty) throw StateError('OpenCloud');
+      final random = Random.secure();
       final account = Account(
         server,
         user,
@@ -209,40 +256,75 @@ class Sessions {
         refresh,
         expiry,
         basic: basic,
+        sessionId: base64UrlEncode(
+          List.generate(16, (_) => random.nextInt(256)),
+        ),
       );
-      accounts.removeWhere((previous) => previous.id == account.id);
-      accounts.add(account);
-      active = account.id;
-      await save();
+      await _transaction(() async {
+        final state = await _read();
+        final list = state['accounts'] as List;
+        list.removeWhere(
+          (item) => Account.fromJson(item as Json).id == account.id,
+        );
+        list.add(account.toJson());
+        state['active'] = account.id;
+        await _write(state);
+        accounts.removeWhere((previous) => previous.id == account.id);
+        accounts.add(account);
+        active = account.id;
+      });
       return account;
     } finally {
       client.close();
     }
   }
 
-  Future<void> renew(Account account) =>
-      _refreshing.putIfAbsent(account.id, () async {
-        try {
-          if (account.basic || account.refresh == null) {
-            throw StateError('Session');
-          }
-          final response = await _auth.token(
-            TokenRequest(
-              account.clientId,
-              redirect,
-              issuer: account.issuer,
-              refreshToken: account.refresh,
-              scopes: account.scopes,
-            ),
+  Future<void> renew(Account account) {
+    if (account.basic || account.refresh == null) {
+      return Future.error(StateError('Session'));
+    }
+    return _refreshing.putIfAbsent(account.id, () async {
+      try {
+        await _transaction(() async {
+          final state = await _read();
+          final list = state['accounts'] as List;
+          final index = list.indexWhere(
+            (item) => Account.fromJson(item as Json).id == account.id,
           );
-          final access = response.accessToken;
-          if (access == null || access.isEmpty) throw StateError('Session');
-          account.access = access;
-          account.refresh = response.refreshToken ?? account.refresh;
-          account.expiry = response.accessTokenExpirationDateTime;
-          if (accounts.contains(account)) await save();
-        } finally {
-          _refreshing.remove(account.id);
-        }
-      });
+          if (index < 0) throw StateError('Account removed');
+          final current = Account.fromJson(list[index] as Json);
+          if (current.sessionId != account.sessionId ||
+              current.basic != account.basic ||
+              current.clientId != account.clientId ||
+              current.issuer != account.issuer) {
+            throw StateError('Session changed');
+          }
+          if (current.access == account.access &&
+              current.refresh == account.refresh) {
+            final response = await _auth.token(
+              TokenRequest(
+                current.clientId,
+                redirect,
+                issuer: current.issuer,
+                refreshToken: current.refresh,
+                scopes: current.scopes,
+              ),
+            );
+            final access = response.accessToken;
+            if (access == null || access.isEmpty) throw StateError('Session');
+            current.access = access;
+            current.refresh = response.refreshToken ?? current.refresh;
+            current.expiry = response.accessTokenExpirationDateTime;
+            list[index] = current.toJson();
+            await _write(state);
+          }
+          account.access = current.access;
+          account.refresh = current.refresh;
+          account.expiry = current.expiry;
+        });
+      } finally {
+        _refreshing.remove(account.id);
+      }
+    });
+  }
 }

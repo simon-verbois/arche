@@ -48,6 +48,8 @@ class _FakeCloud extends OpenCloud {
   final downloads = <String>[];
   var offline = false;
   var blockWrites = false;
+  Completer<void>? writeGate;
+  Completer<void>? previewStarted;
 
   static const home = '/dav/spaces/personal\$home';
 
@@ -123,6 +125,10 @@ class _FakeCloud extends OpenCloud {
     final node = tree[path];
     switch (method) {
       case 'GET':
+        if (uri.queryParameters['preview'] == '1' && previewStarted != null) {
+          previewStarted!.complete();
+          throw await cancel!.whenCancel;
+        }
         if (node == null || node.folder) throw _error(options, 404);
         downloads.add(path);
         return _reply<T>(
@@ -145,6 +151,7 @@ class _FakeCloud extends OpenCloud {
         ];
         return _reply<T>(options, _multistatus(entries), 207);
       case 'PUT':
+        await writeGate?.future;
         if (blockWrites) throw _error(options, 403);
         final parent = path.substring(0, path.lastIndexOf('/'));
         if (tree[parent]?.folder != true) throw _error(options, 409);
@@ -197,6 +204,7 @@ class _FakeCloud extends OpenCloud {
         '${node.folder ? '<d:resourcetype><d:collection/></d:resourcetype>' : '<d:resourcetype/><d:getcontentlength>${node.bytes!.length}</d:getcontentlength>'}'
         '<d:getetag>${node.etag}</d:getetag>'
         '<d:getlastmodified>Fri, 05 Dec 2026 10:00:00 GMT</d:getlastmodified>'
+        '<oc:has-preview>1</oc:has-preview>'
         '<oc:fileid>id-${path.hashCode}</oc:fileid>'
         '<oc:permissions>${node.folder ? 'RDNVCK' : 'RDNVW'}</oc:permissions>'
         '</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>',
@@ -389,6 +397,72 @@ void main() {
       expect(cloud.downloads, hasLength(1));
     });
 
+    test(
+      'isolates cached documents with matching remote metadata by account',
+      () async {
+        cloud.put('${_FakeCloud.home}/a.txt', 'first');
+        final first = await service.read(id('a.txt'), null);
+        cloud.put('${_FakeCloud.home}/a.txt', 'other');
+        final otherId = DocId('other-account', 'personal\$home', [
+          'a.txt',
+        ]).value;
+        final other = await service.read(otherId, null);
+        expect(File(first['path'] as String).readAsStringSync(), 'first');
+        expect(File(other['path'] as String).readAsStringSync(), 'other');
+        expect(cloud.downloads, hasLength(2));
+      },
+    );
+
+    test('cancels the upstream thumbnail request', () async {
+      cloud.put('${_FakeCloud.home}/photo.png', 'image');
+      cloud.previewStarted = Completer<void>();
+      final result = call('thumbnail', {
+        'id': id('photo.png'),
+        'width': 64,
+        'height': 64,
+        'request': 19,
+      });
+      final check = expectLater(
+        result,
+        throwsA(
+          isA<PlatformException>().having((e) => e.code, 'code', 'cancelled'),
+        ),
+      );
+      await cloud.previewStarted!.future;
+      await call('cancel', {'request': 19});
+      await check;
+    });
+
+    test(
+      'isolates and trims provider thumbnails and removes legacy cache files',
+      () async {
+        cloud.put('${_FakeCloud.home}/photo.png', 'first');
+        final first = File(
+          (await service.thumbnail(id('photo.png'), 64, 64, null))!,
+        );
+        cloud.put('${_FakeCloud.home}/photo.png', 'other');
+        final other = File(
+          (await service.thumbnail(
+            DocId('other', 'personal\$home', ['photo.png']).value,
+            64,
+            64,
+            null,
+          ))!,
+        );
+        expect(first.readAsStringSync(), 'first');
+        expect(other.readAsStringSync(), 'other');
+        first.setLastModifiedSync(DateTime(2000));
+        final legacy = File(
+          '${temporary.path}/cache/provider/files/old/document',
+        );
+        await legacy.create(recursive: true);
+        await service.trimCache();
+        expect(first.existsSync(), false);
+        expect(legacy.existsSync(), false);
+        expect(other.existsSync(), true);
+      },
+    );
+
     test('downloads again after the file changed on the server', () async {
       cloud.put('${_FakeCloud.home}/a.txt', 'one');
       final first = await call('read', {'id': id('a.txt')}) as Map;
@@ -455,11 +529,54 @@ void main() {
       return File('${directory.path}/$name')..writeAsStringSync(text);
     }
 
+    Future<void> publish(Map<String, Object?> data) async {
+      final journal = Directory('${temporary.path}/support/provider/pending');
+      await journal.create(recursive: true);
+      // Also exercises pending journals left behind by a previous version.
+      await File('${journal.path}/edit.json').writeAsString(
+        jsonEncode({...data, 'created': '2000-01-01T00:00:00Z', 'attempts': 0}),
+      );
+      await service.resume();
+    }
+
+    test('acknowledges a journal wakeup while the upload is blocked', () async {
+      cloud.put('${_FakeCloud.home}/note.txt', 'old');
+      final begun = await service.begin(id('note.txt'));
+      final file = await staged('note.txt', 'saved');
+      final receipt = File("${begun['journal']}/edit.json");
+      await receipt.writeAsString(
+        jsonEncode({
+          'id': id('note.txt'),
+          'path': file.path,
+          'etag': begun['etag'],
+        }),
+      );
+      cloud.writeGate = Completer<void>();
+      final idle = Completer<void>();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'busy' &&
+                call.arguments == false &&
+                !idle.isCompleted) {
+              idle.complete();
+            }
+            return null;
+          });
+      await call('resume', {}).timeout(const Duration(seconds: 1));
+      expect(file.existsSync(), true);
+      expect(receipt.existsSync(), true);
+      await call('resume', {});
+      cloud.writeGate!.complete();
+      await idle.future;
+      expect(cloud.text('${_FakeCloud.home}/note.txt'), 'saved');
+      expect(file.existsSync(), false);
+    });
+
     test('replaces a file when it was not changed meanwhile', () async {
       cloud.put('${_FakeCloud.home}/note.txt', 'old');
       final begun = await call('begin', {'id': id('note.txt')}) as Map;
       final file = await staged('note.txt', 'new content');
-      await call('commit', {
+      await publish({
         'id': id('note.txt'),
         'path': file.path,
         'etag': begun['etag'],
@@ -478,7 +595,7 @@ void main() {
       cloud.put('${_FakeCloud.home}/note.txt', 'edited elsewhere');
       cloud.tree['${_FakeCloud.home}/note.txt']!.version = 5;
       final file = await staged('note.txt', 'my edit');
-      await call('commit', {
+      await publish({
         'id': id('note.txt'),
         'path': file.path,
         'etag': begun['etag'],
@@ -496,7 +613,7 @@ void main() {
       final begun = await call('begin', {'id': id('note.txt')}) as Map;
       final file = await staged('note.txt', 'precious');
       cloud.blockWrites = true;
-      await call('commit', {
+      await publish({
         'id': id('note.txt'),
         'path': file.path,
         'etag': begun['etag'],
@@ -509,7 +626,6 @@ void main() {
       );
       cloud.blockWrites = false;
       await service.resume();
-      await Future<void>.delayed(const Duration(milliseconds: 200));
       expect(cloud.text('${_FakeCloud.home}/note.txt'), 'precious');
       expect(file.existsSync(), false);
     });

@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [2026.50.7] - 2026-12-11
+
+### Changed
+
+- Reader menus now show tools for the current format directly. In a PDF, search and page navigation are one tap away in the menu.
+- Add, sort, selection, transfer and shared-access actions now open next to their controls. Compact filters and settings with two or three choices use the same menu and mark the current choice.
+- Folder sorting and paginated search reuse earlier results. Long pinned READMEs load a short preview first.
+
+### Fixed
+
+- Android keeps document edits queued when an upload is interrupted and can recover a photo import after the system recreates the app.
+- File and thumbnail caches are isolated by account. Concurrent session updates preserve account changes.
+- Offline search skips entries that have disappeared from their indexed parent folder.
+
 ## [2026.50.6] - 2026-12-11
 
 ### Added

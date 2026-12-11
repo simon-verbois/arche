@@ -26,8 +26,7 @@ extension _AccountActions on _HomeState {
   }
 
   Future<void> _activateAccount(Account account) async {
-    widget.sessions.active = account.id;
-    await widget.sessions.save();
+    await widget.sessions.select(account.id);
     if (mounted) await _activate();
   }
 
@@ -244,10 +243,9 @@ extension _AccountActions on _HomeState {
     if (!accepted || !mounted) return;
     await ArcheAudio.stopAccount(account.id);
     final current = _stores.remove(account.id);
-    widget.sessions.accounts.removeWhere((item) => item.id == account.id);
-    widget.sessions.active = widget.sessions.accounts.firstOrNull?.id;
-    await widget.sessions.save();
+    await widget.sessions.remove(account.id);
     unawaited(Phone.documentsChanged());
+    if (Platform.isAndroid) await DocumentsService.purgeCache(account.id);
     if (current != null) {
       current.removeListener(_storageChanged);
       await current.close(purge: true);
@@ -305,7 +303,7 @@ extension _AccountActions on _HomeState {
         for (final item in incoming) {
           await store.queueUpload(
             folder,
-            _safeName(item['name']!),
+            localName(item['name']!),
             File(item['path']!).openRead(),
           );
         }

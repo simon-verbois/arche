@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_appauth/flutter_appauth.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../cloud/documents.dart' show DocumentsService;
 import '../cloud/opencloud.dart';
 import '../cloud/recovery.dart';
 import '../cloud/session.dart';
@@ -69,6 +70,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   AccountStorage? _store;
   Space? _space;
   bool _transferService = false;
+  bool _pickingPhotos = false;
+  Future<void>? _photoRecovery;
   bool _loading = false, _online = false, _selection = false;
   // Path key of the folder shown from the disk cache while the server is still
   // being asked: it can be used right away.
@@ -115,6 +118,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       await _activate();
       if (!mounted) return;
       unawaited(_restoreOtherStores());
+      if (Platform.isAndroid) await _guard(_recoverPhotos);
       await _checkIncoming();
       await _checkUpdate();
     });
@@ -685,7 +689,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           storage: store,
           preferences: _prefs,
           siblings: siblings ?? _visibleFiles(),
-          onMenu: (file) => _fileMenu(file, reader: true),
+          share: (file) => _runFileAction(store, file, 'share'),
           open: (file) => _open(file),
         ),
       ),
@@ -779,14 +783,27 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
   }
 
-  // One build asks for the visible files several times (list, README, divider):
-  // sort them once per build rather than once per caller.
-  bool _building = false;
-  List<CloudFile>? _visibleMemo;
+  // A transfer progress update leaves the current folder and its ordering unchanged.
+  (List<CloudFile>, String, bool, bool)? _visibleKey;
+  List<CloudFile> _visibleMemo = const [];
 
-  List<CloudFile> _visibleFiles() => _building
-      ? _visibleMemo ??= _sortedVisibleFiles()
-      : _sortedVisibleFiles();
+  List<CloudFile> _visibleFiles() {
+    // Favorites and offline pins can change in place. Folder listings are replaced wholesale.
+    if (_tab == TabPage.favorites && _folder == null) {
+      return _sortedVisibleFiles();
+    }
+    final key = (
+      _files,
+      _prefs.value('sort', 'name'),
+      _prefs.enabled('descending'),
+      _prefs.enabled('hidden'),
+    );
+    if (key != _visibleKey) {
+      _visibleMemo = _sortedVisibleFiles();
+      _visibleKey = key;
+    }
+    return _visibleMemo;
+  }
 
   List<CloudFile> _sortedVisibleFiles() {
     final store = _store;
@@ -1072,13 +1089,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   _selected.clear();
                 }),
               ),
-              ArcheIconButton(
-                icon: LucideIcons.listFilter,
-                tooltip: t('Trier', 'Sort'),
-                width: 44,
-                height: 44,
-                iconSize: 18,
-                onPressed: _sort,
+              Builder(
+                builder: (anchor) => ArcheIconButton(
+                  icon: LucideIcons.listFilter,
+                  tooltip: t('Trier', 'Sort'),
+                  width: 44,
+                  height: 44,
+                  iconSize: 18,
+                  onPressed: () => _sort(anchor),
+                ),
               ),
               ArcheIconButton(
                 icon: _grid ? LucideIcons.list : LucideIcons.layoutGrid,
@@ -1557,14 +1576,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   List<TransferBatch> get _transfers =>
       _filteredTransfers.take(_transferLimit).toList();
 
-  Widget _transferRow(TransferBatch item) {
+  Widget _transferRow(BuildContext anchor, TransferBatch item) {
     final p = Palette.of(context);
     final archive = item.kind == TransferKind.extract ? item.single : null;
     final progress =
         item.progress ?? (item.status == TransferStatus.done ? 1.0 : 0.0);
     return InkWell(
       onTap: () => archive == null
-          ? _transferMenu(item)
+          ? _transferMenu(anchor, item)
           : _archiveProgress(_store!, archive),
       child: Container(
         constraints: const BoxConstraints(minHeight: 65),
@@ -1659,10 +1678,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _transferMenu(TransferBatch batch) async {
+  Future<void> _transferMenu(BuildContext anchor, TransferBatch batch) async {
     final store = _store!;
     final single = batch.single;
-    final action = await actionSheet(context, batch.name, [
+    final action = await anchoredActions(anchor, [
       if (batch.status == TransferStatus.running ||
           batch.status == TransferStatus.waiting)
         SheetAction('pause', LucideIcons.pause, t('Mettre en pause', 'Pause')),
@@ -1699,8 +1718,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           LucideIcons.download,
           t('Enregistrer sur le téléphone', 'Save to device'),
         ),
-    ]);
-    if (!mounted) return;
+    ], besideRow: true);
+    if (action == null || !mounted || !identical(store, _store)) return;
     await _guard(() async {
       switch (action) {
         case 'pause':
@@ -1832,7 +1851,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                   ? Border(bottom: BorderSide(color: p.line))
                                   : null,
                             ),
-                            child: _transferRow(transfers[index]),
+                            child: Builder(
+                              builder: (anchor) =>
+                                  _transferRow(anchor, transfers[index]),
+                            ),
                           ),
                       ],
                     ),
@@ -1886,20 +1908,22 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ),
         if (_canAdd) ...[
           const SizedBox(width: 12),
-          Tooltip(
-            message: t('Ajouter', 'Add'),
-            child: GlassSurface(
-              color: p.accent,
-              gradient: p.brandGradient,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(kBarControlSize / 3),
-              ),
-              child: InkWell(
-                onTap: _add,
-                child: SizedBox(
-                  width: kBarControlSize,
-                  height: kBarControlSize,
-                  child: Icon(LucideIcons.plus, size: 23, color: p.onBrand),
+          Builder(
+            builder: (anchor) => Tooltip(
+              message: t('Ajouter', 'Add'),
+              child: GlassSurface(
+                color: p.accent,
+                gradient: p.brandGradient,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(kBarControlSize / 3),
+                ),
+                child: InkWell(
+                  onTap: () => _add(anchor),
+                  child: SizedBox(
+                    width: kBarControlSize,
+                    height: kBarControlSize,
+                    child: Icon(LucideIcons.plus, size: 23, color: p.onBrand),
+                  ),
                 ),
               ),
             ),
@@ -1928,10 +1952,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   /// it opens the list of actions for the selection.
   Widget? _bulkButton() {
     if (!_selection || _selected.isEmpty || _store == null) return null;
-    return OverlayButton(
-      tooltip: t('Actions sur la sélection', 'Actions on selection'),
-      icon: LucideIcons.ellipsis,
-      onPressed: () => unawaited(_bulk()),
+    return Builder(
+      builder: (anchor) => OverlayButton(
+        tooltip: t('Actions sur la sélection', 'Actions on selection'),
+        icon: LucideIcons.ellipsis,
+        onPressed: () => unawaited(_bulk(anchor)),
+      ),
     );
   }
 
@@ -1968,17 +1994,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    _visibleMemo = null;
-    _building = true;
-    try {
-      return _page(context);
-    } finally {
-      _building = false;
-      _visibleMemo = null;
-    }
-  }
-
-  Widget _page(BuildContext context) {
     final account = _account;
     if (account == null) {
       return _SignInPage(

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Local quality gate: formatting, static analysis and unit tests.
-# Forgejo does not run tests; scripts/release.sh calls this before tagging.
+# Run by Forgejo for pull requests and by scripts/release.sh before tagging.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
