@@ -23,10 +23,12 @@ import '../cloud/opencloud.dart';
 import '../cloud/storage.dart';
 import '../platform.dart';
 import 'audio.dart';
+import 'overlay_menu.dart';
 import 'preferences.dart';
 import 'style.dart';
 import 'text_document.dart';
 import 'text_editor.dart';
+import 'toast.dart';
 
 class ReadmeCard extends StatefulWidget {
   const ReadmeCard({
@@ -80,13 +82,7 @@ class _ReadmeCardState extends State<ReadmeCard> {
     final local = widget.storage.localCopy(widget.file);
     final text = local != null
         ? await local.readAsString()
-        : utf8.decode(
-            await widget.storage.cloud.bytes(
-              widget.file.uri,
-              limit: 1024 * 1024,
-            ),
-            allowMalformed: true,
-          );
+        : await widget.storage.readmeText(widget.file);
     if (key != null) {
       _cache.remove(key);
       _cache[key] = text;
@@ -486,13 +482,7 @@ class MarkdownContent extends StatelessWidget {
           }
         } catch (_) {
           if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  tr(context, 'Lien indisponible', 'Link unavailable'),
-                ),
-              ),
-            );
+            showToast(tr(context, 'Lien indisponible', 'Link unavailable'));
           }
         }
       },
@@ -832,14 +822,14 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  Future<void> _menu() async {
+  Future<List<SheetAction<String>>> _menu() async {
     final office = [
       'documents',
       'sheets',
       'slides',
     ].contains(categoryFor(_file.extension));
     final collabora = office && await widget.storage.cloud.hasCollabora(_file);
-    if (!mounted) return;
+    if (!mounted) return const [];
     final editable = canEditText(_file);
     final category = categoryFor(_file.extension);
     final readerTools =
@@ -847,9 +837,9 @@ class _ReaderPageState extends State<ReaderPage> {
         _file.contentType.startsWith('text/');
     if (!_isImage && !collabora && !editable && !readerTools) {
       await widget.onMenu(_file);
-      return;
+      return const [];
     }
-    final option = await actionSheet(context, _file.name, [
+    final entries = <SheetAction<String>>[
       if (editable)
         SheetAction(
           'editText',
@@ -893,8 +883,12 @@ class _ReaderPageState extends State<ReaderPage> {
         LucideIcons.ellipsis,
         t('Actions du fichier', 'File actions'),
       ),
-    ]);
-    if (!mounted) return;
+    ];
+    return entries;
+  }
+
+  Future<void> _run(String option) async {
+    final category = categoryFor(_file.extension);
     try {
       switch (option) {
         case 'editText':
@@ -907,14 +901,10 @@ class _ReaderPageState extends State<ReaderPage> {
               _file = current;
               _document = _readerFile();
             });
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  t(
-                    'Modification ajoutée aux transferts',
-                    'Change added to transfers',
-                  ),
-                ),
+            showToast(
+              t(
+                'Modification ajoutée aux transferts',
+                'Change added to transfers',
               ),
             );
           }
@@ -955,11 +945,7 @@ class _ReaderPageState extends State<ReaderPage> {
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(t('Action indisponible', 'Action unavailable')),
-          ),
-        );
+        showToast(t('Action indisponible', 'Action unavailable'));
       }
     }
   }
@@ -1032,6 +1018,7 @@ class _ReaderPageState extends State<ReaderPage> {
         preferences: widget.preferences,
         positionKey: _positionKey,
         remember: _remember,
+        onTap: () => _showChrome(!_chrome),
       ),
       'markdown' || 'text' => _TextReader(
         key: _textKey,
@@ -1064,12 +1051,8 @@ class _ReaderPageState extends State<ReaderPage> {
               await Phone.document(file, _file.contentType, 'choose');
             } catch (_) {
               if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      t('Aucune application compatible', 'No compatible app'),
-                    ),
-                  ),
+                showToast(
+                  t('Aucune application compatible', 'No compatible app'),
                 );
               }
             }
@@ -1127,16 +1110,6 @@ class _ReaderPageState extends State<ReaderPage> {
                     ),
                 ],
               ),
-              actions: [
-                Padding(
-                  padding: const EdgeInsets.only(right: 10),
-                  child: ArcheIconButton(
-                    onPressed: _menu,
-                    tooltip: t('Actions', 'Actions'),
-                    icon: LucideIcons.ellipsisVertical,
-                  ),
-                ),
-              ],
             )
           : null,
       body: SafeArea(
@@ -1185,6 +1158,15 @@ class _ReaderPageState extends State<ReaderPage> {
                       );
                     },
                   ),
+            // The actions of every reader: the standard overlay button, which
+            // turns into the menu. It hides with the bar in full screen.
+            if (_chrome)
+              OverlayMenuButton<String>(
+                tooltip: t('Actions', 'Actions'),
+                icon: LucideIcons.ellipsis,
+                entries: _menu,
+                onSelected: (option) => unawaited(_run(option)),
+              ),
           ],
         ),
       ),
@@ -1217,16 +1199,8 @@ class _OfficePreviewState extends State<_OfficePreview> {
         await Phone.document(widget.local, widget.file.contentType, 'choose');
       } catch (_) {
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                tr(
-                  context,
-                  'Aucune application compatible',
-                  'No compatible app',
-                ),
-              ),
-            ),
+          showToast(
+            tr(context, 'Aucune application compatible', 'No compatible app'),
           );
         }
       }
@@ -1276,11 +1250,16 @@ class _PdfReader extends StatefulWidget {
     required this.preferences,
     required this.positionKey,
     required this.remember,
+    required this.onTap,
   });
   final File file;
   final Preferences preferences;
   final String positionKey;
   final bool remember;
+
+  /// A tap on the document (not on a link or a selection): shows or hides the
+  /// bar.
+  final VoidCallback onTap;
   @override
   State<_PdfReader> createState() => _PdfReaderState();
 }
@@ -1308,6 +1287,16 @@ class _PdfReaderState extends State<_PdfReader> {
     // full of photos keep the pages just scrolled past.
     maxImageBytesCachedOnMemory: 160 * 1024 * 1024,
     getPageRenderingScale: _renderingScale,
+    normalizeMatrix: _normalize,
+    onGeneralTap: (context, controller, details) {
+      // The viewer's own gestures win over a detector placed around it.
+      if (details.type == PdfViewerGeneralTapType.tap &&
+          details.tapOn == PdfViewerPart.background) {
+        widget.onTap();
+        return true;
+      }
+      return false;
+    },
     onViewerReady: (document, controller) {
       if (mounted) setState(() => _total = document.pages.length);
     },
@@ -1321,6 +1310,29 @@ class _PdfReaderState extends State<_PdfReader> {
       }
     },
   );
+
+  /// Keeps the document inside the view like pdfrx does, but centred on the
+  /// axis where it is smaller than the view (zoomed out), so it never sticks to
+  /// a side.
+  Matrix4 _normalize(
+    Matrix4 matrix,
+    Size view,
+    PdfPageLayout layout,
+    PdfViewerController? controller,
+  ) {
+    final zoom = math.max(matrix.zoom, controller?.minScale ?? 0);
+    final position = matrix.calcPosition(view);
+    double axis(double at, double document, double extent) {
+      final half = extent / 2 / zoom;
+      return document <= half * 2
+          ? document / 2
+          : at.clamp(half, document - half);
+    }
+
+    final x = axis(position.dx, layout.documentSize.width, view.width);
+    final y = axis(position.dy, layout.documentSize.height, view.height);
+    return controller!.calcMatrixFor(Offset(x, y), zoom: zoom, viewSize: view);
+  }
 
   /// pdfrx renders every page at 200 dpi (2.8×) in one pass, far beyond what a
   /// phone shows: on a page full of images that is ~2× the pixels to decode,
@@ -2371,13 +2383,7 @@ class _ArchiveReaderState extends State<_ArchiveReader> {
       );
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              tr(context, 'Export impossible', 'Could not export file'),
-            ),
-          ),
-        );
+        showToast(tr(context, 'Export impossible', 'Could not export file'));
       }
     } finally {
       await root.delete(recursive: true);

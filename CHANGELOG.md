@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+## [2026.50.6] - 2026-12-11
+
+### Added
+
+- Arche keeps an index of your folders (refreshed in the background, whenever the network comes back and every few minutes) so you can browse them offline: folders you have already seen open instantly from the cache, and opening a file that is not downloaded while offline now says so.
+- Search looks in that index first and only asks the server as a fallback, so it keeps working offline.
+- READMEs are stored on the device with the index and shown immediately, even offline.
+- In the tile view, the number of columns follows the width of the screen (two on a phone, up to six on a tablet) and the tiles are a little more compact.
+
+### Changed
+
+- Messages ("Import added to transfers", errors, progress) now appear at the top of the screen, stacked up to three, instead of over the navigation bar. They can be swiped away and disappear when Arche goes to the background.
+- Every reader replaces the three-dot menu of its bar with a floating button at the bottom right that unfolds into the actions menu.
+- A long press on a file or folder starts the multiple selection (the actions of a single item stay behind its "more" button).
+- Rename opens a popup, like New folder.
+- Folders you open again show their content right away while the list refreshes, which makes navigation much faster.
+
+### Fixed
+
+- The PDF reader now hides its bar in full screen when you tap the document, and keeps the document centred when it is smaller than the screen.
+- A colour overlay no longer stays on a row of the Move screen after entering a folder.
+- The rows of a list no longer shift when the selection starts.
+
 ## [2026.50.5] - 2026-12-10
 
 ### Fixed

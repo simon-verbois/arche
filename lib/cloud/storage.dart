@@ -305,10 +305,14 @@ class AccountStorage extends ChangeNotifier {
       );
       storage._kick();
       storage._startSync();
-      storage._syncTimer = Timer.periodic(
-        const Duration(minutes: 5),
-        (_) => storage._startSync(),
-      );
+      storage._syncTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+        storage._startSync();
+        if (storage._indexRoots.isNotEmpty) {
+          unawaited(
+            storage.index(storage._indexRoots).catchError((Object _) {}),
+          );
+        }
+      });
     }
     return storage;
   }
@@ -318,12 +322,15 @@ class AccountStorage extends ChangeNotifier {
     return jsonDecode(await file.readAsString()) as Json;
   }
 
-  Future<void> _write(File file, Object value) async {
+  Future<void> _write(File file, Object value) =>
+      _writeText(file, jsonEncode(value));
+
+  Future<void> _writeText(File file, String text) async {
     await file.parent.create(recursive: true);
     final stage = File(
       '${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp',
     );
-    await stage.writeAsString(jsonEncode(value), flush: true);
+    await stage.writeAsString(text, flush: true);
     await stage.rename(file.path);
   }
 
@@ -376,25 +383,332 @@ class AccountStorage extends ChangeNotifier {
     {'spaces': spaces.map((space) => space.data).toList()},
   );
 
+  // Folders already opened this session, newest last. Reopening or going back
+  // to one shows it instantly (no disk read, no JSON decode) while the server
+  // refreshes it.
+  static const _memoryListings = 24;
+  final _recent = <String, FolderListing>{};
+
+  void _remember(Uri uri, FolderListing listing) {
+    final key = OpenCloud.pathKey(uri);
+    _recent
+      ..remove(key)
+      ..[key] = listing;
+    if (_recent.length > _memoryListings) _recent.remove(_recent.keys.first);
+  }
+
+  /// The listing of [uri] seen earlier in this session, if any.
+  FolderListing? recent(Uri uri) => _recent[OpenCloud.pathKey(uri)];
+
   Future<FolderListing?> cached(Uri uri) async {
+    final known = recent(uri);
+    if (known != null) return known;
     final file = _listing(uri);
     if (!await file.exists()) return null;
     final text = await file.readAsString();
     // Decoding a big folder takes long enough to drop frames on the UI isolate.
-    if (text.length < 128 * 1024) {
-      return FolderListing.fromJson(jsonDecode(text) as Json);
-    }
-    return Isolate.run(() => FolderListing.fromJson(jsonDecode(text) as Json));
+    final listing = text.length < 128 * 1024
+        ? FolderListing.fromJson(jsonDecode(text) as Json)
+        : await Isolate.run(
+            () => FolderListing.fromJson(jsonDecode(text) as Json),
+          );
+    _remember(uri, listing);
+    return listing;
   }
 
   Future<FolderListing> list(Uri uri) async {
     final listing = await cloud.list(uri);
+    _remember(uri, listing);
+    _noteListing(uri, listing);
     // The cache is only a fallback: show the listing without waiting for the
     // disk (encoding and fsync), and ignore a failed write.
     unawaited(
       _write(_listing(uri), listing.toJson()).catchError((Object _) {}),
     );
     return listing;
+  }
+
+  // Folder index: every folder reachable from the roots is listed once and
+  // kept on disk, so the whole tree can be browsed without the network.
+  // Folder etags propagate up the tree on the server, so a folder whose etag
+  // is the one recorded when its subtree was last completed is skipped whole:
+  // a refresh costs one request per root unless something changed.
+  static const _indexLimit = 5000;
+  List<Uri> _indexRoots = const [];
+  Map<String, String>? _indexed;
+  bool _indexing = false;
+  File get _indexFile => _file('index.json');
+
+  Future<void> index(Iterable<Uri> roots) async {
+    _indexRoots = roots.toList();
+    if (_indexing || _closed) return;
+    _indexing = true;
+    try {
+      final stored = await _read(_indexFile).catchError((Object _) => null);
+      final done = _indexed ??= {
+        for (final entry in (stored ?? {}).entries)
+          if (entry.value is String) entry.key: entry.value as String,
+      };
+      var budget = _indexLimit;
+      Future<void> visit(Uri uri, String? etag) async {
+        if (budget <= 0) return;
+        final key = OpenCloud.pathKey(uri);
+        if (etag != null && done[key] == etag && await _listing(uri).exists()) {
+          return;
+        }
+        if (_closed ||
+            !_allowedNetwork(await _connectivity.checkConnectivity())) {
+          throw const _IndexStopped();
+        }
+        budget--;
+        final FolderListing listing;
+        try {
+          listing = await cloud.list(uri);
+        } on DioException catch (error) {
+          // A folder the server refuses is skipped; a lost connection ends the run.
+          if (error.response != null) return;
+          throw const _IndexStopped();
+        }
+        final json = listing.toJson();
+        final text = listing.files.length < 400
+            ? jsonEncode(json)
+            : await Isolate.run(() => jsonEncode(json));
+        await _writeText(_listing(uri), text);
+        if (_recent.containsKey(key)) _remember(uri, listing);
+        _noteListing(uri, listing);
+        for (final file in listing.files.where(
+          (file) => !file.folder && readmeName.hasMatch(file.name),
+        )) {
+          await _prefetchReadme(file);
+        }
+        for (final child in listing.files.where((file) => file.folder)) {
+          await visit(child.uri, child.etag);
+        }
+        final tag = listing.folder.etag;
+        if (tag != null && budget > 0) done[key] = tag;
+      }
+
+      try {
+        for (final root in _indexRoots) {
+          await visit(root, null);
+        }
+      } on _IndexStopped {
+        // Offline or closed: resume at the next opportunity.
+      }
+      if (!_closed) await _write(_indexFile, done);
+    } finally {
+      _indexing = false;
+    }
+  }
+
+  // READMEs shown above a folder are part of what it displays, so they are
+  // kept on disk (by path, with the etag they were read at) and work offline.
+  static final readmeName = RegExp(
+    r'^readme\.(md|markdown|mdown|mkd)$',
+    caseSensitive: false,
+  );
+  static const _readmeLimit = 1024 * 1024;
+
+  File _readmeFile(CloudFile file) =>
+      _file('readmes/${digest(OpenCloud.pathKey(file.uri))}.json');
+
+  Future<({String? etag, String text})?> _storedReadme(CloudFile file) async {
+    try {
+      final data = await _read(_readmeFile(file));
+      final text = data?['text'];
+      return text is String
+          ? (etag: data?['etag'] as String?, text: text)
+          : null;
+    } on Object {
+      return null;
+    }
+  }
+
+  /// The text of [file], from disk while its etag is still current, else from
+  /// the server (and kept). Offline, the last text kept is used.
+  Future<String> readmeText(CloudFile file) async {
+    final stored = await _storedReadme(file);
+    if (stored != null && file.etag != null && stored.etag == file.etag) {
+      return stored.text;
+    }
+    final String text;
+    try {
+      text = utf8.decode(
+        await cloud.bytes(file.uri, limit: _readmeLimit),
+        allowMalformed: true,
+      );
+    } on DioException catch (error) {
+      if (stored != null && error.response == null) return stored.text;
+      rethrow;
+    }
+    if (!_closed) {
+      unawaited(
+        _write(_readmeFile(file), {
+          'etag': file.etag,
+          'text': text,
+        }).catchError((Object _) {}),
+      );
+    }
+    return text;
+  }
+
+  Future<void> _prefetchReadme(CloudFile file) async {
+    final stored = await _storedReadme(file);
+    if (stored != null && file.etag != null && stored.etag == file.etag) return;
+    try {
+      await readmeText(file);
+    } on Object {
+      // The card will try again when the folder is opened.
+    }
+  }
+
+  // Search over the index. Every listing on disk is held as one map (folder
+  // path -> entries), built on the first search and then kept current by each
+  // listing written, so a query is a scan of memory, not of the disk.
+  Map<String, List<CloudFile>>? _corpus;
+  Future<Map<String, List<CloudFile>>>? _corpusLoading;
+  final _corpusPending = <String, List<CloudFile>>{};
+  final _folded = Expando<String>('folded name');
+
+  void _noteListing(Uri uri, FolderListing listing) {
+    final key = OpenCloud.pathKey(uri);
+    final corpus = _corpus;
+    if (corpus == null) {
+      if (_corpusLoading != null) _corpusPending[key] = listing.files;
+      return;
+    }
+    final previous = corpus[key];
+    corpus[key] = listing.files;
+    if (previous == null) return;
+    // Folders that vanished from this one take their own listings with them.
+    final kept = {
+      for (final file in listing.files)
+        if (file.folder) OpenCloud.pathKey(file.uri),
+    };
+    for (final file in previous.where((file) => file.folder)) {
+      final gone = OpenCloud.pathKey(file.uri);
+      if (kept.contains(gone)) continue;
+      for (final other in corpus.keys.toList()) {
+        if (other != gone && !other.startsWith('$gone/')) continue;
+        corpus.remove(other);
+        _indexed?.remove(other);
+        unawaited(
+          _file('listings/${digest(other)}.json')
+              .delete()
+              .catchError((Object _) => File('')),
+        );
+      }
+    }
+  }
+
+  // Static, so the isolate's closure does not capture the storage itself.
+  static Future<List<FolderListing>> _scan(List<String> paths) =>
+      Isolate.run(() {
+        final found = <FolderListing>[];
+        for (final path in paths) {
+          try {
+            found.add(
+              FolderListing.fromJson(
+                jsonDecode(File(path).readAsStringSync()) as Json,
+              ),
+            );
+          } on Object {
+            // A half-written or foreign file is not part of the index.
+          }
+        }
+        return found;
+      });
+
+  Future<Map<String, List<CloudFile>>> _loadCorpus() =>
+      _corpusLoading ??= () async {
+        final directory = Directory('${this.directory.path}/listings');
+        final paths = directory.existsSync()
+            ? [
+                for (final item in directory.listSync())
+                  if (item is File && item.path.endsWith('.json')) item.path,
+              ]
+            : <String>[];
+        final listings = await _scan(paths);
+        final corpus = <String, List<CloudFile>>{
+          for (final listing in listings)
+            OpenCloud.pathKey(listing.folder.uri): listing.files,
+          ..._corpusPending,
+        };
+        _corpusPending.clear();
+        return _corpus = corpus;
+      }();
+
+  /// Whether a search can be answered from the index: plain words only, the
+  /// server's own operators (`is:favorite`, `name:*`, quotes) are its business.
+  static bool indexable(String query) =>
+      query.trim().isNotEmpty && !RegExp(r'[:*"]').hasMatch(query);
+
+  static const _accents = {
+    'àáâãäå': 'a',
+    'ç': 'c',
+    'èéêë': 'e',
+    'ìíîï': 'i',
+    'ñ': 'n',
+    'òóôõö': 'o',
+    'ùúûü': 'u',
+    'ýÿ': 'y',
+  };
+
+  static String fold(String text) {
+    var value = text.toLowerCase();
+    for (final entry in _accents.entries) {
+      value = value.replaceAll(RegExp('[${entry.key}]'), entry.value);
+    }
+    return value;
+  }
+
+  /// Whether the last indexing covered every root, i.e. the index can be
+  /// trusted to hold everything. It is also trusted offline, as the best there is.
+  Future<bool> _indexComplete() async {
+    final stored =
+        _indexed ??
+        {
+          for (final entry
+              in ((await _read(_indexFile).catchError((Object _) => null)) ??
+                      {})
+                  .entries)
+            if (entry.value is String) entry.key: entry.value as String,
+        };
+    _indexed ??= stored;
+    if (_indexRoots.isEmpty) return stored.isNotEmpty;
+    return _indexRoots.every(
+      (root) => stored.containsKey(OpenCloud.pathKey(root)),
+    );
+  }
+
+  /// Names matching every word of [query], from the index; null when the index
+  /// cannot answer (not built yet, still partial while the server is reachable).
+  Future<SearchResults?> searchIndex(
+    String query, {
+    int offset = 0,
+    int limit = 100,
+    required bool online,
+  }) async {
+    if (!indexable(query)) return null;
+    if (online && !await _indexComplete()) return null;
+    final corpus = await _loadCorpus();
+    if (corpus.isEmpty) return null;
+    final words = fold(query).split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
+    final matches = <(int, CloudFile)>[];
+    for (final files in corpus.values) {
+      for (final file in files) {
+        final name = _folded[file] ??= fold(file.name);
+        if (!words.every(name.contains)) continue;
+        matches.add((name.startsWith(words.first) ? 0 : 1, file));
+      }
+    }
+    matches.sort((a, b) {
+      if (a.$1 != b.$1) return a.$1.compareTo(b.$1);
+      if (a.$2.folder != b.$2.folder) return a.$2.folder ? -1 : 1;
+      return (_folded[a.$2] ?? '').compareTo(_folded[b.$2] ?? '');
+    });
+    final page = matches.skip(offset).take(limit).map((match) => match.$2);
+    return SearchResults(page.toList(), matches.length);
   }
 
   // Small images (thumbnails, space illustrations, profile photo) are kept on
@@ -832,6 +1146,19 @@ class AccountStorage extends ChangeNotifier {
   Future<File> fileFor(CloudFile file, {bool allowStale = true}) =>
       _fileFor(file, allowStale: allowStale);
 
+  File _viewFile(CloudFile file) => _file(
+    'view/${digest('${file.key}:${file.etag ?? file.modified}')}/${localName(file.name)}',
+  );
+
+  /// Whether the content of [file] is already on this phone (kept offline or
+  /// opened before), so it opens without the network.
+  bool hasContent(CloudFile file) =>
+      localCopy(file) != null || _viewFile(file).existsSync();
+
+  /// Whether the phone has any network at all.
+  Future<bool> get reachable async => !(await _connectivity.checkConnectivity())
+      .contains(ConnectivityResult.none);
+
   Future<File> _fileFor(
     CloudFile file, {
     bool allowStale = true,
@@ -839,9 +1166,7 @@ class AccountStorage extends ChangeNotifier {
     ProgressCallback? progress,
   }) async {
     final offline = localCopy(file);
-    final path = _file(
-      'view/${digest('${file.key}:${file.etag ?? file.modified}')}/${localName(file.name)}',
-    );
+    final path = _viewFile(file);
     if (offline != null &&
         (_versions[file.key] == file.etag || file.etag == null)) {
       if (!await path.exists()) {
@@ -958,6 +1283,9 @@ class AccountStorage extends ChangeNotifier {
       _kick();
       _startSync();
       unawaited(_syncFavorites().catchError((Object _) {}));
+      if (_indexRoots.isNotEmpty) {
+        unawaited(index(_indexRoots).catchError((Object _) {}));
+      }
     } else {
       for (final item in transfers.where(
         (item) => item.status == TransferStatus.running,
@@ -1390,4 +1718,8 @@ class AccountStorage extends ChangeNotifier {
     }
     dispose();
   }
+}
+
+class _IndexStopped implements Exception {
+  const _IndexStopped();
 }

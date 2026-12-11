@@ -265,30 +265,12 @@ extension _AccountActions on _HomeState {
       await _activation;
       if (!mounted || _account == null || _store == null) return;
       if (!await Phone.hasIncoming() || !mounted) return;
-      final messenger = ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Row(
-              children: [
-                const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    t('Préparation de l’import…', 'Preparing import…'),
-                  ),
-                ),
-              ],
-            ),
-            duration: const Duration(minutes: 2),
-          ),
-        );
+      final preparing = showToast(
+        t('Préparation de l’import…', 'Preparing import…'),
+        busy: true,
+      );
       final incoming = await Phone.incoming().whenComplete(() {
-        if (mounted) messenger.hideCurrentSnackBar();
+        preparing.dismiss();
       });
       if (!mounted || incoming.isEmpty) return;
       try {
@@ -873,8 +855,7 @@ class _TrashPageState extends State<TrashPage> {
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(widget.errorText(error))));
+        showToast(widget.errorText(error));
       }
     } finally {
       if (mounted) {

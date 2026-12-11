@@ -17,6 +17,7 @@ import 'ui/updates.dart';
 import 'ui/localizations.dart';
 import 'ui/preferences.dart';
 import 'ui/style.dart';
+import 'ui/toast.dart';
 
 @pragma('vm:entry-point')
 Future<void> transferRecoveryMain() async {
@@ -136,15 +137,11 @@ class _ArcheState extends State<Arche> with WidgetsBindingObserver {
       if (result && mounted) setState(() => _locked = false);
     } on LocalAuthException {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              tr(
-                context,
-                'Vérifiez le verrouillage de l’appareil.',
-                'Check your device screen lock.',
-              ),
-            ),
+        showToast(
+          tr(
+            context,
+            'Vérifiez le verrouillage de l’appareil.',
+            'Check your device screen lock.',
           ),
         );
       }
@@ -183,30 +180,34 @@ class _ArcheState extends State<Arche> with WidgetsBindingObserver {
                       statusBarColor: Colors.transparent,
                       systemNavigationBarColor: Colors.transparent,
                     ),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                ExcludeSemantics(
-                  excluding: _locked,
-                  child: IgnorePointer(ignoring: _locked, child: child),
-                ),
-                if (_locked)
-                  Scaffold(
-                    body: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Wordmark(size: 42),
-                          const SizedBox(height: 24),
-                          FilledButton(
-                            onPressed: () => _unlock(context),
-                            child: Text(tr(context, 'Déverrouiller', 'Unlock')),
-                          ),
-                        ],
+            child: ToastHost(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ExcludeSemantics(
+                    excluding: _locked,
+                    child: IgnorePointer(ignoring: _locked, child: child),
+                  ),
+                  if (_locked)
+                    Scaffold(
+                      body: Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Wordmark(size: 42),
+                            const SizedBox(height: 24),
+                            FilledButton(
+                              onPressed: () => _unlock(context),
+                              child: Text(
+                                tr(context, 'Déverrouiller', 'Unlock'),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           );
         },

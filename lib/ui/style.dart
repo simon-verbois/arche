@@ -315,7 +315,7 @@ class TypeIcon extends StatelessWidget {
     final tint = p.dark && !file.folder;
     return Container(
       width: expand ? double.infinity : size,
-      height: expand ? 68 : size,
+      height: expand ? 60 : size,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: tint ? ink.withValues(alpha: .2) : bg,

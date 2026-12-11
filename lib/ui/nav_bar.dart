@@ -8,6 +8,43 @@ import 'style.dart';
 /// next to it, so everything in the bar lines up.
 const double kBarControlSize = 48;
 
+/// The app's standard overlay button: a frosted rounded square floating over the
+/// content (selection actions in the file list, actions of a reader…).
+class OverlayButton extends StatelessWidget {
+  const OverlayButton({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+  });
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Tooltip(
+      message: tooltip,
+      child: GlassSurface(
+        color: p.bg,
+        shape: RoundedRectangleBorder(
+          side: BorderSide(color: p.line),
+          borderRadius: BorderRadius.circular(kBarControlSize / 3),
+        ),
+        child: InkWell(
+          onTap: onPressed,
+          child: SizedBox(
+            width: kBarControlSize,
+            height: kBarControlSize,
+            child: Icon(icon, size: 23, color: p.accent),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Frosted surface used by the bar and its buttons: a translucent fill over a
 /// light blur of the content scrolling underneath. The child may use ink
 /// effects (InkWell) as usual.

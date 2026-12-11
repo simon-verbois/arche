@@ -26,6 +26,7 @@ import 'reader.dart';
 import 'sharing.dart';
 import 'style.dart';
 import 'text_editor.dart';
+import 'toast.dart';
 
 part 'file_actions.dart';
 part 'account_actions.dart';
@@ -36,11 +37,6 @@ int _compareFileNames(CloudFile a, CloudFile b) {
   final order = compareNatural(a.name.toLowerCase(), b.name.toLowerCase());
   return order == 0 ? a.name.compareTo(b.name) : order;
 }
-
-final _readmeName = RegExp(
-  r'^readme\.(md|markdown|mdown|mkd)$',
-  caseSensitive: false,
-);
 
 class Home extends StatefulWidget {
   const Home(this.sessions, this.preferences, {super.key, this.updates});
@@ -439,6 +435,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       });
       if (_folder == null) throw StateError('OpenCloud drive');
       await _loadFolder();
+      if (mounted && identical(store, _store)) {
+        // Index every folder in the background so browsing works offline.
+        unawaited(
+          store
+              .index([
+                for (final space in _spaces)
+                  if (space.type == 'personal' ||
+                      (space.type == 'project' && !space.disabled))
+                    space.root,
+              ])
+              .catchError((Object _) {}),
+        );
+      }
     } catch (error) {
       if (!mounted || revision != _revision) return;
       if (_folder != null) {
@@ -490,12 +499,38 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (store == null || folder == null) return;
     final revision = ++_revision;
     // Keep the cached view usable only for the folder it was loaded for.
-    final keep = _cachedKey == OpenCloud.pathKey(folder);
+    var keep = _cachedKey == OpenCloud.pathKey(folder);
+    // Opening or leaving a folder: show what was last seen there right away
+    // (memory, else disk) and refresh from the server behind it, instead of
+    // keeping the previous folder on screen, untouchable, until it answers.
+    final seen = refresh || keep ? null : store.recent(folder);
     setState(() {
       _loading = true;
-      if (!keep) _cachedKey = null;
+      if (seen != null) {
+        _listing = seen;
+        _files = seen.files;
+        _cachedKey = OpenCloud.pathKey(folder);
+        keep = true;
+      } else if (!keep) {
+        _cachedKey = null;
+        if (!refresh) _files = [];
+      }
       _error = null;
     });
+    if (!refresh && seen == null && !keep) {
+      final stored = await store
+          .cached(folder)
+          .then<FolderListing?>((value) => value, onError: (Object _) => null);
+      if (!mounted || revision != _revision) return;
+      if (stored != null) {
+        setState(() {
+          _listing = stored;
+          _files = stored.files;
+          _cachedKey = OpenCloud.pathKey(folder);
+        });
+        keep = true;
+      }
+    }
     if (!refresh && !keep && _scroll.hasClients) _scroll.jumpTo(0);
     try {
       final listing = await store.list(folder);
@@ -607,6 +642,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       await _openFolder(file.uri, file.name);
       return;
     }
+    if (!store.hasContent(file) && !await store.reachable) {
+      _toast(
+        t(
+          'Ce fichier n’est pas disponible hors ligne.',
+          'This file is not available offline.',
+        ),
+      );
+      return;
+    }
     if (!file.downloadable) {
       _toast(
         t(
@@ -696,6 +740,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       );
     }
     final status = error is DioException ? error.response?.statusCode : null;
+    if (error is DioException && error.response == null) {
+      return t(
+        'Hors ligne : ce contenu n’a pas encore été enregistré sur le téléphone.',
+        'Offline: this content has not been saved on the phone yet.',
+      );
+    }
     return switch (status) {
       401 => t('Reconnectez ce compte.', 'Reconnect this account.'),
       403 => t('Accès refusé par le serveur.', 'Access denied by the server.'),
@@ -718,16 +768,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   void _toast(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-          margin: const EdgeInsets.fromLTRB(18, 0, 18, 13),
-          duration: const Duration(milliseconds: 2600),
-        ),
-      );
+    if (mounted) showToast(message);
   }
 
   Future<void> _guard(Future<void> Function() work) async {
@@ -1213,8 +1254,20 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       color: p.surface,
       child: InkWell(
         onTap: open ?? () => _selection ? _toggleSelected(file) : _open(file),
+        // A long press starts the multiple selection with this item; the
+        // actions of a single item stay behind its "more" button.
         onLongPress:
-            menu ?? () => _selection ? _toggleSelected(file) : _fileMenu(file),
+            menu ??
+            () {
+              if (_selection) return _toggleSelected(file);
+              unawaited(HapticFeedback.selectionClick());
+              setState(() {
+                _selection = true;
+                _selected
+                  ..clear()
+                  ..add(file.key);
+              });
+            },
         hoverColor: p.soft,
         child: Padding(
           padding: grid
@@ -1249,7 +1302,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   ],
                 )
               : ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 43),
+                  // As tall as the actions button: the rows keep their height when the
+                  // selection starts and its checkbox replaces that button.
+                  constraints: const BoxConstraints(minHeight: 44),
                   child: Row(
                     children: [
                       icon,
@@ -1300,7 +1355,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               (file) =>
                   !file.folder &&
                   file.downloadable &&
-                  _readmeName.hasMatch(file.name),
+                  AccountStorage.readmeName.hasMatch(file.name),
             )
             .firstOrNull
       : null;
@@ -1324,6 +1379,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             ),
           ),
         ),
+      if (files.isEmpty && _loading && _error == null)
+        const SliverToBoxAdapter(child: LinearProgressIndicator(minHeight: 2)),
       if (files.isEmpty && !_loading && _error == null)
         SliverToBoxAdapter(
           child: EmptyNotice(
@@ -1335,9 +1392,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: 10),
           sliver: SliverGrid.builder(
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              mainAxisExtent: 144,
+            // As many columns as fit: two on a phone, more on a tablet.
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 200,
+              mainAxisExtent: 134,
               mainAxisSpacing: 10,
               crossAxisSpacing: 10,
             ),
@@ -1870,24 +1928,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   /// it opens the list of actions for the selection.
   Widget? _bulkButton() {
     if (!_selection || _selected.isEmpty || _store == null) return null;
-    final p = Palette.of(context);
-    return Tooltip(
-      message: t('Actions sur la sélection', 'Actions on selection'),
-      child: GlassSurface(
-        color: p.bg,
-        shape: RoundedRectangleBorder(
-          side: BorderSide(color: p.line),
-          borderRadius: BorderRadius.circular(kBarControlSize / 3),
-        ),
-        child: InkWell(
-          onTap: () => unawaited(_bulk()),
-          child: SizedBox(
-            width: kBarControlSize,
-            height: kBarControlSize,
-            child: Icon(LucideIcons.ellipsis, size: 23, color: p.accent),
-          ),
-        ),
-      ),
+    return OverlayButton(
+      tooltip: t('Actions sur la sélection', 'Actions on selection'),
+      icon: LucideIcons.ellipsis,
+      onPressed: () => unawaited(_bulk()),
     );
   }
 

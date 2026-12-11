@@ -8,6 +8,7 @@ import 'package:share_plus/share_plus.dart';
 import '../cloud/opencloud.dart';
 import '../cloud/session.dart';
 import 'style.dart';
+import 'toast.dart';
 
 List<Json> jsonList(Object? value) =>
     (value as List? ?? []).whereType<Json>().toList();
@@ -268,9 +269,7 @@ class _SharesPanelState extends State<SharesPanel> {
   }
 }
 
-void _error(BuildContext context, String message) =>
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+void _error(BuildContext context, String message) => showToast(message);
 
 Future<void> linkActions(BuildContext context, String url) async {
   final choice = await actionSheet(

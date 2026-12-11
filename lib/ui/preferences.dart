@@ -15,6 +15,7 @@ import 'changelog.dart';
 import 'updates.dart';
 import 'localizations.dart';
 import 'style.dart';
+import 'toast.dart';
 
 class Preferences extends ChangeNotifier {
   Preferences(this.store);
@@ -431,14 +432,10 @@ class SettingsPage extends StatelessWidget {
                           );
                         } on LocalAuthException {
                           if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  t(
-                                    'Configurez le verrouillage de l’appareil.',
-                                    'Set up your device screen lock.',
-                                  ),
-                                ),
+                            showToast(
+                              t(
+                                'Configurez le verrouillage de l’appareil.',
+                                'Set up your device screen lock.',
                               ),
                             );
                           }

@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../cloud/opencloud.dart';
 import '../cloud/storage.dart';
 import 'style.dart';
+import 'toast.dart';
 
 bool canEditText(CloudFile file) =>
     file.extension == 'txt' &&
@@ -91,13 +92,7 @@ class _TextEditorState extends State<_TextEditor> {
     } catch (_) {
       if (!mounted) return;
       setState(() => _saving = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            t('Enregistrement impossible', 'Could not save changes'),
-          ),
-        ),
-      );
+      showToast(t('Enregistrement impossible', 'Could not save changes'));
     }
   }
 

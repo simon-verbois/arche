@@ -25,10 +25,7 @@ extension _FileActions on _HomeState {
     if (!mounted || !identical(store, _store)) return;
     await _guard(() async {
       if (action == 'folder') {
-        final name = await _fileName(
-          t('Nouveau dossier', 'New folder'),
-          popup: true,
-        );
+        final name = await _fileName(t('Nouveau dossier', 'New folder'));
         if (name == null ||
             !mounted ||
             !identical(store, _store) ||
@@ -75,7 +72,7 @@ extension _FileActions on _HomeState {
   Future<String?> _fileName(
     String title, {
     String initial = '',
-    bool popup = false,
+    bool popup = true,
   }) => askText(
     context,
     title,
@@ -376,24 +373,10 @@ extension _FileActions on _HomeState {
       await Phone.closeDownload(download, false);
       return;
     }
-    final messenger = ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Row(
-            children: [
-              const SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-              const SizedBox(width: 12),
-              Expanded(child: Text(t('Téléchargement…', 'Downloading…'))),
-            ],
-          ),
-          duration: const Duration(minutes: 2),
-        ),
-      );
+    final downloading = showToast(
+      t('Téléchargement…', 'Downloading…'),
+      busy: true,
+    );
     var complete = false;
     var lastProgress = -2;
     try {
@@ -412,7 +395,7 @@ extension _FileActions on _HomeState {
       );
       complete = true;
     } finally {
-      if (mounted) messenger.hideCurrentSnackBar();
+      downloading.dismiss();
       await Phone.closeDownload(download, complete);
       notify(
         complete
@@ -786,8 +769,9 @@ extension _FileActions on _HomeState {
   }
 
   Future<void> _search() async {
+    final store = _store;
     final cloud = _cloud;
-    if (cloud == null) return;
+    if (store == null || cloud == null) return;
     final result = await showGeneralDialog<(CloudFile, List<CloudFile>)>(
       context: context,
       barrierDismissible: true,
@@ -813,7 +797,7 @@ extension _FileActions on _HomeState {
         );
       },
       pageBuilder: (context, _, _) => _SearchOverlay(
-        cloud: cloud,
+        store: store,
         showHidden: _prefs.enabled('hidden'),
         errorText: _message,
         tile: (file, open) =>
@@ -847,12 +831,12 @@ extension _FileActions on _HomeState {
 
 class _SearchOverlay extends StatefulWidget {
   const _SearchOverlay({
-    required this.cloud,
+    required this.store,
     required this.showHidden,
     required this.errorText,
     required this.tile,
   });
-  final OpenCloud cloud;
+  final AccountStorage store;
   final bool showHidden;
   final String Function(Object) errorText;
   final Widget Function(CloudFile, VoidCallback) tile;
@@ -875,6 +859,8 @@ class _SearchOverlayState extends State<_SearchOverlay>
   int _offset = 0, _serverTotal = 0, _hiddenResults = 0;
   Object? _error;
   bool _pending = false;
+  // The results come from the index on this phone, not from the server.
+  bool _local = false;
 
   @override
   void initState() {
@@ -922,6 +908,7 @@ class _SearchOverlayState extends State<_SearchOverlay>
       _offset = 0;
       _serverTotal = 0;
       _hiddenResults = 0;
+      _local = false;
       _results = [];
       _pending = value.trim().isNotEmpty;
     });
@@ -943,12 +930,29 @@ class _SearchOverlayState extends State<_SearchOverlay>
     final token = CancelToken();
     _cancel = token;
     setState(() => _pending = true);
+    var triedLocal = false;
     try {
-      final result = await widget.cloud.search(
-        query,
-        offset: _offset,
-        cancel: token,
-      );
+      // The index answers first: instant, and without the network. The server
+      // takes over when the index has nothing (or cannot answer).
+      SearchResults? indexed;
+      if (_offset == 0 || _local) {
+        triedLocal = true;
+        indexed = await widget.store.searchIndex(
+          query,
+          offset: _offset,
+          online: await widget.store.reachable,
+        );
+        if (indexed != null && indexed.total == 0) indexed = null;
+        if (!mounted || token.isCancelled) return;
+        _local = indexed != null;
+      }
+      final result =
+          indexed ??
+          await widget.store.cloud.search(
+            query,
+            offset: _offset,
+            cancel: token,
+          );
       if (!mounted || token.isCancelled) return;
       final visible = visibleCloudFiles(
         result.files,
@@ -965,7 +969,11 @@ class _SearchOverlayState extends State<_SearchOverlay>
             : displayedTotal;
       });
     } catch (error) {
-      if (mounted && !token.isCancelled) setState(() => _error = error);
+      // Offline with nothing in the index: no results, not a failure.
+      final offline = error is DioException && error.response == null;
+      if (mounted && !token.isCancelled && !(triedLocal && offline)) {
+        setState(() => _error = error);
+      }
     } finally {
       if (mounted && !token.isCancelled) setState(() => _pending = false);
     }
@@ -1246,8 +1254,7 @@ class _DestinationPageState extends State<DestinationPage> {
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(widget.errorText(error))));
+        showToast(widget.errorText(error));
       }
     }
   }
@@ -1257,6 +1264,7 @@ class _DestinationPageState extends State<DestinationPage> {
       : space.name;
 
   Widget _row({
+    required Object id,
     required Widget icon,
     required String name,
     required VoidCallback onTap,
@@ -1265,25 +1273,31 @@ class _DestinationPageState extends State<DestinationPage> {
     final p = Palette.of(context);
     return Column(
       children: [
-        InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Row(
-              children: [
-                icon,
-                const SizedBox(width: 13),
-                Expanded(
-                  child: Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
+        // Keyed, with a Material of its own, so that a press highlight never
+        // carries over to another row when the listing is replaced.
+        Material(
+          key: ValueKey(id),
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
+                children: [
+                  icon,
+                  const SizedBox(width: 13),
+                  Expanded(
+                    child: Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Icon(LucideIcons.chevronRight, size: 20, color: p.muted),
-              ],
+                  const SizedBox(width: 8),
+                  Icon(LucideIcons.chevronRight, size: 20, color: p.muted),
+                ],
+              ),
             ),
           ),
         ),
@@ -1333,6 +1347,7 @@ class _DestinationPageState extends State<DestinationPage> {
       children: [
         for (var i = 0; i < spaces.length; i++)
           _row(
+            id: spaces[i].root,
             icon: _tile(icon),
             name: _spaceName(spaces[i]),
             last: i == spaces.length - 1,
@@ -1381,6 +1396,7 @@ class _DestinationPageState extends State<DestinationPage> {
         _group(null, [
           for (var i = 0; i < folders.length; i++)
             _row(
+              id: folders[i].uri,
               icon: _tile(LucideIcons.folder),
               name: folders[i].name,
               last: i == folders.length - 1,
@@ -1608,11 +1624,7 @@ class _VersionsPageState extends State<VersionsPage> {
                             }
                           } catch (error) {
                             if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(widget.errorText(error)),
-                                ),
-                              );
+                              showToast(widget.errorText(error));
                             }
                           }
                         },

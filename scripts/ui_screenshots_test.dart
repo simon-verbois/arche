@@ -19,6 +19,7 @@ import 'package:arche/cloud/session.dart';
 import 'package:arche/cloud/updates.dart';
 import 'package:arche/main.dart';
 import 'package:arche/ui/preferences.dart';
+import 'package:arche/ui/toast.dart';
 import 'package:arche/ui/updates.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -46,6 +47,9 @@ const _defaultNames = [
 ];
 
 var _names = _defaultNames;
+
+// What the connectivity plugin reports.
+var _network = ['wifi'];
 
 // Delay applied to every response, to look at what shows before the server
 // answers.
@@ -174,6 +178,41 @@ Future<bool> _servePermissions(HttpRequest request, String body) async {
   return true;
 }
 
+// Two levels of folders under the root, then plain files: a finite tree.
+String _children(String path) {
+  final folder = _server.resolve(path);
+  final depth = path
+      .replaceFirst('/dav/spaces/personal/', '')
+      .split('/')
+      .length;
+  if (depth < 2) {
+    return [
+      'Taxes',
+      'Receipts',
+    ].map((name) => _entry(name, true, parent: folder)).join();
+  }
+  return [
+    'Invoice.pdf',
+    'Notes.txt',
+    'README.md',
+  ].map((name) => _entry(name, false, parent: folder)).join();
+}
+
+/// A one-page PDF (the cross-reference table is rebuilt by the reader).
+final _pdf = utf8.encode(
+  '%PDF-1.4\n'
+  '1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n'
+  '2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n'
+  '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R'
+  '/Resources<</Font<</F1 5 0 R>>>>>>endobj\n'
+  '4 0 obj<</Length 74>>stream\n'
+  'BT /F1 40 Tf 60 740 Td (Garden plan) Tj 0 -60 Td /F1 20 Tf (Page one) Tj ET\n'
+  'endstream endobj\n'
+  '5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n'
+  'trailer<</Root 1 0 R/Size 6>>\n'
+  '%%EOF\n',
+);
+
 Future<void> _serve(HttpRequest request) async {
   final body = await utf8.decodeStream(request);
   if (_delay > Duration.zero) await Future<void>.delayed(_delay);
@@ -202,6 +241,9 @@ Future<void> _serve(HttpRequest request) async {
       if (path.endsWith('.png')) {
         response.headers.contentType = ContentType('image', 'png');
         response.add(File('assets/brand/app-icon.png').readAsBytesSync());
+      } else if (path.endsWith('.pdf')) {
+        response.headers.contentType = ContentType('application', 'pdf');
+        response.add(_pdf);
       } else if (path.endsWith('.txt')) {
         response.headers.contentType = ContentType('text', 'plain');
         response.write(
@@ -230,7 +272,7 @@ Future<void> _serve(HttpRequest request) async {
       response.write('''
         <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
         ${_entry(path.split('/').last, true, self: folder)}
-        ${['Taxes', 'Receipts'].map((e) => _entry(e, true, parent: folder)).join()}
+        ${_children(path)}
         </d:multistatus>''');
     case '/dav/spaces/personal':
       response.statusCode = 207;
@@ -239,6 +281,14 @@ Future<void> _serve(HttpRequest request) async {
         <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
         ${_entry('My files', true, root: true)}
         ${_names.map((e) => _entry(e.$1, e.$2)).join()}
+        </d:multistatus>''');
+    case '/dav/spaces' when request.method == 'REPORT':
+      // The server's own search: one file the index does not know.
+      response.statusCode = 207;
+      response.headers.contentType = ContentType('application', 'xml');
+      response.write('''
+        <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+        ${_entry('Only on the server.txt', false, parent: _root)}
         </d:multistatus>''');
     case '/api/v0/settings/permissions-list':
     case '/ocs/v1.php/cloud/capabilities':
@@ -267,6 +317,11 @@ Future<void> _waitFor(WidgetTester tester, Finder finder) async {
   }
   expect(finder, findsWidgets);
 }
+
+// The system back gesture, as the phone sends it to the app.
+Future<void> _systemBack(WidgetTester tester) =>
+    // ignore: invalid_use_of_visible_for_testing_member, invalid_use_of_protected_member
+    tester.binding.handlePopRoute();
 
 Future<void> _capture(String name) => expectLater(
   find.byType(MaterialApp),
@@ -348,9 +403,15 @@ void main() {
         const MethodChannel('dev.fluttercommunity.plus/connectivity_status'),
         null,
       ),
-      (const MethodChannel('dev.fluttercommunity.plus/connectivity'), ['wifi']),
+      (
+        const MethodChannel('dev.fluttercommunity.plus/connectivity'),
+        'network',
+      ),
     ]) {
-      messenger.setMockMethodCallHandler(channel, (_) async => result);
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => result == 'network' ? _network : result,
+      );
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     }
     final sessions = Sessions()
@@ -368,13 +429,15 @@ void main() {
     WidgetTester tester,
     Preferences preferences,
     Sessions sessions,
-    HttpServer server,
-  ) async {
+    HttpServer server, {
+    int? port,
+  }) async {
+    final target = port ?? server.port;
     await tester.runAsync(
       () => HttpOverrides.runWithHttpOverrides(() async {
         await tester.pumpWidget(Arche(preferences, sessions));
         await _waitFor(tester, find.text('Garden plan.pdf'));
-      }, _Overrides(server.port)),
+      }, _Overrides(target)),
     );
     await _settle(tester);
   }
@@ -473,6 +536,259 @@ void main() {
       _delay = Duration.zero;
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(() => server.close(force: true));
+    }
+  });
+
+  testWidgets('navigation: reopened folders show instantly on a slow server', (
+    tester,
+  ) async {
+    _delay = Duration.zero;
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    try {
+      await launch(tester, preferences, sessions, server);
+      // Visit Documents once with a fast server.
+      await tester.tap(find.text('Documents'));
+      await _settle(tester, 600);
+      await _systemBack(tester);
+      await _settle(tester, 600);
+      // From now on every answer takes 3 s.
+      _delay = const Duration(seconds: 3);
+      await tester.tap(find.text('Documents'));
+      await _settle(tester, 200);
+      await _capture('nav-1-reopen-visited-after-0.2s');
+      await _systemBack(tester);
+      await _settle(tester, 200);
+      await _capture('nav-2-back-after-0.2s');
+      // Let the slow answers land, then open a folder never visited before.
+      await _settle(tester, 3500);
+      await tester.tap(find.text('Documents'));
+      await _settle(tester, 100);
+      await _settle(tester, 3500);
+      await tester.tap(find.text('Taxes'));
+      await _settle(tester, 200);
+      await _capture('nav-3-never-visited-after-0.2s');
+      _delay = Duration.zero;
+      await _settle(tester, 3500);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
+    } finally {
+      _delay = Duration.zero;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
+
+  testWidgets('offline: browse the whole tree, files not downloaded say so', (
+    tester,
+  ) async {
+    _delay = Duration.zero;
+    _network = ['wifi'];
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    try {
+      // Online once: the background index lists every folder.
+      await launch(tester, preferences, sessions, server);
+      await _settle(tester, 2000);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _settle(tester, 200);
+      // Then the server is unreachable and the phone has no network.
+      final port = server.port;
+      await tester.runAsync(() => server.close(force: true));
+      _network = ['none'];
+      await launch(tester, preferences, sessions, server, port: port);
+      await tester.tap(find.text('Documents'));
+      await _settle(tester, 300);
+      await tester.tap(find.text('Taxes'));
+      await _settle(tester, 300);
+      await _capture('offline-1-never-opened-folder');
+      await tester.tap(find.text('Invoice.pdf'));
+      await _settle(tester, 300);
+      expect(find.text('This file is not available offline.'), findsOneWidget);
+      await _capture('offline-2-file-not-downloaded');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
+    } finally {
+      _network = ['wifi'];
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
+  testWidgets('offline: a README of a never opened folder is still shown', (
+    tester,
+  ) async {
+    _delay = Duration.zero;
+    _network = ['wifi'];
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    try {
+      // Online once: the index also keeps the READMEs it meets.
+      await launch(tester, preferences, sessions, server);
+      await _settle(tester, 2500);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _settle(tester, 200);
+      final port = server.port;
+      await tester.runAsync(() => server.close(force: true));
+      _network = ['none'];
+      await launch(tester, preferences, sessions, server, port: port);
+      await tester.tap(find.text('Documents'));
+      await _settle(tester, 300);
+      await tester.tap(find.text('Taxes'));
+      await _settle(tester, 600);
+      expect(find.textContaining('Project notes'), findsWidgets);
+      await _capture('offline-3-readme');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
+    } finally {
+      _network = ['wifi'];
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
+  for (final (label, size) in [
+    ('phone', const Size(377, 769)),
+    ('tablet-portrait', const Size(800, 1280)),
+    ('tablet-landscape', const Size(1280, 800)),
+  ]) {
+    testWidgets('tile view adapts to the width ($label)', (tester) async {
+      _delay = Duration.zero;
+      _network = ['wifi'];
+      final (preferences, sessions, server) = await setup(tester, size);
+      try {
+        _names = [
+          ..._defaultNames,
+          for (final name in ['Drone', 'Notes', 'Recipes', 'Trips', 'Taxes'])
+            (name, true),
+          ('Garden plan.pdf', false),
+          ('Project notes.md', false),
+          ('Winter photos.zip', false),
+        ];
+        await preferences.put('layout', 'grid');
+        await launch(tester, preferences, sessions, server);
+        await _settle(tester, 800);
+        await _capture('grid-$label');
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 5));
+      } finally {
+        _names = _defaultNames;
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() => server.close(force: true));
+      }
+    });
+  }
+
+  testWidgets('a long press starts the multiple selection', (tester) async {
+    _delay = Duration.zero;
+    _network = ['wifi'];
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    try {
+      await launch(tester, preferences, sessions, server);
+      await _settle(tester, 600);
+      final rowBefore = tester.getTopLeft(find.text('Winter photos.zip')).dy;
+      await tester.longPress(find.text('Documents'));
+      await _settle(tester, 400);
+      // The rows must not move when the selection starts.
+      expect(tester.getTopLeft(find.text('Winter photos.zip')).dy, rowBefore);
+      await _capture('selection-1-long-press');
+      await tester.tap(find.text('Photos'));
+      await _settle(tester, 300);
+      await _capture('selection-2-second-item');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
+
+  testWidgets('messages stack at the top, three at most', (tester) async {
+    _delay = Duration.zero;
+    _network = ['wifi'];
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    try {
+      await launch(tester, preferences, sessions, server);
+      await _settle(tester, 600);
+      showToast('Import added to transfers');
+      await _settle(tester, 300);
+      await _capture('toast-1-one');
+      showToast('Downloading…', busy: true);
+      showToast('This file is not available offline.');
+      showToast('A fourth message pushes the first one out');
+      await _settle(tester, 400);
+      expect(find.text('Import added to transfers'), findsNothing);
+      await _capture('toast-2-stack');
+      // The list stays usable under the messages.
+      await tester.tap(find.text('Documents'));
+      await _settle(tester, 400);
+      await _capture('toast-3-navigating');
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(seconds: 125));
+      expect(find.text('Downloading…'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
+    } finally {
+      Toasts.instance.clear();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
+
+  testWidgets('search: the index answers first, the server is the fallback', (
+    tester,
+  ) async {
+    _delay = Duration.zero;
+    _network = ['wifi'];
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    Future<void> type(String text) async {
+      await tester.tap(find.byTooltip('Search'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), text);
+      await _settle(tester, 700);
+    }
+
+    try {
+      await launch(tester, preferences, sessions, server);
+      await _settle(tester, 2000);
+      // Online: a name that is in the index, then one that is only on the server.
+      await type('INVOICE');
+      expect(find.text('Only on the server.txt'), findsNothing);
+      await _capture('search-1-index-online');
+      await tester.enterText(find.byType(TextField), 'server');
+      await _settle(tester, 700);
+      expect(find.text('Only on the server.txt'), findsOneWidget);
+      await _capture('search-2-server-fallback');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _settle(tester, 200);
+      // Offline: the index still answers; what it does not know is just empty.
+      final port = server.port;
+      await tester.runAsync(() => server.close(force: true));
+      _network = ['none'];
+      await launch(tester, preferences, sessions, server, port: port);
+      await type('notes');
+      await _capture('search-3-index-offline');
+      await tester.enterText(find.byType(TextField), 'server');
+      await _settle(tester, 700);
+      await _capture('search-4-offline-nothing');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
+    } finally {
+      _network = ['wifi'];
+      await tester.pumpWidget(const SizedBox.shrink());
     }
   });
 
@@ -737,6 +1053,36 @@ void main() {
     }
   });
 
+  testWidgets('move: no press overlay left on a row after entering a folder', (
+    tester,
+  ) async {
+    _delay = Duration.zero;
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    try {
+      await launch(tester, preferences, sessions, server);
+      await tester.tap(find.byTooltip('Actions for Garden plan.pdf'));
+      await tester.pumpAndSettle();
+      await access(tester, server, () => tester.tap(find.text('Move')));
+      await access(tester, server, () => tester.tap(find.text('My files')));
+      // Documents is the 2nd row; the folder it opens also has a 2nd row.
+      _delay = const Duration(milliseconds: 150);
+      await tester.tap(find.text('Documents'));
+      await _settle(tester, 350);
+      await _capture('move-overlay-after-entering-a-folder');
+      _delay = Duration.zero;
+      await _settle(tester, 700);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
+    } finally {
+      _delay = Duration.zero;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
+
   for (final dark in [false, true]) {
     testWidgets('move: destination page (${dark ? 'dark' : 'light'})', (
       tester,
@@ -810,9 +1156,63 @@ void main() {
         await step(() => tester.tap(find.text('Project notes.md')));
         await step(() => _pumpReal(tester, 600));
         await _capture('readers-1-markdown-$name');
-        await step(() => tester.tap(find.byTooltip('Actions')));
+        // The button turns into the menu: a frame on the way, then the end.
+        await tester.tap(find.byTooltip('Actions'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 90));
+        await _capture('readers-2a-menu-opening-$name');
+        await tester.pump(const Duration(milliseconds: 400));
         await _capture('readers-2-markdown-menu-$name');
-        await step(() => tester.tapAt(const Offset(188, 60)));
+        // A tap anywhere else (here on the bar) folds it back.
+        await tester.tapAt(const Offset(188, 40));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        await _capture('readers-2b-menu-closing-$name');
+        await tester.pump(const Duration(milliseconds: 400));
+        await _capture('readers-2c-menu-closed-$name');
+        await step(() => tester.tap(find.byTooltip('Back')));
+
+        // PDF reader: a tap hides the bar and the button, another brings them back.
+        await step(() => tester.tap(find.text('Garden plan.pdf')));
+        await step(() => _pumpReal(tester, 1500));
+        await _capture('readers-pdf-1-$name');
+        await step(() => tester.tapAt(const Offset(188, 400)));
+        await step(() => _pumpReal(tester, 400));
+        await _capture('readers-pdf-2-fullscreen-$name');
+        if (!dark) {
+          // Zoom in on the left edge, then pinch back out: the page must end
+          // up centred again.
+          Future<void> pinch(Offset a, Offset b, Offset c, Offset d) =>
+              step(() async {
+                final one = await tester.startGesture(a);
+                final two = await tester.startGesture(b);
+                for (var i = 1; i <= 10; i++) {
+                  await one.moveTo(Offset.lerp(a, c, i / 10)!);
+                  await two.moveTo(Offset.lerp(b, d, i / 10)!);
+                  await tester.pump(const Duration(milliseconds: 16));
+                }
+                await one.up();
+                await two.up();
+              });
+          await pinch(
+            const Offset(150, 300),
+            const Offset(230, 300),
+            const Offset(40, 300),
+            const Offset(340, 300),
+          );
+          await step(() => _pumpReal(tester, 600));
+          await _capture('readers-pdf-3-zoomed-in');
+          await pinch(
+            const Offset(40, 300),
+            const Offset(340, 300),
+            const Offset(170, 300),
+            const Offset(210, 300),
+          );
+          await step(() => _pumpReal(tester, 800));
+          await _capture('readers-pdf-4-zoomed-out');
+        }
+        await step(() => tester.tapAt(const Offset(188, 400)));
+        await step(() => _pumpReal(tester, 400));
         await step(() => tester.tap(find.byTooltip('Back')));
 
         // Text reader, then the editor.
