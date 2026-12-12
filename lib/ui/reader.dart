@@ -15,6 +15,9 @@ import 'package:highlight/languages/all.dart' show allLanguages;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:pdfrx/pdfrx.dart';
+// Use the same bounded pinch inertia as the PDF reader.
+// ignore: implementation_imports
+import 'package:pdfrx/src/widgets/interactive_viewer.dart' as pdfrx;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
@@ -35,6 +38,8 @@ part 'readers/markdown.dart';
 part 'readers/media.dart';
 part 'readers/pdf.dart';
 part 'readers/text.dart';
+
+const _scaleInertiaMaxExcursion = 0.05;
 
 class ReaderPage extends StatefulWidget {
   const ReaderPage({
@@ -81,7 +86,8 @@ class _ReaderPageState extends State<ReaderPage> {
   final _zoom = TransformationController();
   final _pdfKey = GlobalKey<_PdfReaderState>();
   final _textKey = GlobalKey<_TextReaderState>();
-  final _photoPointers = <int>{};
+  final _readerPointers = <int>{};
+  bool _multiTouch = false;
   Offset? _swipeStart;
   bool _chrome = true;
   int _rotation = 0;
@@ -102,6 +108,10 @@ class _ReaderPageState extends State<ReaderPage> {
         visible ? SystemUiMode.edgeToEdge : SystemUiMode.immersiveSticky,
       ),
     );
+  }
+
+  void _toggleChrome() {
+    if (!_multiTouch) _showChrome(!_chrome);
   }
 
   Future<File> _loadPhoto(int index) => _photoLoads.putIfAbsent(
@@ -362,61 +372,27 @@ class _ReaderPageState extends State<ReaderPage> {
     final category = categoryFor(_file.extension);
     if (_isImage) {
       final index = _photoIndex;
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          Listener(
-            onPointerDown: (event) {
-              _photoPointers.add(event.pointer);
-              _swipeStart =
-                  _photoPointers.length == 1 &&
-                      _zoom.value.getMaxScaleOnAxis() < 1.02
-                  ? event.position
-                  : null;
-            },
-            onPointerCancel: (event) {
-              _photoPointers.remove(event.pointer);
-              _swipeStart = null;
-            },
-            onPointerUp: (event) {
-              final start = _swipeStart;
-              _photoPointers.remove(event.pointer);
-              _swipeStart = null;
-              if (start == null || _zoom.value.getMaxScaleOnAxis() >= 1.02) {
-                return;
-              }
-              final delta = event.position - start;
-              if (delta.dx.abs() > 55 &&
-                  delta.dx.abs() > 1.5 * delta.dy.abs()) {
-                _navigatePhoto(delta.dx < 0 ? 1 : -1);
-              }
-            },
-            child: SizedBox.expand(
-              child: InteractiveViewer(
-                key: ValueKey(_file.key),
-                transformationController: _zoom,
-                alignment: Alignment.center,
-                minScale: 1,
-                maxScale: 6,
-                panEnabled: true,
-                child: RotatedBox(
-                  quarterTurns: _rotation,
-                  child: Image.file(
-                    file,
-                    fit: BoxFit.contain,
-                    frameBuilder: (context, child, frame, _) {
-                      if (frame != null) _photoDisplayed(index);
-                      return child;
-                    },
-                    errorBuilder: (_, _, _) => EmptyNotice(
-                      t('Image indisponible', 'Image unavailable'),
-                    ),
-                  ),
-                ),
-              ),
+      return pdfrx.InteractiveViewer(
+        key: ValueKey(_file.key),
+        transformationController: _zoom,
+        minScale: 1,
+        maxScale: 6,
+        scaleInertiaMaxExcursion: _scaleInertiaMaxExcursion,
+        child: SizedBox.expand(
+          child: RotatedBox(
+            quarterTurns: _rotation,
+            child: Image.file(
+              file,
+              fit: BoxFit.contain,
+              frameBuilder: (context, child, frame, _) {
+                if (frame != null) _photoDisplayed(index);
+                return child;
+              },
+              errorBuilder: (_, _, _) =>
+                  EmptyNotice(t('Image indisponible', 'Image unavailable')),
             ),
           ),
-        ],
+        ),
       );
     }
     return switch (category) {
@@ -426,7 +402,7 @@ class _ReaderPageState extends State<ReaderPage> {
         preferences: widget.preferences,
         positionKey: _positionKey,
         remember: _remember,
-        onTap: () => _showChrome(!_chrome),
+        onTap: _toggleChrome,
       ),
       'markdown' || 'text' => _TextReader(
         key: _textKey,
@@ -561,8 +537,38 @@ class _ReaderPageState extends State<ReaderPage> {
                       return GestureDetector(
                         key: const Key('readingDocument'),
                         behavior: HitTestBehavior.deferToChild,
-                        onTap: () => _showChrome(!_chrome),
-                        child: _body(snapshot.data!),
+                        onTap: _toggleChrome,
+                        child: Listener(
+                          onPointerDown: (event) {
+                            _multiTouch = _readerPointers.isNotEmpty;
+                            _readerPointers.add(event.pointer);
+                            _swipeStart =
+                                _isImage &&
+                                    !_multiTouch &&
+                                    _zoom.value.getMaxScaleOnAxis() < 1.02
+                                ? event.position
+                                : null;
+                          },
+                          onPointerCancel: (event) {
+                            _readerPointers.remove(event.pointer);
+                            _swipeStart = null;
+                          },
+                          onPointerUp: (event) {
+                            _readerPointers.remove(event.pointer);
+                            final start = _swipeStart;
+                            _swipeStart = null;
+                            if (start == null ||
+                                _zoom.value.getMaxScaleOnAxis() >= 1.02) {
+                              return;
+                            }
+                            final delta = event.position - start;
+                            if (delta.dx.abs() > 55 &&
+                                delta.dx.abs() > 1.5 * delta.dy.abs()) {
+                              _navigatePhoto(delta.dx < 0 ? 1 : -1);
+                            }
+                          },
+                          child: _body(snapshot.data!),
+                        ),
                       );
                     },
                   ),

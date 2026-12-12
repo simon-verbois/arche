@@ -48,22 +48,18 @@ class _OfficePreviewState extends State<_OfficePreview> {
       if (!snapshot.hasData) {
         return const Center(child: CircularProgressIndicator());
       }
-      return Column(
-        children: [
-          Expanded(
-            child: Center(
-              child: InteractiveViewer(
-                child: Image.memory(
-                  snapshot.data!,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, _, _) => EmptyNotice(
-                    tr(context, 'Aperçu indisponible', 'Preview unavailable'),
-                  ),
-                ),
-              ),
+      return pdfrx.InteractiveViewer(
+        minScale: 1,
+        scaleInertiaMaxExcursion: _scaleInertiaMaxExcursion,
+        child: SizedBox.expand(
+          child: Image.memory(
+            snapshot.data!,
+            fit: BoxFit.contain,
+            errorBuilder: (_, _, _) => EmptyNotice(
+              tr(context, 'Aperçu indisponible', 'Preview unavailable'),
             ),
           ),
-        ],
+        ),
       );
     },
   );
@@ -104,6 +100,7 @@ class _PdfReaderState extends State<_PdfReader> {
   // and re-apply them while the user is scrolling.
   late final _params = PdfViewerParams(
     backgroundColor: const Color(0xffe9edeb),
+    scaleInertiaMaxExcursion: _scaleInertiaMaxExcursion,
     underflowAnchor: PdfPageAnchor.center,
     textSelectionParams: const PdfTextSelectionParams(),
     pagePaintCallbacks: [_search.pageTextMatchPaintCallback],

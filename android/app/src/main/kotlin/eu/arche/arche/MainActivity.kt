@@ -219,7 +219,8 @@ class MainActivity : AudioServiceFragmentActivity() {
                     }
                     "notify" -> {
                         notifyTransfer(this, call.argument<Int>("id") ?: 0, call.argument<String>("name").orEmpty(),
-                            call.argument<String>("status").orEmpty(), call.argument<Int>("progress"))
+                            call.argument<String>("status").orEmpty(), call.argument<Int>("progress"),
+                            call.argument<Boolean>("completed") == true)
                         result.success(null)
                     }
                     else -> result.notImplemented()

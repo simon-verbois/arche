@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [2026.50.8] - 2026-12-12
+
+### Changed
+
+- Folder contents slide gently into view once the new list is ready. Going back reverses the direction, and the transition respects the system's reduced-motion setting.
+
+### Fixed
+
+- Android shows a checkmark when a download or transfer finishes.
+- Pinch zoom stays anchored under your fingers in photos and Office previews. Photos, Office previews and PDFs now limit how far the zoom continues after you lift your fingers.
+- File rows no longer stay highlighted after scrolling with a stylus. Mouse hover still highlights the row.
+
 ## [2026.50.7] - 2026-12-11
 
 ### Changed

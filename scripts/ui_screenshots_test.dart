@@ -8,10 +8,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:arche/cloud/opencloud.dart';
@@ -19,8 +22,10 @@ import 'package:arche/cloud/session.dart';
 import 'package:arche/cloud/updates.dart';
 import 'package:arche/main.dart';
 import 'package:arche/ui/preferences.dart';
+import 'package:arche/ui/style.dart';
 import 'package:arche/ui/toast.dart';
 import 'package:arche/ui/updates.dart';
+import 'package:pdfrx/pdfrx.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 final _server = Uri.https('example.org');
@@ -54,6 +59,7 @@ var _network = ['wifi'];
 // Delay applied to every response, to look at what shows before the server
 // answers.
 var _delay = Duration.zero;
+Completer<void>? _holdArchives;
 
 class _FixtureHttpClient implements HttpClient {
   _FixtureHttpClient(this.client, this.port);
@@ -101,6 +107,7 @@ String _entry(
     <d:resourcetype>${folder ? '<d:collection/>' : ''}</d:resourcetype>
     <d:getetag>"1"</d:getetag>
     <oc:fileid>${name.hashCode.abs()}</oc:fileid>
+    ${name == 'Office preview.docx' ? '<oc:has-preview>1</oc:has-preview>' : ''}
     <oc:permissions>${folder ? 'RDNVCK' : 'RDNVW'}</oc:permissions>
     ${folder ? '' : '<d:getcontentlength>17280</d:getcontentlength>'}
     </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>''';
@@ -216,6 +223,10 @@ final _pdf = utf8.encode(
 Future<void> _serve(HttpRequest request) async {
   final body = await utf8.decodeStream(request);
   if (_delay > Duration.zero) await Future<void>.delayed(_delay);
+  if (request.method == 'PROPFIND' &&
+      OpenCloud.pathKey(request.uri) == '${_root.path}/Archives') {
+    await _holdArchives?.future;
+  }
   if (await _servePermissions(request, body)) return;
   final response = request.response;
   switch (request.uri.path) {
@@ -238,7 +249,8 @@ Future<void> _serve(HttpRequest request) async {
     case final path
         when path.startsWith('/dav/spaces/personal/') &&
             request.method == 'GET':
-      if (path.endsWith('.png')) {
+      if (path.endsWith('.png') ||
+          request.uri.queryParameters['preview'] == '1') {
         response.headers.contentType = ContentType('image', 'png');
         response.add(File('assets/brand/app-icon.png').readAsBytesSync());
       } else if (path.endsWith('.pdf')) {
@@ -600,6 +612,63 @@ void main() {
     }
   });
 
+  testWidgets('folder motion starts when the new listing is ready', (
+    tester,
+  ) async {
+    final archives = Completer<void>();
+    _holdArchives = archives;
+    _delay = Duration.zero;
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    try {
+      await launch(tester, preferences, sessions, server);
+      double offset() => tester
+          .widget<Transform>(find.byKey(const ValueKey('folderViewport')))
+          .transform
+          .getTranslation()
+          .x;
+
+      await tester.tap(find.text('Archives'));
+      await tester.pump();
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(offset(), 0);
+
+      archives.complete();
+      await tester.runAsync(() => _waitFor(tester, find.text('Receipts')));
+      expect(offset(), greaterThan(0));
+      await _capture('folder-motion-enter');
+      await _settle(tester, 300);
+      expect(offset(), 0);
+      await _capture('folder-motion-settled');
+
+      await _systemBack(tester);
+      await tester.pump();
+      expect(find.text('Archives'), findsOneWidget);
+      expect(offset(), lessThan(0));
+      await _capture('folder-motion-back');
+      await _settle(tester, 300);
+
+      final dispatcher = tester.binding.platformDispatcher;
+      dispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
+      await tester.pump();
+      await tester.tap(find.text('Archives'));
+      await tester.pump();
+      expect(find.text('Receipts'), findsOneWidget);
+      expect(offset(), 0);
+      await _settle(tester, 400);
+    } finally {
+      if (!archives.isCompleted) archives.complete();
+      _holdArchives = null;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
+
   testWidgets('offline: browse the whole tree, files not downloaded say so', (
     tester,
   ) async {
@@ -701,6 +770,92 @@ void main() {
       }
     });
   }
+
+  testWidgets('scrolling does not leave a file row highlighted', (
+    tester,
+  ) async {
+    _delay = Duration.zero;
+    _network = ['wifi'];
+    _names = [
+      ..._defaultNames,
+      for (var index = 1; index <= 18; index++) ('Report $index.pdf', false),
+    ];
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(840, 769),
+    );
+    try {
+      await launch(tester, preferences, sessions, server);
+      final file = find.text('Garden plan.pdf');
+      final start = tester.getCenter(file);
+      final finger = await tester.startGesture(start);
+      await tester.pump(const Duration(milliseconds: 150));
+      await finger.moveBy(const Offset(0, -25));
+      await finger.moveBy(const Offset(0, -85));
+      await tester.pump(const Duration(milliseconds: 100));
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(file).dy, lessThan(start.dy));
+      await _capture('file-scroll-touch');
+      final pen = await tester.createGesture(kind: PointerDeviceKind.stylus);
+      final row = find.text('Report 3.pdf');
+      final penStart = tester.getCenter(row);
+      await pen.addPointer(location: penStart);
+      await pen.down(penStart);
+      await tester.pump(const Duration(milliseconds: 150));
+      await pen.moveBy(const Offset(0, -25));
+      await pen.moveBy(const Offset(0, -75));
+      await tester.pump(const Duration(milliseconds: 100));
+      await pen.up();
+      await tester.pumpAndSettle();
+      await _capture('file-scroll-stylus');
+
+      final sample = Offset(500, penStart.dy - 100);
+      Future<Color> rowColor() async {
+        final entry = find.byElementPredicate((element) {
+          if (element.widget is! InkWell) return false;
+          final box = element.renderObject! as RenderBox;
+          return (box.localToGlobal(Offset.zero) & box.size).contains(sample);
+        });
+        RenderObject render = tester.renderObject(entry);
+        while (!render.isRepaintBoundary) {
+          render = render.parent!;
+        }
+        final origin = (render as RenderBox).globalToLocal(sample);
+        return (await tester.runAsync(() async {
+          final image = await (render.debugLayer! as OffsetLayer).toImage(
+            origin & const Size(1, 1),
+          );
+          try {
+            final rgba = (await image.toByteData(
+              format: ui.ImageByteFormat.rawRgba,
+            ))!;
+            return Color.fromARGB(
+              rgba.getUint8(3),
+              rgba.getUint8(0),
+              rgba.getUint8(1),
+              rgba.getUint8(2),
+            );
+          } finally {
+            image.dispose();
+          }
+        }))!;
+      }
+
+      const palette = Palette(false);
+      expect(await rowColor(), palette.surface);
+      await pen.removePointer();
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: sample);
+      await tester.pumpAndSettle();
+      expect(await rowColor(), palette.soft);
+      await mouse.removePointer();
+    } finally {
+      _names = _defaultNames;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
 
   testWidgets('a long press starts the multiple selection', (tester) async {
     _delay = Duration.zero;
@@ -1184,6 +1339,46 @@ void main() {
     });
   }
 
+  for (final (document, name) in [
+    ('Sunset.png', 'photo'),
+    ('Office preview.docx', 'office'),
+  ]) {
+    testWidgets('pinch in the $name reader', (tester) async {
+      _names = [..._defaultNames, (document, false)];
+      final (preferences, sessions, server) = await setup(
+        tester,
+        const Size(377, 769),
+      );
+      try {
+        await launch(tester, preferences, sessions, server);
+        final reader = find.byKey(const Key('readingDocument'));
+        await access(tester, server, () async {
+          await tester.tap(find.text(document));
+          await _waitFor(tester, reader);
+          await _pumpReal(tester, 400);
+        });
+        await _capture('pinch-$name-fit');
+        final center = tester.getCenter(reader);
+        final left = await tester.startGesture(center - const Offset(45, 0));
+        final right = await tester.startGesture(center + const Offset(45, 0));
+        for (var step = 0; step < 5; step++) {
+          await left.moveBy(const Offset(-15, 0));
+          await right.moveBy(const Offset(15, 0));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await left.up();
+        await right.up();
+        await tester.pumpAndSettle();
+        await _capture('pinch-$name-zoomed');
+        expect(find.byTooltip('Back'), findsOneWidget);
+      } finally {
+        _names = _defaultNames;
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() => server.close(force: true));
+      }
+    });
+  }
+
   for (final dark in [false, true]) {
     testWidgets('readers and editor (${dark ? 'dark' : 'light'})', (
       tester,
@@ -1268,35 +1463,45 @@ void main() {
         await step(() => _pumpReal(tester, 400));
         await _capture('readers-pdf-2-fullscreen-$name');
         if (!dark) {
-          // Zoom in on the left edge, then pinch back out: the page must end
-          // up centred again.
-          Future<void> pinch(Offset a, Offset b, Offset c, Offset d) =>
-              step(() async {
-                final one = await tester.startGesture(a);
-                final two = await tester.startGesture(b);
-                for (var i = 1; i <= 10; i++) {
-                  await one.moveTo(Offset.lerp(a, c, i / 10)!);
-                  await two.moveTo(Offset.lerp(b, d, i / 10)!);
-                  await tester.pump(const Duration(milliseconds: 16));
-                }
-                await one.up();
-                await two.up();
-              });
-          await pinch(
-            const Offset(150, 300),
-            const Offset(230, 300),
-            const Offset(40, 300),
-            const Offset(340, 300),
+          final controller = tester
+              .widget<PdfViewer>(find.byType(PdfViewer))
+              .controller!;
+          final initialZoom = controller.currentZoom;
+          Future<double> pinch(Offset a, Offset b, Offset c, Offset d) async {
+            late double releaseZoom;
+            await step(() async {
+              final one = await tester.startGesture(a);
+              final two = await tester.startGesture(b);
+              for (var i = 1; i <= 10; i++) {
+                await one.moveTo(Offset.lerp(a, c, i / 10)!);
+                await two.moveTo(Offset.lerp(b, d, i / 10)!);
+                await tester.pump(const Duration(milliseconds: 16));
+              }
+              releaseZoom = controller.currentZoom;
+              await one.up();
+              await two.up();
+            });
+            return releaseZoom;
+          }
+
+          final releaseZoom = await pinch(
+            const Offset(75, 280),
+            const Offset(155, 280),
+            const Offset(15, 280),
+            const Offset(215, 280),
           );
           await step(() => _pumpReal(tester, 600));
+          expect(releaseZoom, greaterThan(initialZoom));
+          expect(controller.currentZoom / releaseZoom, closeTo(1, 0.051));
           await _capture('readers-pdf-3-zoomed-in');
           await pinch(
-            const Offset(40, 300),
-            const Offset(340, 300),
-            const Offset(170, 300),
-            const Offset(210, 300),
+            const Offset(15, 280),
+            const Offset(215, 280),
+            const Offset(95, 280),
+            const Offset(135, 280),
           );
           await step(() => _pumpReal(tester, 800));
+          expect(controller.currentZoom, closeTo(initialZoom, 0.01));
           await _capture('readers-pdf-4-zoomed-out');
         }
         await step(() => tester.tapAt(const Offset(188, 400)));

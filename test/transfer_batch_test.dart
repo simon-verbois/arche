@@ -1,4 +1,6 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:arche/cloud/recovery.dart';
 import 'package:arche/cloud/storage.dart';
 
 Transfer transfer(
@@ -23,6 +25,50 @@ Transfer transfer(
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'updates an active transfer notification with the completion state',
+    () async {
+      const channel = MethodChannel('transfer-notices-test');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final item = transfer(
+        'abcdef1',
+        status: TransferStatus.running,
+        received: 90,
+      );
+      final notices = TransferNotices();
+      notices.update([item], channel, (status) => status.name);
+      item.status = TransferStatus.done;
+      item.received = 100;
+      notices.update([item], channel, (status) => status.name);
+
+      expect(calls.map((call) => call.arguments), [
+        {
+          'id': 0xabcdef1,
+          'name': item.name,
+          'status': 'running',
+          'progress': 90,
+          'completed': false,
+        },
+        {
+          'id': 0xabcdef1,
+          'name': item.name,
+          'status': 'done',
+          'progress': null,
+          'completed': true,
+        },
+      ]);
+    },
+  );
+
   test('groups archive uploads with aggregate progress and status', () {
     final batches = groupTransfers([
       transfer('a', batch: 'photos.zip', received: 25),

@@ -85,8 +85,41 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(tester.getSize(find.byType(InteractiveViewer)).width, 390);
+      expect(tester.getSize(find.byKey(ValueKey(file.key))).width, 390);
       expect(find.byTooltip('Plein écran'), findsNothing);
+      final viewport = find.byKey(const Key('readingDocument'));
+      final center = tester.getCenter(viewport);
+      final left = await tester.startGesture(center - const Offset(45, 0));
+      final right = await tester.startGesture(center + const Offset(45, 0));
+      for (var step = 0; step < 4; step++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        await left.moveBy(const Offset(-15, 0));
+        await right.moveBy(const Offset(15, 0));
+      }
+      await tester.pump();
+      final image = tester.renderObject<RenderBox>(find.byType(Image));
+      final imageCenter = image.size.center(Offset.zero);
+      final releaseWidth =
+          image.localToGlobal(Offset(image.size.width, 0)).dx -
+          image.localToGlobal(Offset.zero).dx;
+      expect(releaseWidth, greaterThan(390));
+      expect(
+        (image.localToGlobal(imageCenter) - center).distance,
+        lessThan(20),
+      );
+      await left.up();
+      await right.up();
+      await tester.pumpAndSettle();
+      final settledWidth =
+          image.localToGlobal(Offset(image.size.width, 0)).dx -
+          image.localToGlobal(Offset.zero).dx;
+      expect(settledWidth / releaseWidth, closeTo(1, 0.051));
+      expect(
+        (image.localToGlobal(imageCenter) - center).distance,
+        lessThan(20),
+      );
+      expect(find.byType(AppBar), findsOneWidget);
+
       await tester.tap(find.byKey(const Key('readingDocument')));
       await tester.pumpAndSettle();
       expect(find.byType(AppBar), findsNothing);
@@ -161,7 +194,10 @@ void main() {
       isTrue,
     );
 
-    await tester.drag(find.byType(InteractiveViewer), const Offset(-240, 0));
+    await tester.drag(
+      find.byKey(ValueKey(photos[2].key)),
+      const Offset(-240, 0),
+    );
     await tester.pump();
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(tester.widget<Image>(find.byType(Image)).image, nextImage);

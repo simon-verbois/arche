@@ -109,6 +109,7 @@ class TransferNotices {
               'name': batch.name,
               'status': visible ? label(batch.status) : '',
               'progress': progress,
+              'completed': batch.status == TransferStatus.done,
             })
             .catchError((Object _) {}),
       );

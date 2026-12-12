@@ -59,14 +59,20 @@ internal fun syncNotification(context: Context, label: String?): Notification =
         .setProgress(0, 0, true)
         .build()
 
-internal fun notifyTransfer(context: Context, id: Int, name: String, status: String, progress: Int?) {
+private fun transferIcon(inProgress: Boolean, completed: Boolean): Int = when {
+    inProgress -> android.R.drawable.stat_sys_download
+    completed -> R.drawable.ic_transfer_done
+    else -> android.R.drawable.stat_sys_warning
+}
+
+internal fun notifyTransfer(context: Context, id: Int, name: String, status: String, progress: Int?, completed: Boolean = false) {
     val manager = context.getSystemService(NotificationManager::class.java)
     if (status.isEmpty()) {
         manager.cancel(id)
         return
     }
     val builder = notificationBuilder(context, TRANSFERS_CHANNEL)
-        .setSmallIcon(android.R.drawable.stat_sys_download)
+        .setSmallIcon(transferIcon(progress != null, completed))
         .setContentTitle(name)
         .setContentText(status)
         .setContentIntent(openApp(context))
@@ -82,7 +88,7 @@ internal fun notifyTransfer(context: Context, id: Int, name: String, status: Str
 internal fun notifyDownload(context: Context, id: Int, name: String, status: String, progress: Int?, terminal: Boolean, channel: String = DOWNLOADS_CHANNEL) {
     if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
     val builder = notificationBuilder(context, channel)
-        .setSmallIcon(if (terminal) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_sys_download)
+        .setSmallIcon(transferIcon(!terminal, terminal && progress == 100))
         .setContentTitle(name)
         .setContentText(status)
         .setContentIntent(openApp(context))

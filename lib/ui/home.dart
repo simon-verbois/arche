@@ -48,7 +48,8 @@ class Home extends StatefulWidget {
   State<Home> createState() => _HomeState();
 }
 
-class _HomeState extends State<Home> with WidgetsBindingObserver {
+class _HomeState extends State<Home>
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   late final _updates = widget.updates ?? UpdateController();
   final _loadingStores = <String, Future<AccountStorage>>{};
   Future<void> _activation = Future<void>.value();
@@ -59,6 +60,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   final _selected = <String>{};
   final _preview = PreviewCache();
   final _scroll = ScrollController();
+  late final _folderMotion = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 190),
+    value: 1,
+  );
+  double _folderSlide = 0;
   final _finishedUploads = <String>{};
   final _notices = TransferNotices();
   List<Space> _spaces = [];
@@ -209,6 +216,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     _prefs.removeListener(_preferenceChanged);
     _updates.removeListener(_updateNotice);
     _scroll.dispose();
+    _folderMotion.dispose();
     if (widget.updates == null) _updates.dispose();
     if (Platform.isAndroid) Phone.channel.setMethodCallHandler(null);
     for (final storage in _stores.values) {
@@ -497,17 +505,29 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
-  Future<void> _loadFolder({bool refresh = false}) async {
+  Future<void> _loadFolder({bool refresh = false, double? slideFrom}) async {
     final store = _store;
     final folder = _folder;
     if (store == null || folder == null) return;
     final revision = ++_revision;
+    if (slideFrom != null) _folderMotion.value = 1;
+    var pendingSlide = slideFrom;
+    void reveal() {
+      final offset = pendingSlide;
+      if (offset == null) return;
+      pendingSlide = null;
+      if (MediaQuery.disableAnimationsOf(context)) return;
+      _folderSlide = offset;
+      _folderMotion.forward(from: 0);
+    }
+
     // Keep the cached view usable only for the folder it was loaded for.
     var keep = _cachedKey == OpenCloud.pathKey(folder);
     // Opening or leaving a folder: show what was last seen there right away
     // (memory, else disk) and refresh from the server behind it, instead of
     // keeping the previous folder on screen, untouchable, until it answers.
     final seen = refresh || keep ? null : store.recent(folder);
+    if (seen != null || keep) reveal();
     setState(() {
       _loading = true;
       if (seen != null) {
@@ -527,6 +547,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           .then<FolderListing?>((value) => value, onError: (Object _) => null);
       if (!mounted || revision != _revision) return;
       if (stored != null) {
+        reveal();
         setState(() {
           _listing = stored;
           _files = stored.files;
@@ -539,6 +560,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     try {
       final listing = await store.list(folder);
       if (!mounted || revision != _revision) return;
+      reveal();
       setState(() {
         _listing = listing;
         _files = listing.files;
@@ -549,6 +571,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     } catch (error) {
       final cached = await store.cached(folder);
       if (!mounted || revision != _revision) return;
+      if (cached != null) reveal();
       setState(() {
         _listing = cached;
         _files = cached?.files ?? [];
@@ -565,6 +588,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Future<void> _switch(TabPage tab) async {
+    _folderMotion.value = 1;
     ++_revision;
     setState(() {
       _tab = tab;
@@ -628,7 +652,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       });
     } else if (_stack.length > 1) {
       setState(_stack.removeLast);
-      await _loadFolder();
+      await _loadFolder(slideFrom: -12);
     } else if (_inside) {
       await _switch(_tab);
     }
@@ -636,7 +660,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   Future<void> _openFolder(Uri folder, String name) async {
     setState(() => _stack.add((folder, name)));
-    await _loadFolder();
+    await _loadFolder(slideFrom: 12);
   }
 
   Future<void> _open(CloudFile file, {List<CloudFile>? siblings}) async {
@@ -1266,11 +1290,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       radius: 9,
     );
     final icon = TypeIcon(file, image: image, expand: grid);
-    return Material(
-      // Keyed so that ink highlights never carry over to another entry
-      // when the listing is replaced (e.g. after opening a folder).
+    return _FileEntrySurface(
       key: ValueKey(file.key),
-      color: p.surface,
       child: InkWell(
         onTap: open ?? () => _selection ? _toggleSelected(file) : _open(file),
         // A long press starts the multiple selection with this item; the
@@ -1287,7 +1308,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   ..add(file.key);
               });
             },
-        hoverColor: p.soft,
+        hoverColor: Colors.transparent,
         child: Padding(
           padding: grid
               ? const EdgeInsets.all(13)
@@ -1879,6 +1900,26 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     );
   }
 
+  Widget _folderViewport() => ClipRect(
+    child: AnimatedBuilder(
+      animation: _folderMotion,
+      child: _body(),
+      builder: (context, child) {
+        final remaining = MediaQuery.disableAnimationsOf(context)
+            ? 0.0
+            : 1 - Curves.easeOutCubic.transform(_folderMotion.value);
+        final direction = Directionality.of(context) == TextDirection.ltr
+            ? 1
+            : -1;
+        return Transform.translate(
+          key: const ValueKey('folderViewport'),
+          offset: Offset(_folderSlide * direction * remaining, 0),
+          child: Opacity(opacity: 1 - .35 * remaining, child: child),
+        );
+      },
+    ),
+  );
+
   /// Search and add buttons (or the task cleanup button). In the One UI
   /// layout they sit inline next to the navigation bar instead of floating.
   Widget? _fab({bool inline = false}) {
@@ -2073,10 +2114,45 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   Divider(height: 1, thickness: 1, color: p.line)
               else
                 const SizedBox(height: 1),
-              Expanded(child: _body()),
+              Expanded(child: _folderViewport()),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _FileEntrySurface extends StatefulWidget {
+  const _FileEntrySurface({required super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<_FileEntrySurface> createState() => _FileEntrySurfaceState();
+}
+
+class _FileEntrySurfaceState extends State<_FileEntrySurface> {
+  bool _mouseHover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    // A stylus can stay in Flutter's hover tracker after its scroll ends.
+    return MouseRegion(
+      onEnter: (event) {
+        if (event.kind == ui.PointerDeviceKind.mouse) {
+          setState(() => _mouseHover = true);
+        }
+      },
+      onExit: (event) {
+        if (event.kind == ui.PointerDeviceKind.mouse) {
+          setState(() => _mouseHover = false);
+        }
+      },
+      child: Material(
+        color: _mouseHover ? p.soft : p.surface,
+        child: widget.child,
       ),
     );
   }

@@ -114,7 +114,7 @@ class TransferRecoveryJob : JobService() {
                         "notify" -> {
                             notifyTransfer(this@TransferRecoveryJob, call.argument<Int>("id") ?: 0,
                                 call.argument<String>("name").orEmpty(), call.argument<String>("status").orEmpty(),
-                                call.argument<Int>("progress"))
+                                call.argument<Int>("progress"), call.argument<Boolean>("completed") == true)
                             result.success(null)
                         }
                         "finished" -> {
