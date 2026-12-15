@@ -281,11 +281,12 @@ class TypeIcon extends StatelessWidget {
     super.key,
     this.image,
     this.expand = false,
+    this.favorite = false,
     this.size = 40,
   });
   final CloudFile file;
   final Widget? image;
-  final bool expand;
+  final bool expand, favorite;
   final double size;
 
   @override
@@ -332,7 +333,7 @@ class TypeIcon extends StatelessWidget {
     };
     // In dark mode the pastel tiles become a tint of their own hue.
     final tint = p.dark && !file.folder;
-    return Container(
+    final tile = Container(
       width: expand ? double.infinity : size,
       height: expand ? 60 : size,
       clipBehavior: Clip.antiAlias,
@@ -353,6 +354,39 @@ class TypeIcon extends StatelessWidget {
           ?image,
         ],
       ),
+    );
+    if (!favorite) return tile;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        tile,
+        PositionedDirectional(
+          top: -3,
+          end: -3,
+          child: Tooltip(
+            message: tr(context, 'Favori', 'Favorite'),
+            child: Container(
+              width: 16,
+              height: 16,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: p.dark
+                    ? const Color(0xff463722)
+                    : const Color(0xffffefcf),
+                shape: BoxShape.circle,
+                border: Border.all(color: p.surface, width: 1.5),
+              ),
+              child: Icon(
+                Icons.star_rounded,
+                size: 11,
+                color: p.dark
+                    ? const Color(0xffe6b86a)
+                    : const Color(0xff825217),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

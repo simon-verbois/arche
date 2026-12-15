@@ -34,8 +34,6 @@ part 'account_actions.dart';
 
 enum TabPage { files, spaces, shares, favorites, transfers }
 
-const _folderSlideDistance = 18.0;
-
 List<CloudFile> _orderFiles(
   Iterable<CloudFile> values,
   String order,
@@ -78,8 +76,7 @@ class Home extends StatefulWidget {
   State<Home> createState() => _HomeState();
 }
 
-class _HomeState extends State<Home>
-    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+class _HomeState extends State<Home> with WidgetsBindingObserver {
   late final _updates = widget.updates ?? UpdateController();
   final _loadingStores = <String, Future<AccountStorage>>{};
   Future<void> _activation = Future<void>.value();
@@ -90,12 +87,6 @@ class _HomeState extends State<Home>
   final _selected = <String>{};
   final _preview = PreviewCache();
   final _scroll = ScrollController();
-  late final _folderMotion = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 290),
-    value: 1,
-  );
-  double _folderSlide = 0;
   final _finishedUploads = <String>{};
   final _notices = TransferNotices();
   List<Space> _spaces = [], _projects = [];
@@ -242,7 +233,6 @@ class _HomeState extends State<Home>
     _prefs.removeListener(_preferenceChanged);
     _updates.removeListener(_updateNotice);
     _scroll.dispose();
-    _folderMotion.dispose();
     if (widget.updates == null) _updates.dispose();
     if (Platform.isAndroid) Phone.channel.setMethodCallHandler(null);
     for (final storage in _stores.values) {
@@ -538,28 +528,16 @@ class _HomeState extends State<Home>
     } catch (_) {}
   }
 
-  Future<FolderListing?> _loadFolder({
-    bool refresh = false,
-    double? slideFrom,
-  }) async {
+  Future<FolderListing?> _loadFolder({bool refresh = false}) async {
     final store = _store;
     final folder = _folder;
     if (store == null || folder == null) return null;
     final revision = ++_revision;
-    if (slideFrom != null) _folderMotion.value = 1;
-    if (slideFrom != null && _scroll.hasClients) _scroll.jumpTo(0);
-    var pendingSlide = slideFrom;
-    void reveal() {
-      final offset = pendingSlide;
-      if (offset == null) return;
-      pendingSlide = null;
-      if (MediaQuery.disableAnimationsOf(context)) return;
-      _folderSlide = offset;
-      _folderMotion.forward(from: 0);
+    if (_displayedFolder?.$1 != folder && _scroll.hasClients) {
+      _scroll.jumpTo(0);
     }
 
     final seen = _listing ?? store.recent(folder);
-    if (seen != null) reveal();
     setState(() {
       _loading = true;
       _displayedFolder = seen == null ? null : (folder, seen);
@@ -569,14 +547,12 @@ class _HomeState extends State<Home>
       final stored = await _readCached(store, folder);
       if (!mounted || revision != _revision) return null;
       if (stored != null) {
-        reveal();
         setState(() => _displayedFolder = (folder, stored));
       }
     }
     try {
       final listing = await store.list(folder);
       if (!mounted || revision != _revision) return null;
-      reveal();
       setState(() {
         _displayedFolder = (folder, listing);
         _online = true;
@@ -605,7 +581,6 @@ class _HomeState extends State<Home>
       return;
     }
     if (_store == null) return;
-    _folderMotion.value = 1;
     if (_scroll.hasClients) _scroll.jumpTo(0);
     ++_revision;
     setState(() {
@@ -670,7 +645,7 @@ class _HomeState extends State<Home>
       });
     } else if (_stack.length > 1) {
       setState(_stack.removeLast);
-      await _loadFolder(slideFrom: -_folderSlideDistance);
+      await _loadFolder();
     } else if (_inside) {
       await _switch(_tab);
     }
@@ -678,7 +653,7 @@ class _HomeState extends State<Home>
 
   Future<void> _openFolder(Uri folder, String name) async {
     setState(() => _stack.add((folder, name)));
-    await _loadFolder(slideFrom: _folderSlideDistance);
+    await _loadFolder();
   }
 
   Future<void> _open(CloudFile file, {List<CloudFile>? siblings}) async {
@@ -1792,29 +1767,6 @@ class _HomeState extends State<Home>
     );
   }
 
-  Widget _folderViewport(
-    List<TransferBatch> transfers,
-    double bottomClearance,
-  ) => ClipRect(
-    child: AnimatedBuilder(
-      animation: _folderMotion,
-      child: _body(transfers, bottomClearance),
-      builder: (context, child) {
-        final remaining = MediaQuery.disableAnimationsOf(context)
-            ? 0.0
-            : 1 - Curves.easeOut.transform(_folderMotion.value);
-        final direction = Directionality.of(context) == TextDirection.ltr
-            ? 1
-            : -1;
-        return Transform.translate(
-          key: const ValueKey('folderViewport'),
-          offset: Offset(_folderSlide * direction * remaining, 0),
-          child: child,
-        );
-      },
-    ),
-  );
-
   /// Search and add buttons (or the task cleanup button). In the One UI
   /// layout they sit inline next to the navigation bar instead of floating.
   Widget? _fab({bool inline = false}) {
@@ -1842,16 +1794,17 @@ class _HomeState extends State<Home>
             ),
           ),
         ),
-        if (_canAdd) ...[
-          const SizedBox(width: 12),
+        const SizedBox(width: 12),
+        if (_folder != null)
           Builder(
             builder: (anchor) => OverlayButton(
               tooltip: t('Ajouter', 'Add'),
               icon: LucideIcons.plus,
-              onPressed: () => _add(anchor),
+              onPressed: _canAdd ? () => _add(anchor) : null,
             ),
-          ),
-        ],
+          )
+        else
+          const SizedBox(width: kBarControlSize),
       ],
     );
     if (inline) return actions;
@@ -1989,7 +1942,7 @@ class _HomeState extends State<Home>
                 child: Builder(
                   // With extendBody, Scaffold reports the navigation bar's
                   // actual height in the body's bottom padding.
-                  builder: (context) => _folderViewport(
+                  builder: (context) => _body(
                     transfers,
                     MediaQuery.paddingOf(context).bottom +
                         floatingActionClearance,
@@ -2072,14 +2025,6 @@ class _FileEntry extends StatelessWidget {
                   child: Icon(LucideIcons.users, size: 13, color: p.accent),
                 ),
               ),
-            if (store?.isFavorite(file) == true)
-              Padding(
-                padding: const EdgeInsets.only(left: 5),
-                child: Tooltip(
-                  message: t('Favori', 'Favorite'),
-                  child: Icon(LucideIcons.star, size: 13, color: p.accent),
-                ),
-              ),
             if (store?.available(file) == true)
               Padding(
                 padding: const EdgeInsets.only(left: 5),
@@ -2108,7 +2053,12 @@ class _FileEntry extends StatelessWidget {
           ),
       ],
     );
-    final icon = TypeIcon(file, image: image, expand: grid);
+    final icon = TypeIcon(
+      file,
+      image: image,
+      expand: grid,
+      favorite: store?.isFavorite(file) == true,
+    );
     return _FileEntrySurface(
       key: ValueKey(file.key),
       child: InkWell(

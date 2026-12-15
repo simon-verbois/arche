@@ -60,6 +60,7 @@ var _network = ['wifi'];
 // answers.
 var _delay = Duration.zero;
 Completer<void>? _holdArchives;
+bool _favoriteArchive = false;
 (String, Uri)? _relocated;
 
 class _FixtureHttpClient implements HttpClient {
@@ -108,6 +109,7 @@ String _entry(
     <d:resourcetype>${folder ? '<d:collection/>' : ''}</d:resourcetype>
     <d:getetag>"1"</d:getetag>
     <oc:fileid>${name.hashCode.abs()}</oc:fileid>
+    ${_favoriteArchive && name == 'Archives' ? '<oc:favorite>1</oc:favorite>' : ''}
     ${name == 'Office preview.docx' ? '<oc:has-preview>1</oc:has-preview>' : ''}
     <oc:permissions>${folder ? 'RDNVCK' : 'RDNVW'}</oc:permissions>
     ${folder ? '' : '<d:getcontentlength>17280</d:getcontentlength>'}
@@ -637,11 +639,12 @@ void main() {
     }
   });
 
-  testWidgets('folder motion starts when the new listing is ready', (
+  testWidgets('folder navigation keeps the rows and controls aligned', (
     tester,
   ) async {
     final archives = Completer<void>();
     _holdArchives = archives;
+    _favoriteArchive = true;
     _delay = Duration.zero;
     final (preferences, sessions, server) = await setup(
       tester,
@@ -649,47 +652,70 @@ void main() {
     );
     try {
       await launch(tester, preferences, sessions, server);
-      double offset() => tester
-          .widget<Transform>(find.byKey(const ValueKey('folderViewport')))
-          .transform
-          .getTranslation()
-          .x;
+      final archive = find.text('Archives');
+      final receipts = find.text('Receipts');
+      final search = find.byTooltip('Search');
+      final add = find.byTooltip('Add');
+      final addInk = find.descendant(of: add, matching: find.byType(InkWell));
+      final header = find.byType(PageHead);
+      final firstRowOrigin = tester.getTopLeft(archive);
+      final searchRect = tester.getRect(search);
+      final addRect = tester.getRect(add);
+      final headerRect = tester.getRect(header);
 
-      await tester.tap(find.text('Archives'));
+      void expectControlsInPlace() {
+        expect(tester.getRect(search), searchRect);
+        expect(tester.getRect(add), addRect);
+        expect(tester.getRect(header), headerRect);
+      }
+
+      void expectFavoriteBadge() {
+        final badge = find.byTooltip('Favorite');
+        final tile = find.ancestor(of: badge, matching: find.byType(TypeIcon));
+        expect(tile, findsOneWidget);
+        expect(
+          tester.getRect(badge).center.dx,
+          greaterThan(tester.getCenter(tile).dx),
+        );
+        expect(
+          tester.getRect(badge).center.dy,
+          lessThan(tester.getCenter(tile).dy),
+        );
+      }
+
+      expectFavoriteBadge();
+      expect(tester.widget<InkWell>(addInk).onTap, isNotNull);
+
+      await tester.tap(archive);
       await tester.pump();
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
-      expect(offset(), 0);
+      expectControlsInPlace();
+      expect(tester.widget<InkWell>(addInk).onTap, isNull);
 
       archives.complete();
-      await tester.runAsync(() => _waitFor(tester, find.text('Receipts')));
-      expect(offset(), greaterThan(0));
-      await _capture('folder-motion-enter');
-      await tester.pump(const Duration(milliseconds: 190));
-      expect(offset(), greaterThan(0));
-      await tester.pump(const Duration(milliseconds: 110));
-      expect(offset(), 0);
-      await _capture('folder-motion-settled');
+      await tester.runAsync(() => _waitFor(tester, receipts));
+      expect(tester.getTopLeft(receipts), firstRowOrigin);
+      expectControlsInPlace();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.getTopLeft(receipts), firstRowOrigin);
+      await _capture('folder-stable-enter');
 
       await _systemBack(tester);
       await tester.pump();
-      expect(find.text('Archives'), findsOneWidget);
-      expect(offset(), lessThan(0));
-      await _capture('folder-motion-back');
-      await _settle(tester, 300);
+      expect(tester.getTopLeft(archive), firstRowOrigin);
+      expectControlsInPlace();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.getTopLeft(archive), firstRowOrigin);
+      await _capture('folder-stable-back');
 
-      final dispatcher = tester.binding.platformDispatcher;
-      dispatcher.accessibilityFeaturesTestValue =
-          const FakeAccessibilityFeatures(disableAnimations: true);
-      addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
-      await tester.pump();
-      await tester.tap(find.text('Archives'));
-      await tester.pump();
-      expect(find.text('Receipts'), findsOneWidget);
-      expect(offset(), 0);
+      await tester.tap(find.byTooltip('Switch to grid'));
+      await tester.pumpAndSettle();
+      expectFavoriteBadge();
       await _settle(tester, 400);
     } finally {
       if (!archives.isCompleted) archives.complete();
       _holdArchives = null;
+      _favoriteArchive = false;
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 5));
       await tester.runAsync(() => server.close(force: true));

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [2026.51.3] - 2026-12-15
+
+### Changed
+
+- Folder contents appear in place when opening a folder or going back. Search and Add keep their positions while the folder loads.
+- Favorites show a small gold star badge on the file or folder icon in list and grid views.
+
 ## [2026.51.2] - 2026-12-15
 
 ### Changed

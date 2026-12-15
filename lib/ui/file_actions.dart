@@ -775,7 +775,7 @@ extension _FileActions on _HomeState {
               ? TabPage.spaces
               : TabPage.files;
           _jumpTo(tab, space, to);
-          unawaited(_loadFolder(slideFrom: _folderSlideDistance));
+          unawaited(_loadFolder());
         },
       ),
     );
