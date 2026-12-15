@@ -53,7 +53,7 @@ extension ArchiveTasks on AccountStorage {
       if (item.archivePhase == phase && item.received >= percent) return;
       item.archivePhase = phase;
       item.received = percent;
-      _notify();
+      _notifyTransferProgress();
     }
 
     final parent = item.uri.replace(

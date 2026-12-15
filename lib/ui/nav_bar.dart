@@ -71,22 +71,25 @@ class GlassSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final surface = DecoratedBox(
+      decoration: BoxDecoration(
+        color: gradient == null ? color.withValues(alpha: opacity) : null,
+        gradient: gradient,
+      ),
+      child: Material(type: MaterialType.transparency, child: child),
+    );
     return Material(
       color: Colors.transparent,
       elevation: elevation,
       shadowColor: shadowColor,
       shape: shape,
       clipBehavior: Clip.antiAlias,
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: gradient == null ? color.withValues(alpha: opacity) : null,
-            gradient: gradient,
-          ),
-          child: Material(type: MaterialType.transparency, child: child),
-        ),
-      ),
+      child: gradient == null
+          ? BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+              child: surface,
+            )
+          : surface,
     );
   }
 }

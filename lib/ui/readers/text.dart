@@ -7,12 +7,14 @@ class _TextReader extends StatefulWidget {
     required this.file,
     required this.storage,
     required this.preferences,
+    required this.scrollPadding,
     required this.open,
   });
   final File source;
   final CloudFile file;
   final AccountStorage storage;
   final Preferences preferences;
+  final EdgeInsets scrollPadding;
   final Future<void> Function(CloudFile) open;
   @override
   State<_TextReader> createState() => _TextReaderState();
@@ -176,11 +178,15 @@ class _TextReaderState extends State<_TextReader> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _pendingHeading != index) return;
       final target = _headingKeys[index].currentContext;
-      if (target == null) return;
+      if (target == null || !_scroll.hasClients) return;
       _pendingHeading = null;
       Scrollable.ensureVisible(
         target,
-        alignment: .06,
+        alignment:
+            (.06 +
+                    widget.scrollPadding.top /
+                        _scroll.position.viewportDimension)
+                .clamp(0.0, 1.0),
         duration: MediaQuery.disableAnimationsOf(context)
             ? Duration.zero
             : const Duration(milliseconds: 200),
@@ -223,7 +229,11 @@ class _TextReaderState extends State<_TextReader> {
     return SelectionArea(
       child: ListView.builder(
         controller: _scroll,
-        padding: const EdgeInsets.all(14),
+        padding:
+            (_search
+                ? widget.scrollPadding.copyWith(top: 0)
+                : widget.scrollPadding) +
+            const EdgeInsets.all(14),
         itemCount: lines.length - start,
         itemBuilder: (context, index) {
           final line = start + index;
@@ -266,7 +276,7 @@ class _TextReaderState extends State<_TextReader> {
       _revealHeading();
       return ListView(
         controller: _scroll,
-        padding: const EdgeInsets.all(16),
+        padding: widget.scrollPadding + const EdgeInsets.all(16),
         children: [
           Center(
             child: ConstrainedBox(
@@ -322,6 +332,7 @@ class _TextReaderState extends State<_TextReader> {
       return EmptyNotice(t('Aucun résultat', 'No results'));
     }
     return ListView.builder(
+      padding: widget.scrollPadding.copyWith(top: 0),
       itemCount: matches.items.length + 1,
       itemBuilder: (context, index) {
         if (index == 0) {

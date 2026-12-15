@@ -199,6 +199,11 @@ class AccountStorage extends ChangeNotifier {
   final OpenCloud cloud;
   final Directory directory;
   final transfers = <Transfer>[];
+  final _stateChanges = ValueNotifier(0);
+
+  /// Account changes that can affect the file lists or task membership.
+  /// General listeners also receive transfer progress.
+  Listenable get stateChanges => _stateChanges;
   final offline = <String, CloudFile>{};
   final _pins = <String>{};
   final _excluded = <String>{};
@@ -368,7 +373,19 @@ class AccountStorage extends ChangeNotifier {
   }
 
   void _notify() {
+    if (_closed) return;
+    _stateChanges.value++;
+    notifyListeners();
+  }
+
+  void _notifyTransferProgress() {
     if (!_closed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _stateChanges.dispose();
+    super.dispose();
   }
 
   Future<List<Space>?> cachedSpaces() async {
@@ -423,10 +440,34 @@ class AccountStorage extends ChangeNotifier {
     _noteListing(uri, listing);
     // The cache is only a fallback: show the listing without waiting for the
     // disk (encoding and fsync), and ignore a failed write.
-    unawaited(
-      _write(_listing(uri), listing.toJson()).catchError((Object _) {}),
-    );
+    unawaited(_writeListing(uri, listing).catchError((Object _) {}));
     return listing;
+  }
+
+  static Future<String> _encodeListing(FolderListing listing) =>
+      Isolate.run(() => jsonEncode(listing.toJson()));
+
+  final _listingWrites = <String, Future<void>>{};
+
+  Future<void> _writeListing(Uri uri, FolderListing listing) async {
+    if (_closed) return;
+    final target = _listing(uri);
+    final previous = _listingWrites[target.path];
+    final next = () async {
+      if (previous != null) await previous.catchError((Object _) {});
+      final text = listing.files.length < 400
+          ? jsonEncode(listing.toJson())
+          : await _encodeListing(listing);
+      await _writeText(target, text);
+    }();
+    _listingWrites[target.path] = next;
+    try {
+      await next;
+    } finally {
+      if (identical(_listingWrites[target.path], next)) {
+        _listingWrites.remove(target.path);
+      }
+    }
   }
 
   static const _indexLimit = 5000;
@@ -487,9 +528,21 @@ class AccountStorage extends ChangeNotifier {
     }
   }
 
+  final _readmeLoads = <(String, String?), Future<String>>{};
+
   /// The text of [file], from disk while its etag is still current, else from
   /// the server (and kept). Offline, the last text kept is used.
-  Future<String> readmeText(CloudFile file) async {
+  Future<String> readmeText(CloudFile file) {
+    final key = (file.key, file.etag);
+    return _readmeLoads.putIfAbsent(
+      key,
+      () => _loadReadme(file).whenComplete(() {
+        _readmeLoads.remove(key);
+      }),
+    );
+  }
+
+  Future<String> _loadReadme(CloudFile file) async {
     final stored = await _storedReadme(file);
     if (stored != null && file.etag != null && stored.etag == file.etag) {
       return stored.text;
@@ -516,8 +569,6 @@ class AccountStorage extends ChangeNotifier {
   }
 
   Future<void> _prefetchReadme(CloudFile file) async {
-    final stored = await _storedReadme(file);
-    if (stored != null && file.etag != null && stored.etag == file.etag) return;
     try {
       await readmeText(file);
     } on Object {
@@ -1382,7 +1433,7 @@ class AccountStorage extends ChangeNotifier {
           (elapsed - lastUpdate);
       lastUpdate = elapsed;
       lastAmount = amount;
-      notifyListeners();
+      _notifyTransferProgress();
     }
 
     File? stage;
@@ -1532,6 +1583,11 @@ class AccountStorage extends ChangeNotifier {
     await _runner?.catchError((Object _) {});
     await _syncing?.catchError((Object _) {});
     await _writing;
+    await Future.wait(
+      _listingWrites.values
+          .map((write) => write.catchError((Object _) {}))
+          .toList(),
+    );
     if (purge && await directory.exists()) {
       await directory.delete(recursive: true);
     }

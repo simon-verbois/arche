@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [2026.51.1] - 2026-12-15
+
+### Changed
+
+- The dark theme now uses near-black backgrounds and silver controls. The Add button keeps the turquoise-to-green gradient.
+- Reader controls fade over the document in full screen, so the page keeps its position and zoom when the controls or system bars appear.
+- Opening an Office preview fetches the preview image first. The original downloads when you choose to open it.
+
+### Fixed
+
+- File counts appear together with the folder contents and stay visible while the folder refreshes in the background.
+- Short lists stay still when their contents fit above the navigation bar. Pulling down still refreshes the folder.
+- Search shows a loading indicator while it waits for results. The destination picker shows permissions for the folder currently open.
+
+### Performance
+
+- Background indexing reuses the initial folder listing. Shares and Tasks build rows as needed, and transfer progress updates the task rows without rebuilding the home screen.
+
 ## [2026.50.8] - 2026-12-12
 
 ### Changed

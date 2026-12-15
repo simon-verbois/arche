@@ -19,7 +19,7 @@ extension _AccountActions on _HomeState {
   Future<void> _useSignedInAccount(Account account) async {
     final outdated = _stores.remove(account.id);
     if (outdated != null) {
-      outdated.removeListener(_storageChanged);
+      _stopListeningToStore(outdated);
       await outdated.close();
     }
     if (mounted) await _activate();
@@ -247,7 +247,7 @@ extension _AccountActions on _HomeState {
     unawaited(Phone.documentsChanged());
     if (Platform.isAndroid) await DocumentsService.purgeCache(account.id);
     if (current != null) {
-      current.removeListener(_storageChanged);
+      _stopListeningToStore(current);
       await current.close(purge: true);
     } else {
       await AccountStorage.purge(account.id);

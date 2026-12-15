@@ -1,8 +1,13 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pdfrx/pdfrx.dart';
 import 'package:arche/cloud/opencloud.dart';
 import 'package:arche/cloud/session.dart';
 import 'package:arche/cloud/storage.dart';
@@ -11,26 +16,38 @@ import 'package:arche/ui/reader.dart';
 import 'package:arche/ui/style.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+final _account = Account(
+  Uri.https('example.org'),
+  'user',
+  'User',
+  'client',
+  'https://example.org',
+  const [],
+  'token',
+  null,
+  null,
+  basic: true,
+);
+
+class _PreviewCloud extends OpenCloud {
+  _PreviewCloud() : super(Sessions(), _account);
+
+  Uri? requested;
+
+  @override
+  Future<Uint8List> bytes(
+    Uri uri, {
+    int limit = 5 * 1024 * 1024,
+    CancelToken? cancel,
+  }) async {
+    requested = uri;
+    throw const SocketException('No preview');
+  }
+}
+
 class _ImageStorage extends AccountStorage {
   _ImageStorage(this.image, {this.images = const {}})
-    : super(
-        OpenCloud(
-          Sessions(),
-          Account(
-            Uri.parse('https://example.org'),
-            'user',
-            'User',
-            'client',
-            'https://example.org',
-            const [],
-            'token',
-            null,
-            null,
-            basic: true,
-          ),
-        ),
-        Directory.current,
-      );
+    : super(OpenCloud(Sessions(), _account), Directory.current);
   final File image;
   final Map<String, File> images;
   final requested = <String>[];
@@ -42,8 +59,172 @@ class _ImageStorage extends AccountStorage {
   }
 }
 
+class _OfficeStorage extends AccountStorage {
+  _OfficeStorage(OpenCloud cloud) : super(cloud, Directory.current);
+
+  final original = Completer<File>();
+  CloudFile? requested;
+
+  @override
+  Future<File> fileFor(CloudFile file, {bool allowStale = true}) {
+    requested = file;
+    return original.future;
+  }
+}
+
+String _testPdf() {
+  const drawing = '0.1 0.4 0.8 rg 120 400 360 8 re f\n';
+  final objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R >>',
+    '<< /Length ${drawing.length} >>\nstream\n${drawing}endstream',
+  ];
+  var source = '%PDF-1.4\n';
+  final offsets = <int>[];
+  for (final (index, object) in objects.indexed) {
+    offsets.add(source.length);
+    source += '${index + 1} 0 obj\n$object\nendobj\n';
+  }
+  final xref = source.length;
+  return '$source'
+      'xref\n0 5\n0000000000 65535 f \n'
+      '${offsets.map((offset) => '${offset.toString().padLeft(10, '0')} 00000 n \n').join()}'
+      'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n';
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('a zoomed PDF stays fixed while app and system bars change', (
+    tester,
+  ) async {
+    const systemBars = FakeViewPadding(top: 26, bottom: 24);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.padding = tester.view.viewPadding = systemBars;
+    addTearDown(tester.view.reset);
+    final directory = Directory.systemTemp.createTempSync('arche-pdf-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      pathProvider,
+      (_) async => directory.path,
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(pathProvider, null));
+    final pdf = File('${directory.path}/sample.pdf')
+      ..writeAsStringSync(_testPdf());
+    final storage = _ImageStorage(pdf);
+    addTearDown(storage.dispose);
+    SharedPreferences.setMockInitialValues({});
+    final preferences = Preferences(await SharedPreferences.getInstance());
+    addTearDown(preferences.dispose);
+    final viewer = find.byType(PdfViewer);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReaderPage(
+            file: CloudFile(
+              uri: Uri.file(pdf.path),
+              name: 'sample.pdf',
+              folder: false,
+            ),
+            storage: storage,
+            preferences: preferences,
+            siblings: const [],
+            share: (_) async {},
+            open: (_) async {},
+          ),
+        ),
+      );
+      for (var attempt = 0; attempt < 100; attempt++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        if (viewer.evaluate().isNotEmpty &&
+            tester.widget<PdfViewer>(viewer).controller!.isReady) {
+          return;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    });
+    final controller = tester.widget<PdfViewer>(viewer).controller!;
+    expect(controller.isReady, isTrue);
+    await controller.goToPosition(
+      documentOffset: const Offset(75, 135),
+      zoom: 1.6,
+    );
+    await tester.pump();
+
+    final area = tester.getRect(viewer);
+    final matrix = controller.value.clone();
+    const documentPoint = Offset(225, 400);
+    final anchor = controller.documentToGlobal(documentPoint);
+    expect(anchor, isNotNull);
+    expect(area.contains(anchor!), isTrue);
+    void expectSameView() {
+      expect(tester.getRect(viewer), area);
+      expect(controller.value, matrix);
+      expect(controller.documentToGlobal(documentPoint), anchor);
+    }
+
+    await tester.tapAt(area.center);
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(milliseconds: 80));
+    expectSameView();
+    tester.view.padding = tester.view.viewPadding = FakeViewPadding.zero;
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byType(AppBar), findsNothing);
+    expectSameView();
+
+    tester.view.padding = tester.view.viewPadding = systemBars;
+    await tester.pump();
+    expectSameView();
+    await tester.tapAt(area.center);
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(find.byType(AppBar), findsOneWidget);
+    expectSameView();
+    expect(storage.requested, ['sample.pdf']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('office preview only downloads the original on request', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({'language': 'en'});
+    final preferences = Preferences(await SharedPreferences.getInstance());
+    addTearDown(preferences.dispose);
+    final cloud = _PreviewCloud();
+    final storage = _OfficeStorage(cloud);
+    addTearDown(storage.dispose);
+    final file = CloudFile(
+      uri: Uri.https('example.org', '/example.docx'),
+      name: 'example.docx',
+      folder: false,
+      preview: true,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReaderPage(
+          file: file,
+          storage: storage,
+          preferences: preferences,
+          siblings: const [],
+          share: (_) async {},
+          open: (_) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(cloud.requested?.queryParameters['preview'], '1');
+    expect(storage.requested, isNull);
+    await tester.tap(find.text('Open with'));
+    await tester.pump();
+    expect(storage.requested, file);
+    await tester.pumpWidget(const SizedBox.shrink());
+    storage.original.complete(File('example.docx'));
+    await tester.pumpAndSettle();
+  });
 
   testWidgets(
     'image reader uses full width and toggles immersive mode on tap',

@@ -68,22 +68,18 @@ class _HomeState extends State<Home>
   double _folderSlide = 0;
   final _finishedUploads = <String>{};
   final _notices = TransferNotices();
-  List<Space> _spaces = [];
+  List<Space> _spaces = [], _projects = [];
+  Space? _personal;
   Set<String> _permissions = {};
   Json _capabilities = {};
-  List<CloudFile> _files = [];
   TabPage _tab = TabPage.files;
-  FolderListing? _listing;
+  (Uri, FolderListing)? _displayedFolder;
   AccountStorage? _store;
   Space? _space;
   bool _transferService = false;
   bool _pickingPhotos = false;
   Future<void>? _photoRecovery;
   bool _loading = false, _online = false, _selection = false;
-  // Path key of the folder shown from the disk cache while the server is still
-  // being asked: it can be used right away.
-  String? _cachedKey;
-  bool _sharesHaveItems = false;
   int _revision = 0, _favoriteFilter = 0, _shareFilter = 0, _transferFilter = 0;
   int _transferLimit = 50;
   Object? _error;
@@ -93,10 +89,6 @@ class _HomeState extends State<Home>
   Account? get _account => widget.sessions.current;
   OpenCloud? get _cloud => _store?.cloud;
   Preferences get _prefs => widget.preferences;
-  Space? get _personal =>
-      _spaces.where((space) => space.type == 'personal').firstOrNull;
-  List<Space> get _projects =>
-      _spaces.where((space) => space.type == 'project').toList();
   bool get _createSpaces =>
       _permissions.contains('Drives.Create.all') &&
       asJson(_capabilities['spaces'])['projects'] != false;
@@ -104,11 +96,14 @@ class _HomeState extends State<Home>
       _prefs.enabled('spaces', fallback: true) && _projects.isNotEmpty;
   bool get _grid => _prefs.value('layout', 'list') == 'grid';
   Uri? get _folder => _stack.lastOrNull?.$1;
+  FolderListing? get _listing =>
+      _displayedFolder?.$1 == _folder ? _displayedFolder?.$2 : null;
+  List<CloudFile> get _files => _listing?.files ?? const [];
   bool get _inside =>
       _stack.length > 1 ||
       (_stack.isNotEmpty && _tab == TabPage.favorites) ||
       (_tab == TabPage.spaces && _space != null && _projects.length > 1);
-  bool get _canAdd => _folder != null && _listing?.folder.allows('K') == true;
+  bool get _canAdd => _listing?.folder.allows('K') == true;
 
   @override
   void initState() {
@@ -121,8 +116,9 @@ class _HomeState extends State<Home>
         if (call.method == 'shareReady') await _checkIncoming();
       });
     }
+    final activation = _activate();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await _activate();
+      await activation;
       if (!mounted) return;
       unawaited(_restoreOtherStores());
       if (Platform.isAndroid) await _guard(_recoverPhotos);
@@ -220,7 +216,7 @@ class _HomeState extends State<Home>
     if (widget.updates == null) _updates.dispose();
     if (Platform.isAndroid) Phone.channel.setMethodCallHandler(null);
     for (final storage in _stores.values) {
-      storage.removeListener(_storageChanged);
+      _stopListeningToStore(storage);
       unawaited(storage.close());
     }
     super.dispose();
@@ -248,12 +244,18 @@ class _HomeState extends State<Home>
           await store.close(terminateNetwork: true);
           return store;
         }
-        store.addListener(_storageChanged);
+        store.stateChanges.addListener(_storageChanged);
+        store.addListener(_updateTransferNotices);
         return _stores[account.id] = store;
       } finally {
         _loadingStores.remove(account.id);
       }
     });
+  }
+
+  void _stopListeningToStore(AccountStorage store) {
+    store.stateChanges.removeListener(_storageChanged);
+    store.removeListener(_updateTransferNotices);
   }
 
   Future<void> _restoreOtherStores() async {
@@ -269,6 +271,7 @@ class _HomeState extends State<Home>
     if (!mounted) return;
     _storesRestored = true;
     _storageChanged();
+    _updateTransferNotices();
   }
 
   void _scheduleRecovery() {
@@ -355,14 +358,18 @@ class _HomeState extends State<Home>
         );
       }
     }
-    if (_prefs.enabled('notifications') && Platform.isAndroid) {
-      _notices.update(
-        _stores.values.expand((store) => store.transfers),
-        Phone.channel,
-        _transferStatus,
-      );
-    }
     setState(() {});
+  }
+
+  void _updateTransferNotices() {
+    if (!mounted || !Platform.isAndroid || !_prefs.enabled('notifications')) {
+      return;
+    }
+    _notices.update(
+      _stores.values.expand((store) => store.transfers),
+      Phone.channel,
+      _transferStatus,
+    );
   }
 
   Future<void> _activate() => _activation = _activateNow();
@@ -374,11 +381,12 @@ class _HomeState extends State<Home>
       _store = null;
       _avatar = null;
       _spaces = [];
+      _projects = [];
+      _personal = null;
       _space = null;
       _capabilities = {};
       _permissions = {};
-      _files = [];
-      _listing = null;
+      _displayedFolder = null;
       _tab = TabPage.files;
       _stack.clear();
       _selected.clear();
@@ -386,7 +394,6 @@ class _HomeState extends State<Home>
       _selection = false;
       _error = null;
       _online = false;
-      _cachedKey = null;
       _loading = account != null;
     });
     _scheduleRecovery();
@@ -405,58 +412,29 @@ class _HomeState extends State<Home>
                 _capabilities = values[0] as Json;
                 _permissions = values[1] as Set<String>;
               });
-            }),
+            }, onError: (Object _) {}),
       );
-      final cached = await store.cachedSpaces();
-      if (!mounted || revision != _revision) return;
-      if (cached != null) {
-        setState(() {
-          _spaces = cached;
-          final personal = _personal;
-          if (personal != null) _stack.add((personal.root, ''));
-        });
-        // Show the last known content right away; the server refreshes it below.
-        final folder = _folder;
-        if (folder != null) {
-          final listing = await store
-              .cached(folder)
-              .then<FolderListing?>(
-                (value) => value,
-                onError: (Object _) => null,
-              );
-          if (!mounted || revision != _revision) return;
-          if (listing != null) {
-            setState(() {
-              _listing = listing;
-              _files = listing.files;
-              _cachedKey = OpenCloud.pathKey(folder);
-            });
-          }
-        }
-      }
-      final spaces = await store.cloud.spaces();
-      if (!mounted || revision != _revision) return;
-      await store.rememberSpaces(spaces);
+      final restoring = _showCachedHome(store, revision);
+      final drives = await store.cloud.spaces().whenComplete(() => restoring);
       if (!mounted || revision != _revision) return;
       setState(() {
-        _spaces = spaces;
+        _setSpaces(drives);
         _online = true;
-        _stack.clear();
-        final personal = _personal;
-        if (personal != null) _stack.add((personal.root, ''));
       });
+      unawaited(store.rememberSpaces(drives).catchError((Object _) {}));
       if (_folder == null) throw StateError('OpenCloud drive');
-      await _loadFolder();
+      final root = _folder!;
+      final listing = await _loadFolder();
       if (mounted && identical(store, _store)) {
         // Index every folder in the background so browsing works offline.
         unawaited(
           store
               .index([
-                for (final space in _spaces)
+                for (final space in drives)
                   if (space.type == 'personal' ||
                       (space.type == 'project' && !space.disabled))
                     space.root,
-              ])
+              ], initial: listing == null ? null : (root, listing))
               .catchError((Object _) {}),
         );
       }
@@ -472,6 +450,31 @@ class _HomeState extends State<Home>
       }
     }
   }
+
+  void _setSpaces(List<Space> spaces) {
+    _spaces = spaces;
+    _personal = spaces.where((space) => space.type == 'personal').firstOrNull;
+    _projects = spaces.where((space) => space.type == 'project').toList();
+    _stack.clear();
+    if (_personal case final personal?) _stack.add((personal.root, ''));
+  }
+
+  Future<void> _showCachedHome(AccountStorage store, int revision) async {
+    final spaces = await store.cachedSpaces().catchError((Object _) => null);
+    if (spaces == null || !mounted || revision != _revision) return;
+    final root = spaces.where((space) => space.type == 'personal').firstOrNull;
+    final cached = root == null ? null : await _readCached(store, root.root);
+    if (!mounted || revision != _revision) return;
+    setState(() {
+      _setSpaces(spaces);
+      if (root != null && cached != null) {
+        _displayedFolder = (root.root, cached);
+      }
+    });
+  }
+
+  Future<FolderListing?> _readCached(AccountStorage store, Uri folder) =>
+      store.cached(folder).catchError((Object _) => null);
 
   /// Shows the stored profile photo at once, then refreshes it from the server.
   Future<void> _loadAvatar(AccountStorage store) async {
@@ -505,12 +508,16 @@ class _HomeState extends State<Home>
     } catch (_) {}
   }
 
-  Future<void> _loadFolder({bool refresh = false, double? slideFrom}) async {
+  Future<FolderListing?> _loadFolder({
+    bool refresh = false,
+    double? slideFrom,
+  }) async {
     final store = _store;
     final folder = _folder;
-    if (store == null || folder == null) return;
+    if (store == null || folder == null) return null;
     final revision = ++_revision;
     if (slideFrom != null) _folderMotion.value = 1;
+    if (slideFrom != null && _scroll.hasClients) _scroll.jumpTo(0);
     var pendingSlide = slideFrom;
     void reveal() {
       final offset = pendingSlide;
@@ -521,74 +528,55 @@ class _HomeState extends State<Home>
       _folderMotion.forward(from: 0);
     }
 
-    // Keep the cached view usable only for the folder it was loaded for.
-    var keep = _cachedKey == OpenCloud.pathKey(folder);
-    // Opening or leaving a folder: show what was last seen there right away
-    // (memory, else disk) and refresh from the server behind it, instead of
-    // keeping the previous folder on screen, untouchable, until it answers.
-    final seen = refresh || keep ? null : store.recent(folder);
-    if (seen != null || keep) reveal();
+    final seen = _listing ?? store.recent(folder);
+    if (seen != null) reveal();
     setState(() {
       _loading = true;
-      if (seen != null) {
-        _listing = seen;
-        _files = seen.files;
-        _cachedKey = OpenCloud.pathKey(folder);
-        keep = true;
-      } else if (!keep) {
-        _cachedKey = null;
-        if (!refresh) _files = [];
-      }
+      _displayedFolder = seen == null ? null : (folder, seen);
       _error = null;
     });
-    if (!refresh && seen == null && !keep) {
-      final stored = await store
-          .cached(folder)
-          .then<FolderListing?>((value) => value, onError: (Object _) => null);
-      if (!mounted || revision != _revision) return;
+    if (seen == null) {
+      final stored = await _readCached(store, folder);
+      if (!mounted || revision != _revision) return null;
       if (stored != null) {
         reveal();
-        setState(() {
-          _listing = stored;
-          _files = stored.files;
-          _cachedKey = OpenCloud.pathKey(folder);
-        });
-        keep = true;
+        setState(() => _displayedFolder = (folder, stored));
       }
     }
-    if (!refresh && !keep && _scroll.hasClients) _scroll.jumpTo(0);
     try {
       final listing = await store.list(folder);
-      if (!mounted || revision != _revision) return;
+      if (!mounted || revision != _revision) return null;
       reveal();
       setState(() {
-        _listing = listing;
-        _files = listing.files;
+        _displayedFolder = (folder, listing);
         _online = true;
-        _cachedKey = null;
+        _loading = false;
       });
       unawaited(store.syncOffline(listing.files).catchError((Object _) {}));
+      return listing;
     } catch (error) {
-      final cached = await store.cached(folder);
-      if (!mounted || revision != _revision) return;
-      if (cached != null) reveal();
+      if (!mounted || revision != _revision) return null;
       setState(() {
-        _listing = cached;
-        _files = cached?.files ?? [];
-        _cachedKey = null;
+        _loading = false;
         final status = error is DioException
             ? error.response?.statusCode
             : null;
         if (status == null || status == 401 || status >= 500) _online = false;
-        if (cached == null || refresh) _error = error;
+        if (_listing == null) _error = error;
       });
-    } finally {
-      if (mounted && revision == _revision) setState(() => _loading = false);
+      if (refresh && _listing != null) _toast(_message(error));
+      return null;
     }
   }
 
   Future<void> _switch(TabPage tab) async {
+    if (tab == TabPage.files && _personal == null) {
+      if (_tab != tab || !_loading) await _activate();
+      return;
+    }
+    if (_store == null) return;
     _folderMotion.value = 1;
+    if (_scroll.hasClients) _scroll.jumpTo(0);
     ++_revision;
     setState(() {
       _tab = tab;
@@ -1219,6 +1207,7 @@ class _HomeState extends State<Home>
     final p = Palette.of(context);
     final selected = _selected.contains(file.key) && !search;
     final image = _thumbnail(file);
+    final meta = fileMeta(context, file);
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -1268,11 +1257,11 @@ class _HomeState extends State<Home>
               ),
           ],
         ),
-        if (fileMeta(context, file).isNotEmpty)
+        if (meta.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(
-              fileMeta(context, file),
+              meta,
               overflow: TextOverflow.ellipsis,
               maxLines: 1,
               style: TextStyle(fontSize: 11.5, color: p.muted),
@@ -1402,6 +1391,7 @@ class _HomeState extends State<Home>
 
   List<Widget> _fileSlivers() {
     final files = _visibleFiles();
+    final waitingForListing = _loading && _listing == null;
     final p = Palette.of(context);
     final readme = _readmeOf(files);
     final hasHeader = readme != null && !_selection && _store != null;
@@ -1419,9 +1409,11 @@ class _HomeState extends State<Home>
             ),
           ),
         ),
-      if (files.isEmpty && _loading && _error == null)
+      if (waitingForListing)
         const SliverToBoxAdapter(child: LinearProgressIndicator(minHeight: 2)),
-      if (files.isEmpty && !_loading && _error == null)
+      if (files.isEmpty &&
+          !waitingForListing &&
+          (_error == null || _listing != null))
         SliverToBoxAdapter(
           child: EmptyNotice(
             t('Aucun fichier à afficher.', 'No files to display.'),
@@ -1464,9 +1456,7 @@ class _HomeState extends State<Home>
             );
           },
         ),
-      if (_tab != TabPage.favorites &&
-          !_loading &&
-          (_error == null || files.isNotEmpty))
+      if (_tab != TabPage.favorites && _listing != null)
         SliverToBoxAdapter(
           child: _count(
             t('${files.length} élément(s)', '${files.length} item(s)'),
@@ -1593,9 +1583,6 @@ class _HomeState extends State<Home>
           (_transferFilter == 2 && item.finished),
     ),
   );
-
-  List<TransferBatch> get _transfers =>
-      _filteredTransfers.take(_transferLimit).toList();
 
   Widget _transferRow(BuildContext anchor, TransferBatch item) {
     final p = Palette.of(context);
@@ -1783,127 +1770,136 @@ class _HomeState extends State<Home>
     });
   }
 
-  bool _hasItems() {
-    if (_error != null || _loading) return false;
+  bool _hasItems(List<TransferBatch> transfers) {
     if (_folder != null || _tab == TabPage.favorites) {
       return _visibleFiles().isNotEmpty;
     }
     return switch (_tab) {
       TabPage.spaces => _projects.isNotEmpty,
-      TabPage.shares => _sharesHaveItems,
-      TabPage.transfers => _filteredTransfers.isNotEmpty,
+      TabPage.transfers => transfers.isNotEmpty,
       _ => false,
     };
   }
 
-  Widget _body() {
+  Widget _body(List<TransferBatch> transfers, double bottomClearance) {
     final p = Palette.of(context);
     final cloud = _cloud;
-    final transfers = _tab == TabPage.transfers
-        ? _transfers
-        : const <TransferBatch>[];
+    final store = _store;
+    final canRefresh =
+        _folder != null ||
+        _tab == TabPage.files ||
+        _tab == TabPage.spaces ||
+        _tab == TabPage.favorites;
     return IgnorePointer(
-      ignoring: _loading && _cachedKey == null,
-      child: RefreshIndicator(
-        onRefresh: () async {
-          if (_folder != null) {
-            await _loadFolder(refresh: true);
-          } else if (_tab == TabPage.favorites) {
-            if (_favoriteFilter == 1) {
-              await _store?.refreshOffline();
-            } else {
-              await _loadFavorites();
-            }
-          } else if (_tab == TabPage.files || _tab == TabPage.spaces) {
-            await _activate();
+      ignoring: _loading && _listing == null,
+      child: NotificationListener<OverscrollIndicatorNotification>(
+        onNotification: (notification) {
+          if (notification.depth == 0 &&
+              _scroll.hasClients &&
+              _scroll.position.minScrollExtent ==
+                  _scroll.position.maxScrollExtent) {
+            notification.disallowIndicator();
           }
+          return false;
         },
-        child: CustomScrollView(
-          controller: _scroll,
-          physics: const AlwaysScrollableScrollPhysics(),
-          slivers: [
-            if (_error != null)
-              SliverToBoxAdapter(
-                child: EmptyNotice(
-                  _message(_error!),
-                  icon: LucideIcons.cloudOff,
-                  action: TextButton(
-                    onPressed: _folder == null
-                        ? _activate
-                        : () => _loadFolder(refresh: true),
-                    child: Text(t('Réessayer', 'Retry')),
+        child: RefreshIndicator(
+          notificationPredicate: (notification) =>
+              canRefresh && defaultScrollNotificationPredicate(notification),
+          onRefresh: () async {
+            if (_folder != null) {
+              await _loadFolder(refresh: true);
+            } else if (_tab == TabPage.favorites) {
+              if (_favoriteFilter == 1) {
+                await _store?.refreshOffline();
+              } else {
+                await _loadFavorites();
+              }
+            } else if (_tab == TabPage.files || _tab == TabPage.spaces) {
+              await _activate();
+            }
+          },
+          child: CustomScrollView(
+            controller: _scroll,
+            physics: canRefresh ? const _FolderScrollPhysics() : null,
+            slivers: [
+              if (_error != null)
+                SliverToBoxAdapter(
+                  child: EmptyNotice(
+                    _message(_error!),
+                    icon: LucideIcons.cloudOff,
+                    action: TextButton(
+                      onPressed: _folder == null
+                          ? _activate
+                          : () => _loadFolder(refresh: true),
+                      child: Text(t('Réessayer', 'Retry')),
+                    ),
                   ),
                 ),
-              ),
-            if (_folder != null || _tab == TabPage.favorites) ...[
-              ..._fileSlivers(),
-            ] else if (_tab == TabPage.spaces)
-              SliverToBoxAdapter(child: _spaceList())
-            else if (_tab == TabPage.shares && cloud != null)
-              SliverToBoxAdapter(
-                child: SharesPanel(
-                  key: ValueKey(cloud.account.id),
+              if (_folder != null ||
+                  _tab == TabPage.favorites ||
+                  (_tab == TabPage.files && _loading)) ...[
+                ..._fileSlivers(),
+              ] else if (_tab == TabPage.spaces)
+                SliverToBoxAdapter(child: _spaceList())
+              else if (_tab == TabPage.shares && cloud != null)
+                SharesPanel(
+                  key: ObjectKey(cloud),
                   cloud: cloud,
                   open: (file) => _open(file),
                   errorText: _message,
                   filter: _shareFilter,
                   showHidden: _prefs.enabled('hidden'),
-                  onItems: (value) {
-                    if (value != _sharesHaveItems) {
-                      setState(() => _sharesHaveItems = value);
-                    }
-                  },
-                ),
-              )
-            else if (_tab == TabPage.transfers) ...[
-              if (transfers.isEmpty)
-                SliverToBoxAdapter(
-                  child: EmptyNotice(t('Aucune tâche.', 'No tasks.')),
+                  showTopBorder: !_grid,
                 )
-              else
-                SliverToBoxAdapter(
-                  child: ListSurface(
-                    child: Column(
-                      children: [
-                        for (var index = 0; index < transfers.length; index++)
-                          Container(
-                            decoration: BoxDecoration(
-                              border: index < transfers.length - 1
-                                  ? Border(bottom: BorderSide(color: p.line))
-                                  : null,
-                            ),
-                            child: Builder(
-                              builder: (anchor) =>
-                                  _transferRow(anchor, transfers[index]),
-                            ),
-                          ),
-                      ],
+              else if (_tab == TabPage.transfers) ...[
+                if (transfers.isEmpty)
+                  SliverToBoxAdapter(
+                    child: EmptyNotice(t('Aucune tâche.', 'No tasks.')),
+                  )
+                else
+                  SliverList.builder(
+                    itemCount: transfers.length.clamp(0, _transferLimit),
+                    itemBuilder: (context, index) => Material(
+                      color: p.surface,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          border: Border(bottom: BorderSide(color: p.line)),
+                        ),
+                        child: ListenableBuilder(
+                          listenable: store!,
+                          builder: (anchor, _) =>
+                              _transferRow(anchor, transfers[index]),
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              if (_filteredTransfers.length > _transferLimit)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: OutlinedButton(
-                      style: sheetSecondaryStyle(context),
-                      onPressed: () => setState(() => _transferLimit += 50),
-                      child: Text(t('Afficher la suite', 'Show more')),
+                if (transfers.length > _transferLimit)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: OutlinedButton(
+                        style: sheetSecondaryStyle(context),
+                        onPressed: () => setState(() => _transferLimit += 50),
+                        child: Text(t('Afficher la suite', 'Show more')),
+                      ),
                     ),
                   ),
-                ),
+              ],
+              SliverToBoxAdapter(child: SizedBox(height: bottomClearance)),
             ],
-            const SliverToBoxAdapter(child: SizedBox(height: 160)),
-          ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _folderViewport() => ClipRect(
+  Widget _folderViewport(
+    List<TransferBatch> transfers,
+    double bottomClearance,
+  ) => ClipRect(
     child: AnimatedBuilder(
       animation: _folderMotion,
-      child: _body(),
+      child: _body(transfers, bottomClearance),
       builder: (context, child) {
         final remaining = MediaQuery.disableAnimationsOf(context)
             ? 0.0
@@ -1914,7 +1910,7 @@ class _HomeState extends State<Home>
         return Transform.translate(
           key: const ValueKey('folderViewport'),
           offset: Offset(_folderSlide * direction * remaining, 0),
-          child: Opacity(opacity: 1 - .35 * remaining, child: child),
+          child: child,
         );
       },
     ),
@@ -2047,6 +2043,17 @@ class _HomeState extends State<Home>
       );
     }
     final p = Palette.of(context);
+    final transfers = _tab == TabPage.transfers
+        ? _filteredTransfers
+        : const <TransferBatch>[];
+    final floatingAction = _inlineActions ? _bulkButton() : _fab();
+    final floatingActionClearance = floatingAction == null
+        ? 0.0
+        : kFloatingActionButtonMargin +
+              kBarControlSize +
+              (!_inlineActions && _selection && _selected.isNotEmpty
+                  ? 12 + kBarControlSize
+                  : 0);
     return PopScope(
       canPop: !_selection && !_inside,
       onPopInvokedWithResult: (didPop, _) {
@@ -2060,7 +2067,7 @@ class _HomeState extends State<Home>
         resizeToAvoidBottomInset: false,
         extendBody: true,
         bottomNavigationBar: _nav(),
-        floatingActionButton: _inlineActions ? _bulkButton() : _fab(),
+        floatingActionButton: floatingAction,
         body: SafeArea(
           bottom: false,
           child: Column(
@@ -2094,7 +2101,7 @@ class _HomeState extends State<Home>
               ),
               // Always visible, unlike the list's own borders which scroll away.
               // Left out when there is nothing to separate from the toolbar.
-              if (_hasItems() && !_grid)
+              if (_hasItems(transfers) && !_grid)
                 // With a README on top, the line only fades in once the page
                 // is scrolled, so it doesn't cut the README off at rest.
                 if (_folder != null &&
@@ -2114,12 +2121,42 @@ class _HomeState extends State<Home>
                   Divider(height: 1, thickness: 1, color: p.line)
               else
                 const SizedBox(height: 1),
-              Expanded(child: _folderViewport()),
+              Expanded(
+                child: Builder(
+                  // With extendBody, Scaffold reports the navigation bar's
+                  // actual height in the body's bottom padding.
+                  builder: (context) => _folderViewport(
+                    transfers,
+                    MediaQuery.paddingOf(context).bottom +
+                        floatingActionClearance,
+                  ),
+                ),
+              ),
             ],
           ),
         ),
       ),
     );
+  }
+}
+
+class _FolderScrollPhysics extends AlwaysScrollableScrollPhysics {
+  const _FolderScrollPhysics({super.parent});
+
+  @override
+  _FolderScrollPhysics applyTo(ScrollPhysics? ancestor) =>
+      _FolderScrollPhysics(parent: buildParent(ancestor));
+
+  @override
+  double applyBoundaryConditions(ScrollMetrics position, double value) {
+    // Let RefreshIndicator receive the overscroll without moving a short list.
+    if (position.minScrollExtent == position.maxScrollExtent) {
+      return const ClampingScrollPhysics().applyBoundaryConditions(
+        position,
+        value,
+      );
+    }
+    return super.applyBoundaryConditions(position, value);
   }
 }
 

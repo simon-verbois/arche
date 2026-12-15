@@ -8,7 +8,10 @@ extension SearchIndex on AccountStorage {
   // a refresh costs one request per root unless something changed.
   File get _indexFile => _file('index.json');
 
-  Future<void> index(Iterable<Uri> roots) async {
+  Future<void> index(
+    Iterable<Uri> roots, {
+    (Uri, FolderListing)? initial,
+  }) async {
     _indexRoots = roots.toList();
     if (_indexing || _closed) return;
     _indexing = true;
@@ -31,20 +34,21 @@ extension SearchIndex on AccountStorage {
         }
         budget--;
         final FolderListing listing;
-        try {
-          listing = await cloud.list(uri);
-        } on DioException catch (error) {
-          // A folder the server refuses is skipped; a lost connection ends the run.
-          if (error.response != null) return;
-          throw const _IndexStopped();
+        if (initial case (final root, final current) when root == uri) {
+          // The foreground request already cached and indexed this listing.
+          listing = current;
+        } else {
+          try {
+            listing = await cloud.list(uri);
+          } on DioException catch (error) {
+            // A folder the server refuses is skipped; a lost connection ends the run.
+            if (error.response != null) return;
+            throw const _IndexStopped();
+          }
+          if (_recent.containsKey(key)) _remember(uri, listing);
+          _noteListing(uri, listing);
+          await _writeListing(uri, listing);
         }
-        final json = listing.toJson();
-        final text = listing.files.length < 400
-            ? jsonEncode(json)
-            : await Isolate.run(() => jsonEncode(json));
-        await _writeText(_listing(uri), text);
-        if (_recent.containsKey(key)) _remember(uri, listing);
-        _noteListing(uri, listing);
         for (final file in listing.files.where(
           (file) =>
               !file.folder && AccountStorage.readmeName.hasMatch(file.name),

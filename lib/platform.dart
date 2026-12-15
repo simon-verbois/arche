@@ -47,6 +47,17 @@ class PhoneDownloadSink implements StreamConsumer<List<int>> {
 class Phone {
   static const channel = MethodChannel('eu.arche/files');
 
+  static Future<void> readerFullscreen(bool enabled) {
+    if (Platform.isAndroid) {
+      return channel.invokeMethod<void>('readerFullscreen', {
+        'enabled': enabled,
+      });
+    }
+    return SystemChrome.setEnabledSystemUIMode(
+      enabled ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+    );
+  }
+
   static Future<void> document(
     File file,
     String mime,

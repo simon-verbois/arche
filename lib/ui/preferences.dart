@@ -130,7 +130,7 @@ class SettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     String t(String fr, String en) => tr(context, fr, en);
     return ListenableBuilder(
-      listenable: Listenable.merge([preferences, ?updates]),
+      listenable: preferences,
       builder: (context, _) {
         Widget group(String title, List<Widget> children) => Padding(
           padding: const EdgeInsets.only(bottom: 18),
@@ -362,49 +362,7 @@ class SettingsPage extends StatelessWidget {
                           onTap: showStorage,
                         ),
                       if (files != null)
-                        FutureBuilder(
-                          future: Future.wait([
-                            files.size(),
-                            files.size(pinned: true),
-                          ]),
-                          builder: (context, snapshot) {
-                            final values = snapshot.data;
-                            return Column(
-                              children: [
-                                ListTile(
-                                  title: Text(t('Cache', 'Cache')),
-                                  trailing: values == null
-                                      ? null
-                                      : Text(units(context, values[0])),
-                                  onTap: () async {
-                                    if (await confirm(
-                                      context,
-                                      t('Vider le cache', 'Clear cache'),
-                                      t(
-                                        'Supprimer les fichiers temporaires ?',
-                                        'Remove temporary files?',
-                                      ),
-                                    )) {
-                                      await files.clearCache();
-                                      await preferences.put(
-                                        'cacheChanged',
-                                        DateTime.now().toIso8601String(),
-                                      );
-                                    }
-                                  },
-                                ),
-                                ListTile(
-                                  title: Text(
-                                    t('Fichiers hors ligne', 'Offline files'),
-                                  ),
-                                  trailing: values == null
-                                      ? null
-                                      : Text(units(context, values[1])),
-                                ),
-                              ],
-                            );
-                          },
-                        ),
+                        _StorageUsage(key: ObjectKey(files), storage: files),
                     ]),
                   group(t('Comptes et sécurité', 'Accounts and security'), [
                     ...accountItems,
@@ -485,10 +443,18 @@ class SettingsPage extends StatelessWidget {
                       ),
                   ]),
                   if (updates != null && updates!.supported)
-                    group(
-                      t('Mises à jour', 'Updates'),
-                      updateSettings(context, updates!, preferences),
-                    ),
+                    group(t('Mises à jour', 'Updates'), [
+                      ListenableBuilder(
+                        listenable: updates!,
+                        builder: (context, _) => Column(
+                          children: updateSettings(
+                            context,
+                            updates!,
+                            preferences,
+                          ),
+                        ),
+                      ),
+                    ]),
                   group(t('À propos', 'About'), [
                     FutureBuilder(
                       future: _version,
@@ -538,6 +504,59 @@ class SettingsPage extends StatelessWidget {
       },
     );
   }
+}
+
+class _StorageUsage extends StatefulWidget {
+  const _StorageUsage({required super.key, required this.storage});
+  final AccountStorage storage;
+
+  @override
+  State<_StorageUsage> createState() => _StorageUsageState();
+}
+
+class _StorageUsageState extends State<_StorageUsage> {
+  late Future<List<int>> _sizes = _measure();
+
+  Future<List<int>> _measure() =>
+      Future.wait([widget.storage.size(), widget.storage.size(pinned: true)]);
+
+  Future<void> _clear() async {
+    if (!await confirm(
+          context,
+          tr(context, 'Vider le cache', 'Clear cache'),
+          tr(
+            context,
+            'Supprimer les fichiers temporaires ?',
+            'Remove temporary files?',
+          ),
+        ) ||
+        !mounted) {
+      return;
+    }
+    await widget.storage.clearCache();
+    if (mounted) setState(() => _sizes = _measure());
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _sizes,
+    builder: (context, snapshot) {
+      final values = snapshot.data;
+      return Column(
+        children: [
+          ListTile(
+            title: Text(tr(context, 'Cache', 'Cache')),
+            trailing: values == null ? null : Text(units(context, values[0])),
+            onTap: _clear,
+          ),
+          ListTile(
+            title: Text(tr(context, 'Fichiers hors ligne', 'Offline files')),
+            trailing: values == null ? null : Text(units(context, values[1])),
+          ),
+        ],
+      );
+    },
+  );
 }
 
 class AssociationPage extends StatelessWidget {

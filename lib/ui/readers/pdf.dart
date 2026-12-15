@@ -1,37 +1,46 @@
 part of '../reader.dart';
 
 class _OfficePreview extends StatefulWidget {
-  const _OfficePreview({
-    required this.cloud,
-    required this.file,
-    required this.local,
-  });
-  final OpenCloud cloud;
+  const _OfficePreview({required this.storage, required this.file});
+  final AccountStorage storage;
   final CloudFile file;
-  final File local;
   @override
   State<_OfficePreview> createState() => _OfficePreviewState();
 }
 
 class _OfficePreviewState extends State<_OfficePreview> {
-  late final _image = widget.cloud.bytes(
+  late final _image = widget.storage.cloud.bytes(
     widget.file.uri.replace(
       queryParameters: {'preview': '1', 'x': '1024', 'y': '1024'},
     ),
   );
-  Widget _openButton(BuildContext context) => OutlinedButton.icon(
-    onPressed: () async {
-      try {
-        await Phone.document(widget.local, widget.file.contentType, 'choose');
-      } catch (_) {
-        if (context.mounted) {
-          showToast(
-            tr(context, 'Aucune application compatible', 'No compatible app'),
-          );
-        }
+  bool _opening = false;
+
+  Future<void> _open() async {
+    setState(() => _opening = true);
+    try {
+      final local = await widget.storage.fileFor(widget.file);
+      if (mounted)
+        await Phone.document(local, widget.file.contentType, 'choose');
+    } catch (_) {
+      if (mounted) {
+        showToast(
+          tr(context, 'Impossible d’ouvrir le fichier', 'Could not open file'),
+        );
       }
-    },
-    icon: const Icon(LucideIcons.externalLink),
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
+  }
+
+  Widget _openButton(BuildContext context) => OutlinedButton.icon(
+    onPressed: _opening ? null : _open,
+    icon: _opening
+        ? const SizedBox.square(
+            dimension: 18,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : const Icon(LucideIcons.externalLink),
     label: Text(tr(context, 'Ouvrir avec', 'Open with')),
   );
 
@@ -57,6 +66,7 @@ class _OfficePreviewState extends State<_OfficePreview> {
             fit: BoxFit.contain,
             errorBuilder: (_, _, _) => EmptyNotice(
               tr(context, 'Aperçu indisponible', 'Preview unavailable'),
+              action: _openButton(context),
             ),
           ),
         ),

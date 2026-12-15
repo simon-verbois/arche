@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -32,11 +33,13 @@ class _DestinationCloud extends OpenCloud {
     permissions: 'K',
   );
   final children = <CloudFile>[];
+  final archive = Completer<FolderListing>();
   String? created;
 
   @override
   Future<FolderListing> list(Uri uri) async {
     if (uri == root) return FolderListing(folder, children);
+    if (uri == childUri(root, ['Archive'])) return archive.future;
     return FolderListing(
       CloudFile(
         uri: uri,
@@ -119,6 +122,30 @@ void main() {
         tester.getTopLeft(find.text(name)).dy,
     ];
     expect(positions, orderedEquals([...positions]..sort()));
+
+    await tester.tap(find.text('Archive'));
+    await tester.pump();
+    expect(find.text('Documents 2'), findsNothing);
+    final confirmDestination = find.widgetWithText(
+      FilledButton,
+      'Choose this folder',
+    );
+    expect(tester.widget<FilledButton>(confirmDestination).onPressed, isNull);
+    cloud.archive.complete(
+      FolderListing(
+        CloudFile(
+          uri: childUri(cloud.root, ['Archive']),
+          name: 'Archive',
+          folder: true,
+        ),
+        const [],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(confirmDestination).onPressed, isNull);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Documents 2'), findsOneWidget);
 
     await tester.tap(find.text('New'));
     await tester.pumpAndSettle();

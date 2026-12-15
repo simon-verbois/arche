@@ -48,8 +48,9 @@ class Account {
   String? refresh;
   DateTime? expiry;
 
-  String get id =>
-      sha256.convert(utf8.encode('${server.origin}\n$user')).toString();
+  late final String id = sha256
+      .convert(utf8.encode('${server.origin}\n$user'))
+      .toString();
   String get header => '${basic ? 'Basic' : 'Bearer'} $access';
 
   Json toJson() => {

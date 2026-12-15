@@ -39,7 +39,7 @@ class SharesPanel extends StatefulWidget {
     required this.errorText,
     required this.filter,
     required this.showHidden,
-    this.onItems,
+    required this.showTopBorder,
   });
   final OpenCloud cloud;
   final Future<void> Function(CloudFile) open;
@@ -47,23 +47,28 @@ class SharesPanel extends StatefulWidget {
   final int filter;
   final bool showHidden;
 
-  /// Told whether the list currently shows at least one share.
-  final ValueChanged<bool>? onItems;
+  final bool showTopBorder;
   @override
   State<SharesPanel> createState() => _SharesPanelState();
 }
 
 class _SharesPanelState extends State<SharesPanel> {
-  late Future<List<(Json, bool)>> shares = _load();
+  late Future<List<(Json, CloudFile, bool)>> shares = _load();
 
-  Future<List<(Json, bool)>> _load() async {
-    Future<List<(Json, bool)>> request(String route, bool received) async {
+  Future<List<(Json, CloudFile, bool)>> _load() async {
+    Future<List<(Json, CloudFile, bool)>> request(
+      String route,
+      bool received,
+    ) async {
       final result = await widget.cloud.graph(
         'GET',
         '/me/drive/$route',
         beta: true,
       );
-      return jsonList(result['value']).map((item) => (item, received)).toList();
+      return [
+        for (final item in jsonList(result['value']))
+          if (_file(item, received) case final file?) (item, file, received),
+      ];
     }
 
     return (await Future.wait([
@@ -171,100 +176,100 @@ class _SharesPanelState extends State<SharesPanel> {
         .join(' · ');
   }
 
-  Widget _shareRow(Json item, CloudFile file, bool received, bool divider) {
+  Widget _shareRow(Json item, CloudFile file, bool received, bool topBorder) {
     final p = Palette.of(context);
-    return Container(
-      decoration: BoxDecoration(
-        border: divider ? Border(bottom: BorderSide(color: p.line)) : null,
-      ),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-        leading: TypeIcon(file),
-        title: Text(
-          file.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+    final border = BorderSide(color: p.line);
+    return Material(
+      color: p.surface,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(
+            top: topBorder ? border : BorderSide.none,
+            bottom: border,
+          ),
         ),
-        subtitle: Text(
-          _detail(item, received),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: p.muted, fontSize: 11.5),
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 10,
+            vertical: 3,
+          ),
+          leading: TypeIcon(file),
+          title: Text(
+            file.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+          subtitle: Text(
+            _detail(item, received),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: p.muted, fontSize: 11.5),
+          ),
+          trailing: Icon(
+            LucideIcons.ellipsisVertical,
+            size: 21,
+            color: p.muted,
+          ),
+          onTap: () => _openShare(item, file, received),
         ),
-        trailing: Icon(LucideIcons.ellipsisVertical, size: 21, color: p.muted),
-        onTap: () => _openShare(item, file, received),
       ),
     );
-  }
-
-  void _report(bool hasItems) {
-    final callback = widget.onItems;
-    if (callback == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) callback(hasItems);
-    });
   }
 
   @override
   Widget build(BuildContext context) {
     String t(String fr, String en) => tr(context, fr, en);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        FutureBuilder(
-          future: shares,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState != ConnectionState.done) {
-              _report(false);
-              return const SizedBox.shrink();
-            }
-            if (snapshot.hasError) {
-              _report(false);
-              return EmptyNotice(
-                widget.errorText(snapshot.error!),
-                action: TextButton(
-                  onPressed: () => setState(() => shares = _load()),
-                  child: Text(t('Réessayer', 'Retry')),
-                ),
-              );
-            }
-            final items = <(Json, CloudFile, bool)>[];
-            for (final (item, received)
-                in snapshot.data ?? const <(Json, bool)>[]) {
-              if (widget.filter == 1 && !received ||
-                  widget.filter == 2 && received ||
-                  widget.filter == 3 &&
-                      (received ||
-                          !_permissions(item)
-                              .any((p) => shareUrl(p) != null))) {
-                continue;
-              }
-              final file = _file(item, received);
-              if (file != null && (widget.showHidden || !file.hidden)) {
-                items.add((item, file, received));
-              }
-            }
-            _report(items.isNotEmpty);
-            if (items.isEmpty) {
-              return EmptyNotice(t('Aucun partage.', 'No shares.'));
-            }
-            return ListSurface(
-              child: Column(
-                children: [
-                  for (var index = 0; index < items.length; index++)
-                    _shareRow(
-                      items[index].$1,
-                      items[index].$2,
-                      items[index].$3,
-                      index < items.length - 1,
-                    ),
-                ],
+    return FutureBuilder(
+      future: shares,
+      builder: (context, snapshot) {
+        if (snapshot.hasError &&
+            snapshot.connectionState == ConnectionState.done) {
+          return SliverToBoxAdapter(
+            child: EmptyNotice(
+              widget.errorText(snapshot.error!),
+              action: TextButton(
+                onPressed: () => setState(() => shares = _load()),
+                child: Text(t('Réessayer', 'Retry')),
               ),
+            ),
+          );
+        }
+        if (!snapshot.hasData) {
+          return const SliverToBoxAdapter(
+            child: LinearProgressIndicator(minHeight: 2),
+          );
+        }
+        final items = snapshot.data!.where((share) {
+          final (item, file, received) = share;
+          if (!widget.showHidden && file.hidden) return false;
+          if (widget.filter == 1 && !received ||
+              widget.filter == 2 && received ||
+              widget.filter == 3 &&
+                  (received ||
+                      !_permissions(item).any((p) => shareUrl(p) != null))) {
+            return false;
+          }
+          return true;
+        }).toList();
+        if (items.isEmpty) {
+          return SliverToBoxAdapter(
+            child: EmptyNotice(t('Aucun partage.', 'No shares.')),
+          );
+        }
+        return SliverList.builder(
+          itemCount: items.length,
+          itemBuilder: (context, index) {
+            final (item, file, received) = items[index];
+            return _shareRow(
+              item,
+              file,
+              received,
+              index == 0 && widget.showTopBorder,
             );
           },
-        ),
-      ],
+        );
+      },
     );
   }
 }

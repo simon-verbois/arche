@@ -8,7 +8,6 @@ import 'package:exif/exif.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:highlight/highlight.dart' as syntax;
 import 'package:highlight/languages/all.dart' show allLanguages;
@@ -40,6 +39,7 @@ part 'readers/pdf.dart';
 part 'readers/text.dart';
 
 const _scaleInertiaMaxExcursion = 0.05;
+const _readerToolbarHeight = 66.0;
 
 class ReaderPage extends StatefulWidget {
   const ReaderPage({
@@ -89,11 +89,17 @@ class _ReaderPageState extends State<ReaderPage> {
   final _readerPointers = <int>{};
   bool _multiTouch = false;
   Offset? _swipeStart;
-  bool _chrome = true;
+  final _chrome = ValueNotifier(true);
+  Size? _windowSize;
+  late EdgeInsets _readingInsets;
   int _rotation = 0;
   bool get _isImage => _file.contentType.startsWith('image/');
   bool get _isVideo => _file.contentType.startsWith('video/');
   bool get _isAudio => _file.contentType.startsWith('audio/');
+  bool get _isOffice => switch (categoryFor(_file.extension)) {
+    'documents' || 'sheets' || 'slides' => true,
+    _ => false,
+  };
   bool get _remember =>
       widget.preferences.enabled('rememberReading', fallback: true);
   String get _positionKey =>
@@ -101,17 +107,42 @@ class _ReaderPageState extends State<ReaderPage> {
 
   String t(String fr, String en) => tr(context, fr, en);
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final size = MediaQuery.sizeOf(context);
+    final insets = MediaQuery.viewPaddingOf(context);
+    // Keep the scroll padding stable while the system bars are hidden.
+    if (_windowSize != size) {
+      _windowSize = size;
+      _readingInsets = insets;
+    }
+  }
+
+  EdgeInsets get _scrollPadding =>
+      _readingInsets +
+      const EdgeInsets.only(
+        top: _readerToolbarHeight,
+        bottom: kBarControlSize + 32,
+      );
+
   void _showChrome(bool visible) {
-    setState(() => _chrome = visible);
-    unawaited(
-      SystemChrome.setEnabledSystemUIMode(
-        visible ? SystemUiMode.edgeToEdge : SystemUiMode.immersiveSticky,
-      ),
-    );
+    _chrome.value = visible;
+    unawaited(Phone.readerFullscreen(!visible));
   }
 
   void _toggleChrome() {
-    if (!_multiTouch) _showChrome(!_chrome);
+    if (_multiTouch ||
+        _pdfKey.currentState?._searching == true ||
+        _textKey.currentState?._search == true) {
+      return;
+    }
+    _showChrome(!_chrome.value);
+  }
+
+  Future<void> _openLink(CloudFile file) {
+    if (!_chrome.value) _showChrome(true);
+    return widget.open(file);
   }
 
   Future<File> _loadPhoto(int index) => _photoLoads.putIfAbsent(
@@ -189,9 +220,8 @@ class _ReaderPageState extends State<ReaderPage> {
 
   @override
   void dispose() {
-    if (!_chrome) {
-      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
-    }
+    if (!_chrome.value) unawaited(Phone.readerFullscreen(false));
+    _chrome.dispose();
     _zoom.dispose();
     super.dispose();
   }
@@ -244,12 +274,8 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   Future<List<SheetAction<Future<void> Function()>>> _menu() async {
-    final office = [
-      'documents',
-      'sheets',
-      'slides',
-    ].contains(categoryFor(_file.extension));
-    final collabora = office && await widget.storage.cloud.hasCollabora(_file);
+    final collabora =
+        _isOffice && await widget.storage.cloud.hasCollabora(_file);
     if (!mounted) return const [];
     final editable = canEditText(_file);
     final pdf = _pdfKey.currentState;
@@ -410,21 +436,21 @@ class _ReaderPageState extends State<ReaderPage> {
         file: _file,
         storage: widget.storage,
         preferences: widget.preferences,
-        open: widget.open,
+        scrollPadding: _scrollPadding,
+        open: _openLink,
       ),
-      'documents' || 'sheets' || 'slides' when _file.preview => _OfficePreview(
-        cloud: widget.storage.cloud,
-        file: _file,
-        local: file,
+      'archives' when _file.extension == 'zip' => _ArchiveReader(
+        file: file,
+        padding: _scrollPadding,
       ),
-      'archives' when _file.extension == 'zip' => _ArchiveReader(file: file),
       _ when _file.contentType.startsWith('text/') => _TextReader(
         key: _textKey,
         source: file,
         file: _file,
         storage: widget.storage,
         preferences: widget.preferences,
-        open: widget.open,
+        scrollPadding: _scrollPadding,
+        open: _openLink,
       ),
       _ => EmptyNotice(
         t('Aperçu indisponible', 'Preview unavailable'),
@@ -447,158 +473,201 @@ class _ReaderPageState extends State<ReaderPage> {
     };
   }
 
-  @override
-  Widget build(BuildContext context) {
+  PreferredSizeWidget _toolbar() {
     final p = Palette.of(context);
     final size = _file.size;
-    return Scaffold(
-      // The keyboard of the go-to-page sheet or of the search field must not
-      // resize the document behind it.
-      resizeToAvoidBottomInset: false,
-      backgroundColor: p.bg,
-      appBar: _chrome
-          ? AppBar(
-              backgroundColor: p.surface,
-              toolbarHeight: 66,
-              leadingWidth: 48,
-              titleSpacing: 0,
-              shape: Border(bottom: BorderSide(color: p.line)),
-              leading: Padding(
-                padding: const EdgeInsets.only(left: 10),
-                child: ArcheIconButton(
-                  icon: LucideIcons.arrowLeft,
-                  tooltip: t('Retour', 'Back'),
-                  onPressed: () => Navigator.of(context).pop(),
-                ),
-              ),
-              title: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    _file.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  if (size != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        units(context, size),
-                        style: TextStyle(fontSize: 11.5, color: p.muted),
-                      ),
-                    ),
-                ],
-              ),
-            )
-          : null,
-      body: SafeArea(
-        top: !_chrome,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            _isAudio
-                ? _AudioReader(
-                    file: _file,
-                    siblings: widget.siblings,
-                    storage: widget.storage,
-                  )
-                : _isVideo
-                ? _VideoReader(
-                    file: _file,
-                    storage: widget.storage,
-                    subtitles: widget.siblings,
-                    positionKey: _positionKey,
-                    preferences: widget.preferences,
-                  )
-                : FutureBuilder(
-                    future: _document,
-                    builder: (context, snapshot) {
-                      if (snapshot.connectionState != ConnectionState.done) {
-                        return const Center(child: CircularProgressIndicator());
-                      }
-                      if (snapshot.hasError) {
-                        return EmptyNotice(
-                          t(
-                            'Impossible d’ouvrir le fichier',
-                            'Could not open file',
-                          ),
-                          action: TextButton(
-                            onPressed: () =>
-                                setState(() => _document = _readerFile()),
-                            child: Text(t('Réessayer', 'Retry')),
-                          ),
-                        );
-                      }
-                      return GestureDetector(
-                        key: const Key('readingDocument'),
-                        behavior: HitTestBehavior.deferToChild,
-                        onTap: _toggleChrome,
-                        child: Listener(
-                          onPointerDown: (event) {
-                            _multiTouch = _readerPointers.isNotEmpty;
-                            _readerPointers.add(event.pointer);
-                            _swipeStart =
-                                _isImage &&
-                                    !_multiTouch &&
-                                    _zoom.value.getMaxScaleOnAxis() < 1.02
-                                ? event.position
-                                : null;
-                          },
-                          onPointerCancel: (event) {
-                            _readerPointers.remove(event.pointer);
-                            _swipeStart = null;
-                          },
-                          onPointerUp: (event) {
-                            _readerPointers.remove(event.pointer);
-                            final start = _swipeStart;
-                            _swipeStart = null;
-                            if (start == null ||
-                                _zoom.value.getMaxScaleOnAxis() >= 1.02) {
-                              return;
-                            }
-                            final delta = event.position - start;
-                            if (delta.dx.abs() > 55 &&
-                                delta.dx.abs() > 1.5 * delta.dy.abs()) {
-                              _navigatePhoto(delta.dx < 0 ? 1 : -1);
-                            }
-                          },
-                          child: _body(snapshot.data!),
-                        ),
-                      );
-                    },
-                  ),
-            // The actions of every reader: the standard overlay button, which
-            // turns into the menu. It hides with the bar in full screen.
-            if (_chrome)
-              Positioned(
-                right: 16,
-                bottom: 16,
-                child: Builder(
-                  builder: (anchor) => OverlayButton(
-                    tooltip: t('Actions', 'Actions'),
-                    icon: LucideIcons.ellipsis,
-                    onPressed: () async {
-                      final entries = await _menu();
-                      if (!anchor.mounted ||
-                          ModalRoute.of(anchor)?.isCurrent != true) {
-                        return;
-                      }
-                      final action = await anchoredActions(anchor, entries);
-                      if (mounted && action != null) await action();
-                    },
-                  ),
-                ),
-              ),
-          ],
+    return AppBar(
+      backgroundColor: p.surface,
+      toolbarHeight: _readerToolbarHeight,
+      leadingWidth: 48,
+      titleSpacing: 0,
+      shape: Border(bottom: BorderSide(color: p.line)),
+      leading: Padding(
+        padding: const EdgeInsets.only(left: 10),
+        child: ArcheIconButton(
+          icon: LucideIcons.arrowLeft,
+          tooltip: t('Retour', 'Back'),
+          onPressed: () => Navigator.of(context).pop(),
         ),
+      ),
+      title: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            _file.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+          if (size != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                units(context, size),
+                style: TextStyle(fontSize: 11.5, color: p.muted),
+              ),
+            ),
+        ],
       ),
     );
   }
+
+  Widget _documentContent() {
+    if (!_isImage && _isOffice && _file.preview) {
+      return GestureDetector(
+        key: const Key('readingDocument'),
+        onTap: _toggleChrome,
+        child: _OfficePreview(storage: widget.storage, file: _file),
+      );
+    }
+    return FutureBuilder(
+      future: _document,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError) {
+          return EmptyNotice(
+            t('Impossible d’ouvrir le fichier', 'Could not open file'),
+            action: TextButton(
+              onPressed: () => setState(() => _document = _readerFile()),
+              child: Text(t('Réessayer', 'Retry')),
+            ),
+          );
+        }
+        return GestureDetector(
+          key: const Key('readingDocument'),
+          behavior: HitTestBehavior.deferToChild,
+          onTap: _toggleChrome,
+          child: Listener(
+            onPointerDown: (event) {
+              _multiTouch = _readerPointers.isNotEmpty;
+              _readerPointers.add(event.pointer);
+              _swipeStart =
+                  _isImage &&
+                      !_multiTouch &&
+                      _zoom.value.getMaxScaleOnAxis() < 1.02
+                  ? event.position
+                  : null;
+            },
+            onPointerCancel: (event) {
+              _readerPointers.remove(event.pointer);
+              _swipeStart = null;
+            },
+            onPointerUp: (event) {
+              _readerPointers.remove(event.pointer);
+              final start = _swipeStart;
+              _swipeStart = null;
+              if (start == null || _zoom.value.getMaxScaleOnAxis() >= 1.02) {
+                return;
+              }
+              final delta = event.position - start;
+              if (delta.dx.abs() > 55 &&
+                  delta.dx.abs() > 1.5 * delta.dy.abs()) {
+                _navigatePhoto(delta.dx < 0 ? 1 : -1);
+              }
+            },
+            child: _body(snapshot.data!),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mediaPlayer = _isAudio || _isVideo;
+    final toolbar = _toolbar();
+    final padding = MediaQuery.viewPaddingOf(context);
+    return Scaffold(
+      // A keyboard in a reader tool must keep the document geometry stable.
+      resizeToAvoidBottomInset: false,
+      backgroundColor: Palette.of(context).bg,
+      appBar: mediaPlayer ? toolbar : null,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (mediaPlayer)
+            SafeArea(
+              top: false,
+              child: _isAudio
+                  ? _AudioReader(
+                      file: _file,
+                      siblings: widget.siblings,
+                      storage: widget.storage,
+                    )
+                  : _VideoReader(
+                      file: _file,
+                      storage: widget.storage,
+                      subtitles: widget.siblings,
+                      positionKey: _positionKey,
+                      preferences: widget.preferences,
+                    ),
+            )
+          else
+            _documentContent(),
+          if (!mediaPlayer)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: _ReaderOverlay(visible: _chrome, child: toolbar),
+            ),
+          Positioned(
+            right: 16 + padding.right,
+            bottom: 16 + padding.bottom,
+            child: _ReaderOverlay(
+              visible: _chrome,
+              child: Builder(
+                builder: (anchor) => OverlayButton(
+                  tooltip: t('Actions', 'Actions'),
+                  icon: LucideIcons.ellipsis,
+                  onPressed: () async {
+                    final entries = await _menu();
+                    if (!anchor.mounted ||
+                        !_chrome.value ||
+                        ModalRoute.of(anchor)?.isCurrent != true) {
+                      return;
+                    }
+                    final action = await anchoredActions(anchor, entries);
+                    if (mounted && action != null) await action();
+                  },
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ReaderOverlay extends StatelessWidget {
+  const _ReaderOverlay({required this.visible, required this.child});
+  final ValueListenable<bool> visible;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: visible,
+    child: child,
+    builder: (context, shown, child) => IgnorePointer(
+      ignoring: !shown,
+      child: ExcludeSemantics(
+        excluding: !shown,
+        child: ExcludeFocus(
+          excluding: !shown,
+          child: AnimatedSwitcher(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 160),
+            child: shown ? child : const SizedBox.shrink(),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class _ReaderSearch extends StatelessWidget {
@@ -606,20 +675,28 @@ class _ReaderSearch extends StatelessWidget {
   final ValueChanged<String> onChange;
   final VoidCallback close;
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.all(8),
-    child: TextField(
-      autofocus: true,
-      onChanged: onChange,
-      decoration: InputDecoration(
-        labelText: tr(context, 'Rechercher dans le fichier', 'Find in file'),
-        prefixIcon: const Icon(LucideIcons.search, size: 18),
-        suffixIcon: IconButton(
-          tooltip: tr(context, 'Fermer', 'Close'),
-          onPressed: close,
-          icon: const Icon(LucideIcons.x, size: 18),
+  Widget build(BuildContext context) {
+    final insets = MediaQuery.viewPaddingOf(context);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        8 + insets.left,
+        _readerToolbarHeight + insets.top + 8,
+        8 + insets.right,
+        8,
+      ),
+      child: TextField(
+        autofocus: true,
+        onChanged: onChange,
+        decoration: InputDecoration(
+          labelText: tr(context, 'Rechercher dans le fichier', 'Find in file'),
+          prefixIcon: const Icon(LucideIcons.search, size: 18),
+          suffixIcon: IconButton(
+            tooltip: tr(context, 'Fermer', 'Close'),
+            onPressed: close,
+            icon: const Icon(LucideIcons.x, size: 18),
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

@@ -1,9 +1,27 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:arche/cloud/opencloud.dart';
+import 'package:arche/cloud/session.dart';
+import 'package:arche/cloud/storage.dart';
 import 'package:arche/ui/preferences.dart';
 import 'package:arche/ui/style.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _StorageProbe extends AccountStorage {
+  _StorageProbe(Account account)
+    : super(OpenCloud(Sessions(), account), Directory.systemTemp);
+
+  int measurements = 0;
+
+  @override
+  Future<int> size({bool pinned = false}) async {
+    measurements++;
+    return 1024;
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -12,11 +30,27 @@ void main() {
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(800, 1600);
+    tester.view.physicalSize = const Size(800, 2200);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
     SharedPreferences.setMockInitialValues({'language': 'fr'});
     final preferences = Preferences(await SharedPreferences.getInstance());
+    addTearDown(preferences.dispose);
+    final server = Uri.https('example.org');
+    final usage = _StorageProbe(
+      Account(
+        server,
+        'demo',
+        'Demo',
+        'client',
+        server.origin,
+        const [],
+        '',
+        null,
+        null,
+      ),
+    );
+    addTearDown(usage.dispose);
     var added = 0,
         reconnected = 0,
         removed = 0,
@@ -31,6 +65,7 @@ void main() {
         theme: const Palette(false).theme(),
         home: SettingsPage(
           preferences,
+          storage: usage,
           accountItems: [
             ListTile(title: const Text('Compte test'), onTap: () => switched++),
           ],
@@ -69,6 +104,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(expected(), 1);
     }
+    expect(usage.measurements, 2);
+    await preferences.put('hidden', true);
+    await tester.pumpAndSettle();
+    expect(usage.measurements, 2);
     expect(tester.takeException(), isNull);
   });
 }

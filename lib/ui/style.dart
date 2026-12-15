@@ -19,29 +19,29 @@ String tr(BuildContext context, String fr, String en) {
 
 class Palette {
   const Palette(this.dark);
+  static const _brandCyan = Color(0xff22c1e8);
+
   final bool dark;
   static Palette of(BuildContext context) =>
       Palette(Theme.of(context).brightness == Brightness.dark);
-  Color get bg => dark ? const Color(0xff0b1b33) : const Color(0xfff3f7fd);
-  Color get surface => dark ? const Color(0xff12294a) : Colors.white;
-  Color get ink => dark ? const Color(0xffeaf3ff) : const Color(0xff0e1d33);
-  Color get muted => dark ? const Color(0xff9db3d1) : const Color(0xff5a6b84);
-  Color get line => dark ? const Color(0xff24406a) : const Color(0xffdde6f3);
-  // Logo colors: cyan, green and navy. Dark theme text and icons use the logo
-  // cyan as is; on white it is darkened until it reads (5:1).
-  Color get accent => dark ? const Color(0xff22c1e8) : const Color(0xff0a7a93);
-  Color get onAccent => dark ? const Color(0xff04101f) : Colors.white;
-  Color get soft => dark ? const Color(0xff17406b) : const Color(0xffd7f1f7);
+  Color get bg => dark ? const Color(0xff090a0b) : const Color(0xfff3f7fd);
+  Color get surface => dark ? const Color(0xff17191c) : Colors.white;
+  Color get ink => dark ? const Color(0xfff3f4f6) : const Color(0xff0e1d33);
+  Color get muted => dark ? const Color(0xffacb1b9) : const Color(0xff5a6b84);
+  Color get line => dark ? const Color(0xff2d3138) : const Color(0xffdde6f3);
+  Color get accent => dark ? const Color(0xffdadee5) : const Color(0xff0a7a93);
+  Color get onAccent => dark ? const Color(0xff16191d) : Colors.white;
+  Color get soft => dark ? const Color(0xff2b3038) : const Color(0xffd7f1f7);
 
   /// The logo gradient, for the main actions, with the logo's navy on top.
   LinearGradient get brandGradient => const LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [Color(0xff22c1e8), Color(0xff7be495)],
+    colors: [_brandCyan, Color(0xff7be495)],
   );
   Color get onBrand => const Color(0xff0b1b33);
-  Color get lime => dark ? const Color(0xff7be495) : const Color(0xff1b9a5a);
-  Color get danger => dark ? const Color(0xffff9fa8) : const Color(0xffb3261e);
+  Color get lime => dark ? const Color(0xff89c7af) : const Color(0xff1b9a5a);
+  Color get danger => dark ? const Color(0xffffa8ae) : const Color(0xffb3261e);
 
   ThemeData theme() {
     final scheme =
@@ -143,25 +143,30 @@ class Wordmark extends StatelessWidget {
   const Wordmark({super.key, this.size = 28});
   final double size;
   @override
-  Widget build(BuildContext context) => Text.rich(
-    const TextSpan(
-      children: [
-        TextSpan(text: 'ARCHE'),
-        TextSpan(
-          text: '.',
-          style: TextStyle(color: Color(0xff22c1e8)),
-        ),
-      ],
-    ),
-    semanticsLabel: 'Arche',
-    style: TextStyle(
-      fontSize: size,
-      height: 1,
-      fontWeight: FontWeight.w800,
-      letterSpacing: size * .06,
-      color: Palette.of(context).ink,
-    ),
-  );
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Text.rich(
+      TextSpan(
+        children: [
+          const TextSpan(text: 'ARCHE'),
+          TextSpan(
+            text: '.',
+            style: TextStyle(
+              color: palette.dark ? palette.accent : Palette._brandCyan,
+            ),
+          ),
+        ],
+      ),
+      semanticsLabel: 'Arche',
+      style: TextStyle(
+        fontSize: size,
+        height: 1,
+        fontWeight: FontWeight.w800,
+        letterSpacing: size * .06,
+        color: palette.ink,
+      ),
+    );
+  }
 }
 
 String units(BuildContext context, int bytes) {

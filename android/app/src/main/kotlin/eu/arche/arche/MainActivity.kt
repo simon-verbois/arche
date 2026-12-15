@@ -12,6 +12,9 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.ryanheise.audioservice.AudioServiceFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -51,6 +54,7 @@ class MainActivity : AudioServiceFragmentActivity() {
             else result.notImplemented()
         }
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -60,6 +64,17 @@ class MainActivity : AudioServiceFragmentActivity() {
         channel?.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
+                    "readerFullscreen" -> {
+                        val controller = WindowCompat.getInsetsController(window, window.decorView)
+                        val bars = WindowInsetsCompat.Type.systemBars()
+                        if (call.argument<Boolean>("enabled") == true) {
+                            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                            controller.hide(bars)
+                        } else {
+                            controller.show(bars)
+                        }
+                        result.success(null)
+                    }
                     "documentsChanged" -> {
                         DocumentsHost.get(this).notifyRoots()
                         result.success(null)

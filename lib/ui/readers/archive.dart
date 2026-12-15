@@ -38,8 +38,9 @@ void _extract((String, String, String) inputs) {
 }
 
 class _ArchiveReader extends StatefulWidget {
-  const _ArchiveReader({required this.file});
+  const _ArchiveReader({required this.file, required this.padding});
   final File file;
+  final EdgeInsets padding;
   @override
   State<_ArchiveReader> createState() => _ArchiveReaderState();
 }
@@ -91,6 +92,7 @@ class _ArchiveReaderState extends State<_ArchiveReader> {
         return EmptyNotice(tr(context, 'Archive vide', 'Empty archive'));
       }
       return ListView.builder(
+        padding: widget.padding,
         itemCount: entries.length,
         itemBuilder: (context, index) {
           final (name, size) = entries[index];

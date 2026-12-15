@@ -32,8 +32,7 @@ class _ReadmeCardState extends State<ReadmeCard> {
   /// README in the first frame instead of after a load.
   static final _cache = <String, String>{};
 
-  late Future<String> _data = _load();
-  late bool _instant = _cached() != null;
+  late Future<String> _data = _loadPreview();
   bool _expanded = false;
   final _portal = OverlayPortalController();
   final _slot = GlobalKey();
@@ -46,6 +45,11 @@ class _ReadmeCardState extends State<ReadmeCard> {
       : '${widget.storage.cloud.account.id}|${widget.file.uri}|${widget.file.etag}';
 
   String? _cached() => _key == null ? null : _cache[_key];
+
+  Future<String> _loadPreview() {
+    final cached = _cached();
+    return cached == null ? _load() : SynchronousFuture(cached);
+  }
 
   Future<String> _load({bool full = false}) async {
     final key = _key;
@@ -85,10 +89,10 @@ class _ReadmeCardState extends State<ReadmeCard> {
   @override
   void didUpdateWidget(covariant ReadmeCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.file.etag != oldWidget.file.etag ||
+    if (widget.storage != oldWidget.storage ||
+        widget.file.etag != oldWidget.file.etag ||
         widget.file.uri != oldWidget.file.uri) {
-      _instant = _cached() != null;
-      _data = _load();
+      _data = _expanded ? _load(full: true) : _loadPreview();
     }
   }
 
@@ -101,6 +105,7 @@ class _ReadmeCardState extends State<ReadmeCard> {
 
   // Last measured positions, to follow the scroll without waiting for layout.
   double? _slotTop, _cardTop, _floatLimit, _basePixels;
+  bool _syncScheduled = false;
 
   void _onScroll() {
     // The scroll offset changes before the frame's layout: move the measured
@@ -125,8 +130,14 @@ class _ReadmeCardState extends State<ReadmeCard> {
   }
 
   // Positions are only exact after the frame's layout.
-  void _resync() =>
-      WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
+  void _resync() {
+    if (_syncScheduled || (!_expanded && !_portal.isShowing)) return;
+    _syncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncScheduled = false;
+      _sync();
+    });
+  }
 
   void _apply(double slotTop, double cardTop, double floatTop) {
     final top = slotTop > floatTop && cardTop < floatTop ? floatTop : null;
@@ -262,93 +273,85 @@ class _ReadmeCardState extends State<ReadmeCard> {
               ),
             ),
           );
-          return TweenAnimationBuilder<double>(
-            tween: Tween(begin: _instant ? 1.0 : 0.0, end: 1.0),
-            duration: _instant || MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero
-                : const Duration(milliseconds: 180),
-            builder: (context, value, child) =>
-                Opacity(opacity: value, child: child),
-            child: OverlayPortal(
-              controller: _portal,
-              overlayChildBuilder: (_) => floating,
-              child: NotificationListener<SizeChangedLayoutNotification>(
-                onNotification: (_) {
-                  _resync();
-                  return false;
-                },
-                child: SizeChangedLayoutNotifier(
-                  child: Column(
-                    key: _card,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      AnimatedSize(
-                        duration: duration,
-                        alignment: Alignment.topCenter,
-                        child: _expanded
-                            ? content
-                            : LayoutBuilder(
-                                builder: (context, constraints) => SizedBox(
-                                  key: const ValueKey('readme-preview'),
-                                  height:
-                                      MediaQuery.sizeOf(context).height *
-                                      _previewFraction,
-                                  // Fade the content itself to transparent: nothing can
-                                  // peek out at the bottom whatever the background is.
-                                  child: ShaderMask(
-                                    blendMode: BlendMode.dstIn,
-                                    shaderCallback: (bounds) =>
-                                        const LinearGradient(
-                                          begin: Alignment.topCenter,
-                                          end: Alignment.bottomCenter,
-                                          colors: [
-                                            Color(0xFFFFFFFF),
-                                            Color(0xFFFFFFFF),
-                                            Color(0x00FFFFFF),
-                                          ],
-                                          stops: [0, .5, 1],
-                                        ).createShader(bounds),
-                                    child: ClipRect(
-                                      child: OverflowBox(
-                                        alignment: Alignment.topLeft,
-                                        minHeight: 0,
-                                        maxHeight: double.infinity,
-                                        child: SizedBox(
-                                          width: constraints.maxWidth,
-                                          child: head,
-                                        ),
+          return OverlayPortal(
+            controller: _portal,
+            overlayChildBuilder: (_) => floating,
+            child: NotificationListener<SizeChangedLayoutNotification>(
+              onNotification: (_) {
+                _resync();
+                return false;
+              },
+              child: SizeChangedLayoutNotifier(
+                child: Column(
+                  key: _card,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    AnimatedSize(
+                      duration: duration,
+                      alignment: Alignment.topCenter,
+                      child: _expanded
+                          ? content
+                          : LayoutBuilder(
+                              builder: (context, constraints) => SizedBox(
+                                key: const ValueKey('readme-preview'),
+                                height:
+                                    MediaQuery.sizeOf(context).height *
+                                    _previewFraction,
+                                // Fade the content itself to transparent: nothing can
+                                // peek out at the bottom whatever the background is.
+                                child: ShaderMask(
+                                  blendMode: BlendMode.dstIn,
+                                  shaderCallback: (bounds) =>
+                                      const LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        colors: [
+                                          Color(0xFFFFFFFF),
+                                          Color(0xFFFFFFFF),
+                                          Color(0x00FFFFFF),
+                                        ],
+                                        stops: [0, .5, 1],
+                                      ).createShader(bounds),
+                                  child: ClipRect(
+                                    child: OverflowBox(
+                                      alignment: Alignment.topLeft,
+                                      minHeight: 0,
+                                      maxHeight: double.infinity,
+                                      child: SizedBox(
+                                        width: constraints.maxWidth,
+                                        child: head,
                                       ),
                                     ),
                                   ),
                                 ),
                               ),
-                      ),
-                      ValueListenableBuilder<double?>(
-                        valueListenable: _floatTop,
-                        builder: (context, top, child) => Visibility(
-                          visible: top == null,
-                          maintainSize: true,
-                          maintainAnimation: true,
-                          maintainState: true,
-                          child: child!,
-                        ),
-                        child: SizedBox(
-                          key: _slot,
-                          height: _buttonHeight,
-                          child: TextButton(
-                            onPressed: _toggle,
-                            style: TextButton.styleFrom(
-                              alignment: Alignment.center,
-                              minimumSize: const Size(44, _buttonHeight),
-                              padding: EdgeInsets.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
-                            child: _label(p),
+                    ),
+                    ValueListenableBuilder<double?>(
+                      valueListenable: _floatTop,
+                      builder: (context, top, child) => Visibility(
+                        visible: top == null,
+                        maintainSize: true,
+                        maintainAnimation: true,
+                        maintainState: true,
+                        child: child!,
+                      ),
+                      child: SizedBox(
+                        key: _slot,
+                        height: _buttonHeight,
+                        child: TextButton(
+                          onPressed: _toggle,
+                          style: TextButton.styleFrom(
+                            alignment: Alignment.center,
+                            minimumSize: const Size(44, _buttonHeight),
+                            padding: EdgeInsets.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
+                          child: _label(p),
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),

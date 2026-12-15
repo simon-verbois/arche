@@ -1045,15 +1045,17 @@ class _SearchOverlayState extends State<_SearchOverlay>
         _total = widget.showHidden || displayedTotal < 0
             ? _serverTotal
             : displayedTotal;
+        _pending = false;
       });
     } catch (error) {
       // Offline with nothing in the index: no results, not a failure.
       final offline = error is DioException && error.response == null;
-      if (mounted && !token.isCancelled && !(triedLocal && offline)) {
-        setState(() => _error = error);
+      if (mounted && !token.isCancelled) {
+        setState(() {
+          if (!(triedLocal && offline)) _error = error;
+          _pending = false;
+        });
       }
-    } finally {
-      if (mounted && !token.isCancelled) setState(() => _pending = false);
     }
   }
 
@@ -1194,6 +1196,12 @@ class _SearchOverlayState extends State<_SearchOverlay>
       return notice(EmptyNotice(widget.errorText(_error!)));
     }
     if (!hasQuery) return const SizedBox.shrink();
+    if (_pending && _results.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 8),
+        child: LinearProgressIndicator(minHeight: 2),
+      );
+    }
     if (_results.isEmpty && !_pending) {
       return notice(
         EmptyNotice(
@@ -1488,6 +1496,7 @@ class _DestinationPageState extends State<DestinationPage> {
   /// The bar under the list: where the files will go, and the button.
   Widget _bar(FolderListing? data) {
     final p = Palette.of(context);
+    final destination = stack.last.$1;
     final ready = data != null;
     final canDrop =
         ready && (data.folder.allows('C') || data.folder.allows('K'));
@@ -1540,7 +1549,11 @@ class _DestinationPageState extends State<DestinationPage> {
                       child: FilledButton(
                         style: sheetPrimaryStyle(context),
                         onPressed: canDrop
-                            ? () => Navigator.pop(context, stack.last.$1)
+                            ? () {
+                                if (stack.lastOrNull?.$1 == destination) {
+                                  Navigator.pop(context, destination);
+                                }
+                              }
                             : null,
                         child: Text(
                           widget.confirmLabel ??
@@ -1588,6 +1601,7 @@ class _DestinationPageState extends State<DestinationPage> {
               ),
             )
           : FutureBuilder(
+              key: ValueKey(stack.last.$1),
               future: listing,
               builder: (context, snapshot) {
                 final data = snapshot.data;
