@@ -26,6 +26,7 @@ class _DestinationCloud extends OpenCloud {
         ),
       );
   final root = Uri.parse('https://example.org/dav/spaces/personal');
+  final project = Uri.parse('https://example.org/dav/spaces/team');
   late final folder = CloudFile(
     uri: root,
     name: 'Mes fichiers',
@@ -34,10 +35,12 @@ class _DestinationCloud extends OpenCloud {
   );
   final children = <CloudFile>[];
   final archive = Completer<FolderListing>();
+  final requests = <Uri>[];
   String? created;
 
   @override
   Future<FolderListing> list(Uri uri) async {
+    requests.add(uri);
     if (uri == root) return FolderListing(folder, children);
     if (uri == childUri(root, ['Archive'])) return archive.future;
     return FolderListing(
@@ -62,114 +65,155 @@ class _DestinationCloud extends OpenCloud {
 
 class _DestinationStorage extends AccountStorage {
   _DestinationStorage(OpenCloud cloud) : super(cloud, Directory.current);
+
+  @override
+  Future<FolderListing> list(Uri uri) => cloud.list(uri);
 }
 
 void main() {
-  testWidgets('destination picker sorts folders and enters a new folder', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(375, 812);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
-    final cloud = _DestinationCloud();
-    for (final name in ['notes', 'documents 10', 'Archive', 'Documents 2']) {
-      cloud.children.add(
-        CloudFile(uri: childUri(cloud.root, [name]), name: name, folder: true),
+  testWidgets(
+    'destination picker starts in the source and keeps actions fixed',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(375, 812);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final cloud = _DestinationCloud();
+      final source = CloudFile(
+        uri: childUri(cloud.root, ['Archive.pdf']),
+        name: 'Archive.pdf',
+        folder: false,
       );
-    }
-    final storage = _DestinationStorage(cloud);
-    addTearDown(storage.dispose);
-    Uri? selected;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () async {
-                selected = await Navigator.of(context).push(
-                  MaterialPageRoute<Uri>(
-                    builder: (_) => DestinationPage(
-                      store: storage,
-                      spaces: [
-                        Space({
-                          'id': 'personal',
-                          'driveType': 'personal',
-                          'root': {'webDavUrl': cloud.root.toString()},
-                        }, Uri.parse('https://example.org')),
-                      ],
-                      exclude: const [],
-                      showHidden: false,
-                      errorText: (error) => '$error',
+      for (final name in ['notes', 'documents 10', 'Archive', 'Documents 2']) {
+        cloud.children.add(
+          CloudFile(
+            uri: childUri(cloud.root, [name]),
+            name: name,
+            folder: true,
+          ),
+        );
+      }
+      cloud.children.add(source);
+      final storage = _DestinationStorage(cloud);
+      addTearDown(storage.dispose);
+      Uri? selected;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async {
+                  selected = await Navigator.of(context).push(
+                    MaterialPageRoute<Uri>(
+                      builder: (_) => DestinationPage(
+                        store: storage,
+                        spaces: [
+                          Space({
+                            'id': 'personal',
+                            'driveType': 'personal',
+                            'root': {'webDavUrl': cloud.root.toString()},
+                          }, Uri.parse('https://example.org')),
+                          Space({
+                            'id': 'team',
+                            'name': 'Team',
+                            'driveType': 'project',
+                            'root': {'webDavUrl': cloud.project.toString()},
+                          }, Uri.parse('https://example.org')),
+                        ],
+                        exclude: [source],
+                        selection: [source],
+                        initialFolder: cloud.root,
+                        confirmLabel: 'Move here',
+                        showHidden: false,
+                        errorText: (error) => '$error',
+                      ),
                     ),
-                  ),
-                );
-              },
-              child: const Text('Open picker'),
+                  );
+                },
+                child: const Text('Open picker'),
+              ),
             ),
           ),
         ),
-      ),
-    );
-    await tester.tap(find.text('Open picker'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('My files'));
-    await tester.pumpAndSettle();
-    expect(find.text('New'), findsOneWidget);
-    expect(find.text('Choose this folder'), findsOneWidget);
-    final positions = [
-      for (final name in ['Archive', 'Documents 2', 'documents 10', 'notes'])
-        tester.getTopLeft(find.text(name)).dy,
-    ];
-    expect(positions, orderedEquals([...positions]..sort()));
+      );
+      await tester.tap(find.text('Open picker'));
+      await tester.pumpAndSettle();
+      expect(cloud.requests, [cloud.root]);
+      expect(find.text('My files'), findsOneWidget);
+      expect(find.byTooltip('New folder'), findsOneWidget);
+      expect(find.text('Archive.pdf'), findsOneWidget);
+      final fileRow = find.ancestor(
+        of: find.text('Archive.pdf'),
+        matching: find.byType(InkWell),
+      );
+      expect(tester.widget<InkWell>(fileRow).onTap, isNull);
+      final confirmDestination = find.widgetWithText(FilledButton, 'Move here');
+      expect(tester.widget<FilledButton>(confirmDestination).onPressed, isNull);
+      final barPosition = tester.getRect(confirmDestination);
+      final positions = [
+        for (final name in ['Archive', 'Documents 2', 'documents 10', 'notes'])
+          tester.getTopLeft(find.text(name)).dy,
+      ];
+      expect(positions, orderedEquals([...positions]..sort()));
 
-    await tester.tap(find.text('Archive'));
-    await tester.pump();
-    expect(find.text('Documents 2'), findsNothing);
-    final confirmDestination = find.widgetWithText(
-      FilledButton,
-      'Choose this folder',
-    );
-    expect(tester.widget<FilledButton>(confirmDestination).onPressed, isNull);
-    cloud.archive.complete(
-      FolderListing(
-        CloudFile(
-          uri: childUri(cloud.root, ['Archive']),
-          name: 'Archive',
-          folder: true,
+      await tester.tap(find.text('Archive'));
+      await tester.pump();
+      expect(find.text('Documents 2'), findsNothing);
+      expect(tester.getRect(confirmDestination), barPosition);
+      expect(tester.widget<FilledButton>(confirmDestination).onPressed, isNull);
+      cloud.archive.complete(
+        FolderListing(
+          CloudFile(
+            uri: childUri(cloud.root, ['Archive']),
+            name: 'Archive',
+            folder: true,
+          ),
+          const [],
         ),
-        const [],
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(tester.widget<FilledButton>(confirmDestination).onPressed, isNull);
-    await tester.tap(find.byType(BackButton));
-    await tester.pumpAndSettle();
-    expect(find.text('Documents 2'), findsOneWidget);
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(confirmDestination).onPressed, isNull);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.text('Documents 2'), findsOneWidget);
 
-    await tester.tap(find.text('New'));
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
-    await tester.enterText(find.byType(TextFormField), 'Test');
-    await tester.tap(find.text('Create'));
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.pumpAndSettle();
-    expect(cloud.created, 'Test');
-    expect(
-      find.descendant(of: find.byType(AppBar), matching: find.text('Test')),
-      findsOneWidget,
-    );
-    expect(find.text('Archive'), findsNothing);
-    expect(selected, isNull);
-    await tester.tap(find.byType(BackButton));
-    await tester.pumpAndSettle();
-    expect(find.text('Archive'), findsOneWidget);
-    await tester.tap(find.text('Test'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Choose this folder'));
-    await tester.pumpAndSettle();
-    expect(selected, childUri(cloud.root, ['Test']));
-    await tester.pump(const Duration(seconds: 1));
-    expect(tester.takeException(), isNull);
-  });
+      await tester.tap(find.byTooltip('Change location'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Team'));
+      await tester.pumpAndSettle();
+      expect(cloud.requests.last, cloud.project);
+      expect(
+        tester.widget<FilledButton>(confirmDestination).onPressed,
+        isNotNull,
+      );
+
+      await tester.tap(find.byTooltip('Change location'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('My files').hitTestable());
+      await tester.pumpAndSettle();
+      expect(cloud.requests.last, cloud.root);
+
+      await tester.tap(find.byTooltip('New folder'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.enterText(find.byType(TextFormField), 'Test');
+      await tester.tap(find.text('Create'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+      expect(cloud.created, 'Test');
+      expect(find.text('Test'), findsOneWidget);
+      expect(find.text('Archive'), findsNothing);
+      expect(selected, isNull);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.text('Archive'), findsOneWidget);
+      await tester.tap(find.text('Test'));
+      await tester.pumpAndSettle();
+      await tester.tap(confirmDestination);
+      await tester.pumpAndSettle();
+      expect(selected, childUri(cloud.root, ['Test']));
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

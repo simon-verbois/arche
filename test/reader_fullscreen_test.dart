@@ -11,6 +11,7 @@ import 'package:pdfrx/pdfrx.dart';
 import 'package:arche/cloud/opencloud.dart';
 import 'package:arche/cloud/session.dart';
 import 'package:arche/cloud/storage.dart';
+import 'package:arche/ui/nav_bar.dart';
 import 'package:arche/ui/preferences.dart';
 import 'package:arche/ui/reader.dart';
 import 'package:arche/ui/style.dart';
@@ -310,9 +311,41 @@ void main() {
       expect(find.byType(AppBar), findsOneWidget);
       tester.view.physicalSize = const Size(390, 320);
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Actions'));
+      final trigger = find.byTooltip('Actions');
+      final triggerRect = tester.getRect(trigger);
+      final openSurface = tester.widget<GlassSurface>(
+        find.descendant(of: trigger, matching: find.byType(GlassSurface)),
+      );
+      expect(openSurface.gradient, const Palette(false).brandGradient);
+      final close = find.byTooltip('Fermer');
+      final menu = find.byType(SizeTransition);
+
+      await tester.tap(trigger);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final opening = tester.getRect(menu);
+      expect(tester.getRect(close), triggerRect);
       await tester.pumpAndSettle();
+      final expanded = tester.getRect(menu);
+      expect(opening.height, greaterThan(0));
+      expect(opening.height, lessThan(expanded.height));
+      expect(opening.bottom, expanded.bottom);
+      expect(expanded.bottom, lessThan(triggerRect.top));
       expect(find.text('Rotation').hitTestable(), findsOneWidget);
+
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      expect(menu, findsNothing);
+      expect(tester.getRect(trigger), triggerRect);
+
+      await tester.tap(trigger);
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(20, 40));
+      await tester.pumpAndSettle();
+      expect(menu, findsNothing);
+
+      await tester.tap(trigger);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Partager'));
       await tester.pumpAndSettle();
       expect(chosen, file.name);

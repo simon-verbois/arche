@@ -20,10 +20,11 @@ class ToastHandle {
 }
 
 class _Toast {
-  _Toast(this.id, this.message, this.busy);
+  _Toast(this.id, this.message, this.busy, this.action);
   final int id;
   final String message;
   final bool busy;
+  (String, VoidCallback)? action;
   Timer? timer;
 }
 
@@ -45,9 +46,11 @@ class Toasts extends ChangeNotifier {
     String message, {
     bool busy = false,
     Duration duration = const Duration(milliseconds: 2800),
+    (String, VoidCallback)? action,
   }) {
     final same = _items.where((item) => item.message == message).firstOrNull;
-    final toast = same ?? _Toast(_next++, message, busy);
+    final toast = same ?? _Toast(_next++, message, busy, action);
+    toast.action = action;
     toast.timer?.cancel();
     toast.timer = Timer(
       busy ? const Duration(minutes: 2) : duration,
@@ -86,7 +89,13 @@ ToastHandle showToast(
   String message, {
   bool busy = false,
   Duration duration = const Duration(milliseconds: 2800),
-}) => Toasts.instance.show(message, busy: busy, duration: duration);
+  (String, VoidCallback)? action,
+}) => Toasts.instance.show(
+  message,
+  busy: busy,
+  duration: duration,
+  action: action,
+);
 
 /// Draws the stack of messages above [child]; it sits above every route, so
 /// sheets and dialogs do not hide it either.
@@ -168,6 +177,7 @@ class _ToastTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = palette;
     final animate = !MediaQuery.disableAnimationsOf(context);
+    final action = toast.action;
     return Dismissible(
       key: ValueKey('toast-${toast.id}'),
       direction: DismissDirection.up,
@@ -206,9 +216,28 @@ class _ToastTile extends StatelessWidget {
                     const SizedBox(width: 12),
                   ],
                   Expanded(
-                    child: Text(
-                      toast.message,
-                      style: TextStyle(color: p.surface, fontSize: 13),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          toast.message,
+                          style: TextStyle(color: p.surface, fontSize: 13),
+                        ),
+                        if (action != null)
+                          Align(
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: TextButton(
+                              style: TextButton.styleFrom(
+                                foregroundColor: p.surface,
+                              ),
+                              onPressed: () {
+                                dismiss();
+                                action.$2();
+                              },
+                              child: Text(action.$1),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ],

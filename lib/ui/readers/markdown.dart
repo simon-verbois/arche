@@ -7,11 +7,13 @@ class ReadmeCard extends StatefulWidget {
     required this.storage,
     required this.openLink,
     this.externalImages = false,
+    this.interactive = true,
   });
   final CloudFile file;
   final AccountStorage storage;
   final Future<void> Function(CloudFile) openLink;
   final bool externalImages;
+  final bool interactive;
   @override
   State<ReadmeCard> createState() => _ReadmeCardState();
 }
@@ -114,7 +116,8 @@ class _ReadmeCardState extends State<ReadmeCard> {
     final position = _position;
     final slot = _slotTop, card = _cardTop, limit = _floatLimit;
     final base = _basePixels;
-    if (_expanded &&
+    if (widget.interactive &&
+        _expanded &&
         mounted &&
         position != null &&
         slot != null &&
@@ -154,7 +157,8 @@ class _ReadmeCardState extends State<ReadmeCard> {
     final scrollable = Scrollable.maybeOf(context)?.context.findRenderObject();
     final slot = _slot.currentContext?.findRenderObject();
     final card = _card.currentContext?.findRenderObject();
-    if (_expanded &&
+    if (widget.interactive &&
+        _expanded &&
         scrollable is RenderBox &&
         slot is RenderBox &&
         card is RenderBox &&
@@ -228,13 +232,16 @@ class _ReadmeCardState extends State<ReadmeCard> {
                   _buttonHeight,
             );
           }
-          MarkdownContent markdown(String source) => MarkdownContent(
-            storage: widget.storage,
-            file: widget.file,
-            source: source,
-            open: widget.openLink,
-            externalImages: widget.externalImages,
-            compact: true,
+          Widget markdown(String source) => IgnorePointer(
+            ignoring: !widget.interactive,
+            child: MarkdownContent(
+              storage: widget.storage,
+              file: widget.file,
+              source: source,
+              open: widget.openLink,
+              externalImages: widget.externalImages,
+              compact: true,
+            ),
           );
           final content = markdown(snapshot.data!);
           // The closed preview only shows the top: build the head of a long
@@ -260,7 +267,7 @@ class _ReadmeCardState extends State<ReadmeCard> {
                   shape: StadiumBorder(side: BorderSide(color: p.line)),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
-                    onTap: _toggle,
+                    onTap: widget.interactive ? _toggle : null,
                     child: SizedBox(
                       height: 38,
                       child: Padding(
@@ -340,7 +347,7 @@ class _ReadmeCardState extends State<ReadmeCard> {
                         key: _slot,
                         height: _buttonHeight,
                         child: TextButton(
-                          onPressed: _toggle,
+                          onPressed: widget.interactive ? _toggle : null,
                           style: TextButton.styleFrom(
                             alignment: Alignment.center,
                             minimumSize: const Size(44, _buttonHeight),

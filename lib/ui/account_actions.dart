@@ -297,9 +297,10 @@ extension _AccountActions on _HomeState {
         final folder = await _chooseDestination(
           store,
           [_personal, ..._projects].whereType<Space>().toList(),
+          selectionCount: incoming.length,
           confirmLabel: t('Importer ici', 'Import here'),
         );
-        if (folder == null) return;
+        if (folder == null || !mounted || !identical(store, _store)) return;
         for (final item in incoming) {
           await store.queueUpload(
             folder,

@@ -60,6 +60,7 @@ var _network = ['wifi'];
 // answers.
 var _delay = Duration.zero;
 Completer<void>? _holdArchives;
+(String, Uri)? _relocated;
 
 class _FixtureHttpClient implements HttpClient {
   _FixtureHttpClient(this.client, this.port);
@@ -192,17 +193,19 @@ String _children(String path) {
       .replaceFirst('/dav/spaces/personal/', '')
       .split('/')
       .length;
-  if (depth < 2) {
-    return [
-      'Taxes',
-      'Receipts',
-    ].map((name) => _entry(name, true, parent: folder)).join();
-  }
+  final names = depth < 2
+      ? ['Taxes', 'Receipts']
+      : ['Invoice.pdf', 'Notes.txt', 'README.md'];
+  final relocated = _relocated;
   return [
-    'Invoice.pdf',
-    'Notes.txt',
-    'README.md',
-  ].map((name) => _entry(name, false, parent: folder)).join();
+    for (final name in names)
+      if (relocated?.$1 != childUri(folder, [name]).path)
+        _entry(name, depth < 2, parent: folder),
+    if (relocated case (_, final destination)
+        when destination.path.startsWith('$path/') &&
+            destination.pathSegments.length == folder.pathSegments.length + 1)
+      _entry(destination.pathSegments.last, false, self: destination),
+  ].join();
 }
 
 /// A one-page PDF (the cross-reference table is rebuilt by the reader).
@@ -229,6 +232,15 @@ Future<void> _serve(HttpRequest request) async {
   }
   if (await _servePermissions(request, body)) return;
   final response = request.response;
+  if (request.method == 'MOVE') {
+    _relocated = (
+      request.uri.path,
+      Uri.parse(request.headers.value('Destination')!),
+    );
+    response.statusCode = HttpStatus.created;
+    await response.close();
+    return;
+  }
   switch (request.uri.path) {
     case '/graph/v1.0/users':
       response.headers.contentType = ContentType.json;
@@ -300,7 +312,7 @@ Future<void> _serve(HttpRequest request) async {
       response.headers.contentType = ContentType('application', 'xml');
       response.write('''
         <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
-        ${_entry('Only on the server.txt', false, parent: _root)}
+        ${body.contains('Documents') ? _entry('Documents', true, parent: _root) : _entry('Only on the server.txt', false, parent: _root)}
         </d:multistatus>''');
     case '/api/v0/settings/permissions-list':
     case '/ocs/v1.php/cloud/capabilities':
@@ -339,6 +351,21 @@ Future<void> _capture(String name) => expectLater(
   find.byType(MaterialApp),
   matchesGoldenFile('../artifacts/review/$name.png'),
 );
+
+Finder _menuScroll() => find.descendant(
+  of: find.byType(SizeTransition),
+  matching: find.byType(Scrollable),
+);
+
+Future<void> _pickMenuAction(WidgetTester tester, String label) async {
+  final action = find.widgetWithText(PopupMenuItem<String>, label);
+  if (action.hitTestable().evaluate().isEmpty) {
+    await tester.scrollUntilVisible(action, 80, scrollable: _menuScroll());
+    await tester.pumpAndSettle();
+  }
+  expect(action.hitTestable(), findsOneWidget);
+  await tester.tap(action.hitTestable());
+}
 
 // An update checker that finds a newer release and downloads it forever, so the
 // download state can be looked at.
@@ -473,7 +500,7 @@ void main() {
     await _settle(tester);
   }
 
-  testWidgets('file drawer: fits, then goes full screen and scrolls', (
+  testWidgets('file menu stays anchored and scrolls on a short screen', (
     tester,
   ) async {
     _delay = Duration.zero;
@@ -483,38 +510,36 @@ void main() {
     );
     try {
       await launch(tester, preferences, sessions, server);
-      await tester.tap(find.byTooltip('Actions for Garden plan.pdf'));
+      final trigger = find.byTooltip('Actions for Garden plan.pdf');
+      final close = find.byTooltip('Close');
+      final triggerRect = tester.getRect(trigger);
+      await tester.tap(trigger);
       await tester.pumpAndSettle();
-      await _settle(tester);
+      expect(tester.getRect(close), triggerRect);
       await _capture('drawer-fits');
-      final top = tester.getTopLeft(find.byType(BottomSheet)).dy;
-      // Drag down from the handle closes it.
-      await tester.dragFrom(Offset(205, top + 12), const Offset(0, 500));
+      await tester.tap(close);
       await tester.pumpAndSettle();
       expect(find.text('Make available offline'), findsNothing);
 
-      // A short screen: the drawer must stretch to the top before scrolling.
       tester.view.physicalSize = const Size(411, 560) * 2.625;
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Actions for Garden plan.pdf'));
+      await tester.tap(trigger);
       await tester.pumpAndSettle();
-      await _settle(tester);
       await _capture('drawer-full');
-      final scroll = find.byType(SingleChildScrollView).last;
-      await tester.drag(scroll, const Offset(0, -400));
+      await tester.drag(_menuScroll(), const Offset(0, -400));
       await tester.pumpAndSettle();
+      expect(find.text('Delete').hitTestable(), findsOneWidget);
       await _capture('drawer-full-scrolled');
-      // The handle is outside the scrolling part: dragging it closes the drawer.
-      await tester.dragFrom(const Offset(205, 40), const Offset(0, 600));
+      await tester.tapAt(const Offset(15, 50));
       await tester.pumpAndSettle();
-      expect(find.text('Make available offline'), findsNothing);
+      expect(close, findsNothing);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(() => server.close(force: true));
     }
   });
 
-  testWidgets('file drawer on the phone from the screenshots (~377x769 dp)', (
+  testWidgets('file menu on the phone from the screenshots (~377x769 dp)', (
     tester,
   ) async {
     _delay = Duration.zero;
@@ -639,7 +664,9 @@ void main() {
       await tester.runAsync(() => _waitFor(tester, find.text('Receipts')));
       expect(offset(), greaterThan(0));
       await _capture('folder-motion-enter');
-      await _settle(tester, 300);
+      await tester.pump(const Duration(milliseconds: 190));
+      expect(offset(), greaterThan(0));
+      await tester.pump(const Duration(milliseconds: 110));
       expect(offset(), 0);
       await _capture('folder-motion-settled');
 
@@ -856,6 +883,69 @@ void main() {
       await tester.runAsync(() => server.close(force: true));
     }
   });
+
+  for (final layout in ['list', 'grid']) {
+    testWidgets('selection preserves the scrolled README folder in $layout', (
+      tester,
+    ) async {
+      _delay = Duration.zero;
+      _network = ['wifi'];
+      final (preferences, sessions, server) = await setup(
+        tester,
+        const Size(377, 430),
+      );
+      try {
+        await preferences.put('layout', layout);
+        await preferences.put('navigationActions', 'floating');
+        await launch(tester, preferences, sessions, server);
+        await tester.tap(find.text('Documents'));
+        await tester.runAsync(() => _waitFor(tester, find.text('Taxes')));
+        await _settle(tester);
+        await tester.tap(find.text('Taxes'));
+        await tester.runAsync(
+          () => _waitFor(tester, find.textContaining('Project notes')),
+        );
+        await _settle(tester, 400);
+
+        final list = tester.widget<CustomScrollView>(
+          find.byType(CustomScrollView),
+        );
+        final position = list.controller!.position;
+        expect(position.maxScrollExtent, greaterThan(0));
+        position.jumpTo(position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        final row = find.text(layout == 'list' ? 'Notes.txt' : 'README.md');
+        final rect = tester.getRect(row);
+        final pixels = position.pixels;
+        final extent = position.maxScrollExtent;
+        final select = find.byTooltip('Select');
+        final selectRect = tester.getRect(select);
+
+        await tester.tap(select);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(row), rect);
+        expect(tester.getRect(select), selectRect);
+        expect(position.pixels, pixels);
+        expect(position.maxScrollExtent, extent);
+
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Actions on selection'), findsOneWidget);
+        expect(tester.getRect(row), rect);
+        expect(position.pixels, pixels);
+        expect(position.maxScrollExtent, extent);
+
+        await tester.tap(select);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(row), rect);
+        expect(position.pixels, pixels);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 5));
+        await tester.runAsync(() => server.close(force: true));
+      }
+    });
+  }
 
   testWidgets('a long press starts the multiple selection', (tester) async {
     _delay = Duration.zero;
@@ -1275,8 +1365,8 @@ void main() {
       await launch(tester, preferences, sessions, server);
       await tester.tap(find.byTooltip('Actions for Garden plan.pdf'));
       await tester.pumpAndSettle();
-      await access(tester, server, () => tester.tap(find.text('Move')));
-      await access(tester, server, () => tester.tap(find.text('My files')));
+      await access(tester, server, () => _pickMenuAction(tester, 'Move'));
+      await tester.pumpAndSettle();
       // Documents is the 2nd row; the folder it opens also has a 2nd row.
       _delay = const Duration(milliseconds: 150);
       await tester.tap(find.text('Documents'));
@@ -1289,6 +1379,61 @@ void main() {
     } finally {
       _delay = Duration.zero;
       await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
+
+  testWidgets('move: starts in a nested folder and offers the destination', (
+    tester,
+  ) async {
+    _delay = Duration.zero;
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    try {
+      await launch(tester, preferences, sessions, server);
+      await access(tester, server, () => tester.tap(find.text('Documents')));
+      await access(tester, server, () => tester.tap(find.text('Taxes')));
+      await tester.tap(find.byTooltip('Actions for Invoice.pdf'));
+      await tester.pumpAndSettle();
+      await access(tester, server, () => _pickMenuAction(tester, 'Move'));
+      await tester.pumpAndSettle();
+      expect(find.text('Select a folder'), findsOneWidget);
+      expect(find.text('Taxes'), findsOneWidget);
+      expect(find.text('Notes.txt'), findsOneWidget);
+      final moveHere = find.widgetWithText(FilledButton, 'Move here');
+      expect(tester.widget<FilledButton>(moveHere).onPressed, isNull);
+
+      await tester.tap(find.byTooltip('Search'));
+      await tester.pumpAndSettle();
+      await access(tester, server, () async {
+        await tester.enterText(find.byType(TextField), 'Documents');
+        await _waitFor(tester, find.text('Documents').hitTestable().last);
+      });
+      await access(
+        tester,
+        server,
+        () => tester.tap(find.text('Documents').hitTestable().last),
+      );
+      await access(tester, server, () => tester.tap(moveHere));
+      expect(find.text('Taxes'), findsOneWidget);
+      expect(find.text('Invoice.pdf'), findsNothing);
+      expect(_relocated?.$2, childUri(_root, ['Documents', 'Invoice.pdf']));
+      expect(find.text('Move complete.'), findsOneWidget);
+
+      await access(
+        tester,
+        server,
+        () => tester.tap(find.text('Show in folder')),
+      );
+      expect(find.text('Receipts'), findsOneWidget);
+      expect(find.text('Invoice.pdf'), findsOneWidget);
+      expect(find.text('Show in folder'), findsNothing);
+    } finally {
+      _relocated = null;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
       await tester.runAsync(() => server.close(force: true));
     }
   });
@@ -1310,20 +1455,15 @@ void main() {
         await launch(tester, preferences, sessions, server);
         await tester.tap(find.byTooltip('Actions for Garden plan.pdf'));
         await tester.pumpAndSettle();
-        await access(tester, server, () => tester.tap(find.text('Move')));
-        await _capture('move-1-spaces-$name');
-        await access(tester, server, () => tester.tap(find.text('My files')));
+        await access(tester, server, () => _pickMenuAction(tester, 'Move'));
+        await tester.pumpAndSettle();
         await _capture('move-2-folders-$name');
         await access(tester, server, () => tester.tap(find.text('Documents')));
         await _capture('move-3-subfolders-$name');
         await access(
           tester,
           server,
-          () => tester.tap(
-            find.text('New').evaluate().isEmpty
-                ? find.text('New folder')
-                : find.text('New'),
-          ),
+          () => tester.tap(find.byTooltip('New folder')),
         );
         await _capture('move-4-new-folder-$name');
         // The keyboard of the dialog still up (or sliding away): the page must

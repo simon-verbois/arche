@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../cloud/opencloud.dart';
 import '../cloud/storage.dart';
+import 'nav_bar.dart';
 import 'style.dart';
 import 'toast.dart';
 
@@ -169,26 +170,11 @@ class _TextEditorState extends State<_TextEditor> {
           ),
           // Floats over the text, bottom right, like the reading tools.
           floatingActionButton: _ready
-              ? FloatingActionButton(
+              ? OverlayButton(
                   onPressed: _dirty && !_saving ? _save : null,
                   tooltip: t('Enregistrer', 'Save'),
-                  elevation: 0,
-                  focusElevation: 0,
-                  hoverElevation: 0,
-                  highlightElevation: 0,
-                  backgroundColor: _dirty ? p.accent : p.soft,
-                  foregroundColor: _dirty ? p.onAccent : p.muted,
-                  disabledElevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: _saving
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2.5),
-                        )
-                      : const Icon(LucideIcons.save),
+                  icon: LucideIcons.save,
+                  busy: _saving,
                 )
               : null,
           body: FutureBuilder(

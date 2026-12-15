@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show SemanticsRole;
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -651,23 +652,25 @@ class PageFilters extends StatelessWidget {
       final (icon, label) = options[selected];
       return ToolGroup(
         children: [
-          ArcheIconButton(
-            icon: selected == 0 ? LucideIcons.listFilter : icon,
-            tooltip: '$title · $label',
-            active: selected != 0,
-            iconSize: 16,
-            inset: 5,
-            onPressed: () async {
-              final filter = await anchoredActions(context, [
-                for (var index = 0; index < options.length; index++)
-                  SheetAction(
-                    index,
-                    index == selected ? LucideIcons.check : options[index].$1,
-                    options[index].$2,
-                  ),
-              ]);
-              if (filter != null && context.mounted) onSelect(filter);
-            },
+          Builder(
+            builder: (anchor) => ArcheIconButton(
+              icon: selected == 0 ? LucideIcons.listFilter : icon,
+              tooltip: '$title · $label',
+              active: selected != 0,
+              iconSize: 16,
+              inset: 5,
+              onPressed: () async {
+                final filter = await anchoredActions(anchor, [
+                  for (var index = 0; index < options.length; index++)
+                    SheetAction(
+                      index,
+                      index == selected ? LucideIcons.check : options[index].$1,
+                      options[index].$2,
+                    ),
+                ]);
+                if (filter != null && anchor.mounted) onSelect(filter);
+              },
+            ),
           ),
         ],
       );

@@ -34,9 +34,39 @@ part 'account_actions.dart';
 
 enum TabPage { files, spaces, shares, favorites, transfers }
 
-int _compareFileNames(CloudFile a, CloudFile b) {
-  final order = compareNatural(a.name.toLowerCase(), b.name.toLowerCase());
-  return order == 0 ? a.name.compareTo(b.name) : order;
+const _folderSlideDistance = 18.0;
+
+List<CloudFile> _orderFiles(
+  Iterable<CloudFile> values,
+  String order,
+  bool descending,
+) {
+  final minus = descending ? -1 : 1;
+  // Lowercase names and extensions are derived once per file, not once per
+  // comparison.
+  final entries = [
+    for (final file in values)
+      (
+        file: file,
+        lower: file.name.toLowerCase(),
+        extension: order == 'type' ? file.extension : '',
+      ),
+  ];
+  entries.sort((a, b) {
+    if (a.file.folder != b.file.folder) return a.file.folder ? -1 : 1;
+    final sorted = switch (order) {
+      'size' => (a.file.size ?? 0).compareTo(b.file.size ?? 0),
+      'date' => (a.file.modified?.millisecondsSinceEpoch ?? 0).compareTo(
+        b.file.modified?.millisecondsSinceEpoch ?? 0,
+      ),
+      'type' => a.extension.compareTo(b.extension),
+      _ => 0,
+    };
+    if (sorted != 0) return minus * sorted;
+    final named = compareNatural(a.lower, b.lower);
+    return minus * (named != 0 ? named : a.file.name.compareTo(b.file.name));
+  });
+  return [for (final entry in entries) entry.file];
 }
 
 class Home extends StatefulWidget {
@@ -62,7 +92,7 @@ class _HomeState extends State<Home>
   final _scroll = ScrollController();
   late final _folderMotion = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 190),
+    duration: const Duration(milliseconds: 290),
     value: 1,
   );
   double _folderSlide = 0;
@@ -640,7 +670,7 @@ class _HomeState extends State<Home>
       });
     } else if (_stack.length > 1) {
       setState(_stack.removeLast);
-      await _loadFolder(slideFrom: -12);
+      await _loadFolder(slideFrom: -_folderSlideDistance);
     } else if (_inside) {
       await _switch(_tab);
     }
@@ -648,7 +678,7 @@ class _HomeState extends State<Home>
 
   Future<void> _openFolder(Uri folder, String name) async {
     setState(() => _stack.add((folder, name)));
-    await _loadFolder(slideFrom: 12);
+    await _loadFolder(slideFrom: _folderSlideDistance);
   }
 
   Future<void> _open(CloudFile file, {List<CloudFile>? siblings}) async {
@@ -824,33 +854,11 @@ class _HomeState extends State<Home>
         : _favoriteFilter == 1
         ? store?.offline.values ?? const <CloudFile>[]
         : store?.favorites.values ?? const <CloudFile>[];
-    final order = _prefs.value('sort', 'name');
-    final minus = _prefs.enabled('descending') ? -1 : 1;
-    // Lowercase names and extensions are derived once per file, not once per
-    // comparison.
-    final entries = [
-      for (final file in visibleCloudFiles(values, _prefs.enabled('hidden')))
-        (
-          file: file,
-          lower: file.name.toLowerCase(),
-          extension: order == 'type' ? file.extension : '',
-        ),
-    ];
-    entries.sort((a, b) {
-      if (a.file.folder != b.file.folder) return a.file.folder ? -1 : 1;
-      final sorted = switch (order) {
-        'size' => (a.file.size ?? 0).compareTo(b.file.size ?? 0),
-        'date' => (a.file.modified?.millisecondsSinceEpoch ?? 0).compareTo(
-          b.file.modified?.millisecondsSinceEpoch ?? 0,
-        ),
-        'type' => a.extension.compareTo(b.extension),
-        _ => 0,
-      };
-      if (sorted != 0) return minus * sorted;
-      final named = compareNatural(a.lower, b.lower);
-      return minus * (named != 0 ? named : a.file.name.compareTo(b.file.name));
-    });
-    return [for (final entry in entries) entry.file];
+    return _orderFiles(
+      visibleCloudFiles(values, _prefs.enabled('hidden')),
+      _prefs.value('sort', 'name'),
+      _prefs.enabled('descending'),
+    );
   }
 
   Widget _avatarButton() {
@@ -1076,17 +1084,22 @@ class _HomeState extends State<Home>
       controls = Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (_selection) ...[
-            ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 16),
-              child: Text(
-                '${_selected.length}',
-                textAlign: TextAlign.right,
-                style: TextStyle(color: p.muted, fontSize: 12),
-              ),
+          SizedBox(
+            width: 30,
+            child: Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: !_selection
+                  ? null
+                  : FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '${_selected.length}',
+                        style: TextStyle(color: p.muted, fontSize: 12),
+                      ),
+                    ),
             ),
-            const SizedBox(width: 5),
-          ],
+          ),
+          const SizedBox(width: 5),
           ToolGroup(
             children: [
               ArcheIconButton(
@@ -1200,156 +1213,46 @@ class _HomeState extends State<Home>
     CloudFile file, {
     required bool grid,
     VoidCallback? open,
-    VoidCallback? menu,
     bool search = false,
   }) {
     final store = _store;
-    final p = Palette.of(context);
     final selected = _selected.contains(file.key) && !search;
+    final showCheckbox = _selection && !search;
     final image = _thumbnail(file);
-    final meta = fileMeta(context, file);
-    final content = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(
-          children: [
-            Flexible(
-              child: Text(
-                file.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            if (file.shared)
-              Padding(
-                padding: const EdgeInsets.only(left: 5),
-                child: Tooltip(
-                  message: t('Partagé', 'Shared'),
-                  child: Icon(LucideIcons.users, size: 13, color: p.accent),
-                ),
-              ),
-            if (store?.isFavorite(file) == true)
-              Padding(
-                padding: const EdgeInsets.only(left: 5),
-                child: Tooltip(
-                  message: t('Favori', 'Favorite'),
-                  child: Icon(LucideIcons.star, size: 13, color: p.accent),
-                ),
-              ),
-            if (store?.available(file) == true)
-              Padding(
-                padding: const EdgeInsets.only(left: 5),
-                child: Tooltip(
-                  message: (file.folder || store?.localCopy(file) != null)
-                      ? t('Disponible hors ligne', 'Available offline')
-                      : t('Synchronisation en attente', 'Waiting to sync'),
-                  child: Icon(
-                    LucideIcons.arrowDownToLine,
-                    size: 13,
-                    color: p.accent,
-                  ),
-                ),
-              ),
-          ],
-        ),
-        if (meta.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              meta,
-              overflow: TextOverflow.ellipsis,
-              maxLines: 1,
-              style: TextStyle(fontSize: 11.5, color: p.muted),
-            ),
-          ),
-      ],
-    );
-    final more = ArcheIconButton(
-      tooltip: t('Actions pour ${file.name}', 'Actions for ${file.name}'),
-      onPressed: menu ?? () => _fileMenu(file),
-      icon: LucideIcons.ellipsisVertical,
-      width: 44,
-      height: 44,
-      iconSize: 19,
-      radius: 9,
-    );
-    final icon = TypeIcon(file, image: image, expand: grid);
-    return _FileEntrySurface(
-      key: ValueKey(file.key),
-      child: InkWell(
-        onTap: open ?? () => _selection ? _toggleSelected(file) : _open(file),
-        // A long press starts the multiple selection with this item; the
-        // actions of a single item stay behind its "more" button.
-        onLongPress:
-            menu ??
-            () {
-              if (_selection) return _toggleSelected(file);
-              unawaited(HapticFeedback.selectionClick());
-              setState(() {
-                _selection = true;
-                _selected
-                  ..clear()
-                  ..add(file.key);
-              });
-            },
-        hoverColor: Colors.transparent,
-        child: Padding(
-          padding: grid
-              ? const EdgeInsets.all(13)
-              // The right inset is 2.25 px wider so the actions column sits
-              // 17.5 px from the edge, like the wordmark on the left.
-              : const EdgeInsets.fromLTRB(10, 11, 12.25, 11),
-          child: grid
-              ? Stack(
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        icon,
-                        const SizedBox(height: 8),
-                        Padding(
-                          padding: EdgeInsets.only(
-                            right: !_selection || search ? 35 : 0,
-                          ),
-                          child: content,
-                        ),
-                      ],
-                    ),
-                    if (_selection && !search)
-                      Positioned(
-                        top: 5,
-                        right: 5,
-                        child: SelectionCheck(selected),
-                      ),
-                    if (!_selection || search)
-                      Positioned(right: -5, bottom: -1, child: more),
-                  ],
-                )
-              : ConstrainedBox(
-                  // As tall as the actions button: the rows keep their height when the
-                  // selection starts and its checkbox replaces that button.
-                  constraints: const BoxConstraints(minHeight: 44),
-                  child: Row(
-                    children: [
-                      icon,
-                      const SizedBox(width: 12),
-                      Expanded(child: content),
-                      if (_selection && !search)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          child: SelectionCheck(selected),
-                        ),
-                      if (!_selection || search) more,
-                    ],
-                  ),
-                ),
-        ),
+    final more = Builder(
+      builder: (anchor) => ArcheIconButton(
+        tooltip: t('Actions pour ${file.name}', 'Actions for ${file.name}'),
+        onPressed: () => _fileMenu(anchor, file),
+        icon: LucideIcons.ellipsisVertical,
+        width: 44,
+        height: 44,
+        iconSize: 19,
+        radius: 9,
       ),
+    );
+    return _FileEntry(
+      file: file,
+      store: store,
+      grid: grid,
+      image: image,
+      trailing: showCheckbox
+          ? SizedBox.square(
+              dimension: 44,
+              child: Center(child: SelectionCheck(selected)),
+            )
+          : more,
+      onTap: open ?? () => _selection ? _toggleSelected(file) : _open(file),
+      // A long press starts selection. The more button opens a file's actions.
+      onLongPress: () {
+        if (_selection) return _toggleSelected(file);
+        unawaited(HapticFeedback.selectionClick());
+        setState(() {
+          _selection = true;
+          _selected
+            ..clear()
+            ..add(file.key);
+        });
+      },
     );
   }
 
@@ -1358,19 +1261,14 @@ class _HomeState extends State<Home>
     _selected.clear();
   });
 
-  void _jumpTo(TabPage tab, Space space, CloudFile file) => setState(() {
+  void _jumpTo(TabPage tab, Space space, Uri folder) => setState(() {
     _tab = tab;
     _space = tab == TabPage.spaces ? space : null;
-    final tail = file.uri.pathSegments
-        .where((part) => part.isNotEmpty)
-        .skip(space.root.pathSegments.where((part) => part.isNotEmpty).length)
-        .toList();
+    final trail = _folderTrail(space, folder);
+    if (tab != TabPage.spaces) trail[0] = (space.root, '');
     _stack
       ..clear()
-      ..add((space.root, tab == TabPage.spaces ? space.name : ""));
-    for (var index = 0; index < tail.length; index++) {
-      _stack.add((childUri(space.root, tail.take(index + 1)), tail[index]));
-    }
+      ..addAll(trail);
   });
 
   void _toggleSelected(CloudFile file) => setState(() {
@@ -1394,9 +1292,9 @@ class _HomeState extends State<Home>
     final waitingForListing = _loading && _listing == null;
     final p = Palette.of(context);
     final readme = _readmeOf(files);
-    final hasHeader = readme != null && !_selection && _store != null;
+    final hasHeader = readme != null && _store != null;
     return [
-      if (readme != null && !_selection && _store != null)
+      if (readme != null && hasHeader)
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.only(bottom: 17),
@@ -1406,6 +1304,7 @@ class _HomeState extends State<Home>
               storage: _store!,
               openLink: (file) => _open(file),
               externalImages: _prefs.enabled('externalImages'),
+              interactive: !_selection,
             ),
           ),
         ),
@@ -1441,7 +1340,7 @@ class _HomeState extends State<Home>
           itemCount: files.length,
           itemBuilder: (context, index) {
             // The fixed divider under the toolbar already acts as the top
-            // border, unless something (README, bulk actions) sits above.
+            // border, unless a README sits above.
             final first = index == 0 && hasHeader;
             final side = BorderSide(color: p.line);
             return Container(
@@ -1903,7 +1802,7 @@ class _HomeState extends State<Home>
       builder: (context, child) {
         final remaining = MediaQuery.disableAnimationsOf(context)
             ? 0.0
-            : 1 - Curves.easeOutCubic.transform(_folderMotion.value);
+            : 1 - Curves.easeOut.transform(_folderMotion.value);
         final direction = Directionality.of(context) == TextDirection.ltr
             ? 1
             : -1;
@@ -1946,23 +1845,10 @@ class _HomeState extends State<Home>
         if (_canAdd) ...[
           const SizedBox(width: 12),
           Builder(
-            builder: (anchor) => Tooltip(
-              message: t('Ajouter', 'Add'),
-              child: GlassSurface(
-                color: p.accent,
-                gradient: p.brandGradient,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(kBarControlSize / 3),
-                ),
-                child: InkWell(
-                  onTap: () => _add(anchor),
-                  child: SizedBox(
-                    width: kBarControlSize,
-                    height: kBarControlSize,
-                    child: Icon(LucideIcons.plus, size: 23, color: p.onBrand),
-                  ),
-                ),
-              ),
+            builder: (anchor) => OverlayButton(
+              tooltip: t('Ajouter', 'Add'),
+              icon: LucideIcons.plus,
+              onPressed: () => _add(anchor),
             ),
           ),
         ],
@@ -2000,27 +1886,10 @@ class _HomeState extends State<Home>
 
   Widget? _cleanupButton({bool inline = false}) {
     if (_store?.transfers.any((item) => item.finished) != true) return null;
-    final button = Tooltip(
-      message: t('Effacer les tâches terminées', 'Clear completed tasks'),
-      child: GlassSurface(
-        color: Palette.of(context).accent,
-        gradient: Palette.of(context).brandGradient,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(kBarControlSize / 3),
-        ),
-        child: InkWell(
-          onTap: () => _guard(() => _store!.clearCompleted()),
-          child: SizedBox(
-            width: kBarControlSize,
-            height: kBarControlSize,
-            child: Icon(
-              LucideIcons.trash2,
-              size: 23,
-              color: Palette.of(context).onBrand,
-            ),
-          ),
-        ),
-      ),
+    final button = OverlayButton(
+      tooltip: t('Effacer les tâches terminées', 'Clear completed tasks'),
+      icon: LucideIcons.trash2,
+      onPressed: () => _guard(() => _store!.clearCompleted()),
     );
     if (inline) return button;
     return Padding(
@@ -2047,13 +1916,9 @@ class _HomeState extends State<Home>
         ? _filteredTransfers
         : const <TransferBatch>[];
     final floatingAction = _inlineActions ? _bulkButton() : _fab();
-    final floatingActionClearance = floatingAction == null
+    final floatingActionClearance = _inlineActions || floatingAction == null
         ? 0.0
-        : kFloatingActionButtonMargin +
-              kBarControlSize +
-              (!_inlineActions && _selection && _selected.isNotEmpty
-                  ? 12 + kBarControlSize
-                  : 0);
+        : kFloatingActionButtonMargin + kBarControlSize;
     return PopScope(
       canPop: !_selection && !_inside,
       onPopInvokedWithResult: (didPop, _) {
@@ -2105,7 +1970,6 @@ class _HomeState extends State<Home>
                 // With a README on top, the line only fades in once the page
                 // is scrolled, so it doesn't cut the README off at rest.
                 if (_folder != null &&
-                    !_selection &&
                     _store != null &&
                     _readmeOf(_visibleFiles()) != null)
                   AnimatedBuilder(
@@ -2157,6 +2021,143 @@ class _FolderScrollPhysics extends AlwaysScrollableScrollPhysics {
       );
     }
     return super.applyBoundaryConditions(position, value);
+  }
+}
+
+class _FileEntry extends StatelessWidget {
+  const _FileEntry({
+    super.key,
+    required this.file,
+    required this.onTap,
+    this.store,
+    this.grid = false,
+    this.image,
+    this.trailing,
+    this.onLongPress,
+  });
+
+  final CloudFile file;
+  final AccountStorage? store;
+  final bool grid;
+  final Widget? image, trailing;
+  final VoidCallback? onTap, onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    String t(String fr, String en) => tr(context, fr, en);
+    final meta = fileMeta(context, file);
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Flexible(
+              child: Text(
+                file.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            if (file.shared)
+              Padding(
+                padding: const EdgeInsets.only(left: 5),
+                child: Tooltip(
+                  message: t('Partagé', 'Shared'),
+                  child: Icon(LucideIcons.users, size: 13, color: p.accent),
+                ),
+              ),
+            if (store?.isFavorite(file) == true)
+              Padding(
+                padding: const EdgeInsets.only(left: 5),
+                child: Tooltip(
+                  message: t('Favori', 'Favorite'),
+                  child: Icon(LucideIcons.star, size: 13, color: p.accent),
+                ),
+              ),
+            if (store?.available(file) == true)
+              Padding(
+                padding: const EdgeInsets.only(left: 5),
+                child: Tooltip(
+                  message: (file.folder || store?.localCopy(file) != null)
+                      ? t('Disponible hors ligne', 'Available offline')
+                      : t('Synchronisation en attente', 'Waiting to sync'),
+                  child: Icon(
+                    LucideIcons.arrowDownToLine,
+                    size: 13,
+                    color: p.accent,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        if (meta.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              meta,
+              overflow: TextOverflow.ellipsis,
+              maxLines: 1,
+              style: TextStyle(fontSize: 11.5, color: p.muted),
+            ),
+          ),
+      ],
+    );
+    final icon = TypeIcon(file, image: image, expand: grid);
+    return _FileEntrySurface(
+      key: ValueKey(file.key),
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        hoverColor: Colors.transparent,
+        child: Padding(
+          padding: grid
+              ? const EdgeInsets.all(13)
+              // The right inset is 2.25 px wider so the actions column sits
+              // 17.5 px from the edge, like the wordmark on the left.
+              : const EdgeInsets.fromLTRB(10, 11, 12.25, 11),
+          child: grid
+              ? Stack(
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        icon,
+                        const SizedBox(height: 8),
+                        Padding(
+                          padding: const EdgeInsets.only(right: 35),
+                          child: content,
+                        ),
+                      ],
+                    ),
+                    Positioned(
+                      right: -5,
+                      bottom: -1,
+                      child: trailing ?? const SizedBox.shrink(),
+                    ),
+                  ],
+                )
+              : ConstrainedBox(
+                  // As tall as the actions button: the rows keep their height when the
+                  // selection starts and its checkbox replaces that button.
+                  constraints: const BoxConstraints(minHeight: 44),
+                  child: Row(
+                    children: [
+                      icon,
+                      const SizedBox(width: 12),
+                      Expanded(child: content),
+                      ?trailing,
+                    ],
+                  ),
+                ),
+        ),
+      ),
+    );
   }
 }
 

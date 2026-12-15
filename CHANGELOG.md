@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [2026.51.2] - 2026-12-15
+
+### Changed
+
+- Move, copy and extract open the destination picker in the source folder. The picker uses the usual file rows, keeps files visible for context and puts the destination action at the bottom.
+- Files shared from Android use the same picker, starting in My files. After a move or copy, the confirmation can open the destination folder.
+- Action menus unfold from their buttons as one panel. The button stays in place as a close icon, and tapping outside still dismisses the menu. Floating action buttons share the Add button’s gradient.
+- Folder transitions take a little longer, starting as soon as the new listing is ready.
+
+### Fixed
+
+- Entering or leaving multiple selection keeps the list or grid in place, including in folders with a README.
+
 ## [2026.51.1] - 2026-12-15
 
 ### Changed

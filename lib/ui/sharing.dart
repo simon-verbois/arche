@@ -106,8 +106,13 @@ class _SharesPanelState extends State<SharesPanel> {
     );
   }
 
-  Future<void> _openShare(Json item, CloudFile file, bool received) async {
-    final action = await actionSheet(context, file.name, [
+  Future<void> _openShare(
+    BuildContext anchor,
+    Json item,
+    CloudFile file,
+    bool received,
+  ) async {
+    final action = await anchoredActions(anchor, [
       SheetAction(
         'open',
         LucideIcons.externalLink,
@@ -127,7 +132,7 @@ class _SharesPanelState extends State<SharesPanel> {
           LucideIcons.link,
           permissionName(context, permission),
         ),
-    ]);
+    ], besideRow: true);
     if (!mounted || action == null) return;
     try {
       if (action == 'access') {
@@ -188,30 +193,32 @@ class _SharesPanelState extends State<SharesPanel> {
             bottom: border,
           ),
         ),
-        child: ListTile(
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 10,
-            vertical: 3,
+        child: Builder(
+          builder: (anchor) => ListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 10,
+              vertical: 3,
+            ),
+            leading: TypeIcon(file),
+            title: Text(
+              file.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            subtitle: Text(
+              _detail(item, received),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: p.muted, fontSize: 11.5),
+            ),
+            trailing: Icon(
+              LucideIcons.ellipsisVertical,
+              size: 21,
+              color: p.muted,
+            ),
+            onTap: () => _openShare(anchor, item, file, received),
           ),
-          leading: TypeIcon(file),
-          title: Text(
-            file.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-          ),
-          subtitle: Text(
-            _detail(item, received),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: p.muted, fontSize: 11.5),
-          ),
-          trailing: Icon(
-            LucideIcons.ellipsisVertical,
-            size: 21,
-            color: p.muted,
-          ),
-          onTap: () => _openShare(item, file, received),
         ),
       ),
     );

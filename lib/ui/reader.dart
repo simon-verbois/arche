@@ -630,7 +630,7 @@ class _ReaderPageState extends State<ReaderPage> {
                         ModalRoute.of(anchor)?.isCurrent != true) {
                       return;
                     }
-                    final action = await anchoredActions(anchor, entries);
+                    final action = await floatingActions(anchor, entries);
                     if (mounted && action != null) await action();
                   },
                 ),

@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'style.dart';
 
@@ -8,42 +9,65 @@ import 'style.dart';
 /// next to it, so everything in the bar lines up.
 const double kBarControlSize = 48;
 
-/// The app's standard overlay button: a frosted rounded square floating over the
-/// content (selection actions in the file list, actions of a reader…).
+/// The rounded, gradient button for a floating action or menu.
 class OverlayButton extends StatelessWidget {
   const OverlayButton({
     super.key,
     required this.tooltip,
     required this.icon,
     required this.onPressed,
+    this.busy = false,
   });
   final String tooltip;
   final IconData icon;
   final VoidCallback? onPressed;
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
+    final enabled = onPressed != null && !busy;
     return Tooltip(
       message: tooltip,
       child: GlassSurface(
-        color: p.bg,
+        color: enabled ? p.accent : p.soft,
+        gradient: enabled ? p.brandGradient : null,
+        opacity: 1,
         shape: RoundedRectangleBorder(
-          side: BorderSide(color: p.line),
           borderRadius: BorderRadius.circular(kBarControlSize / 3),
         ),
         child: InkWell(
-          onTap: onPressed,
+          onTap: enabled ? onPressed : null,
           child: SizedBox(
             width: kBarControlSize,
             height: kBarControlSize,
-            child: Icon(icon, size: 23, color: p.accent),
+            child: busy
+                ? const Center(
+                    child: SizedBox.square(
+                      dimension: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2.5),
+                    ),
+                  )
+                : Icon(icon, size: 23, color: enabled ? p.onBrand : p.muted),
           ),
         ),
       ),
     );
   }
 }
+
+Future<T?> floatingActions<T>(
+  BuildContext anchor,
+  List<SheetAction<T>> actions,
+) => anchoredActions(
+  anchor,
+  actions,
+  closeButton: (context, close) => OverlayButton(
+    tooltip: MaterialLocalizations.of(context).closeButtonLabel,
+    icon: LucideIcons.x,
+    onPressed: close,
+  ),
+);
 
 /// Frosted surface used by the bar and its buttons: a translucent fill over a
 /// light blur of the content scrolling underneath. The child may use ink
@@ -84,7 +108,7 @@ class GlassSurface extends StatelessWidget {
       shadowColor: shadowColor,
       shape: shape,
       clipBehavior: Clip.antiAlias,
-      child: gradient == null
+      child: gradient == null && opacity < 1
           ? BackdropFilter(
               filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
               child: surface,

@@ -170,16 +170,27 @@ class _VideoReaderState extends State<_VideoReader> {
                     Text(
                       '${_duration(value.position)} / ${_duration(value.duration)}',
                     ),
-                    PopupMenuButton<double>(
-                      tooltip: tr(context, 'Vitesse', 'Speed'),
-                      onSelected: controller.setPlaybackSpeed,
-                      itemBuilder: (context) => [
-                        for (final speed in [.5, 1.0, 1.25, 1.5, 2.0])
-                          PopupMenuItem(value: speed, child: Text('$speed×')),
-                      ],
-                      child: const Padding(
-                        padding: EdgeInsets.all(12),
-                        child: Icon(LucideIcons.gauge),
+                    Builder(
+                      builder: (anchor) => ArcheIconButton(
+                        tooltip: tr(context, 'Vitesse', 'Speed'),
+                        icon: LucideIcons.gauge,
+                        width: 48,
+                        height: 48,
+                        onPressed: () async {
+                          final speed = await anchoredActions<double>(anchor, [
+                            for (final speed in [.5, 1.0, 1.25, 1.5, 2.0])
+                              SheetAction(
+                                speed,
+                                speed == value.playbackSpeed
+                                    ? LucideIcons.check
+                                    : LucideIcons.gauge,
+                                '$speed×',
+                              ),
+                          ]);
+                          if (speed != null && anchor.mounted) {
+                            await controller.setPlaybackSpeed(speed);
+                          }
+                        },
                       ),
                     ),
                     IconButton(
