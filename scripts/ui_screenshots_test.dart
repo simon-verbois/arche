@@ -30,6 +30,7 @@ import 'package:arche/ui/text_editor.dart';
 import 'package:arche/ui/toast.dart';
 import 'package:arche/ui/updates.dart';
 import 'package:pdfrx/pdfrx.dart';
+import 'package:pdfrx/src/widgets/interactive_viewer.dart' as pdfrx_viewer;
 import 'package:shared_preferences/shared_preferences.dart';
 
 final _server = Uri.https('example.org');
@@ -1524,6 +1525,66 @@ void main() {
     ('Sunset.png', 'photo'),
     ('Office preview.docx', 'office'),
   ]) {
+    testWidgets('double tap zooms the $name reader in and out', (tester) async {
+      _names = [..._defaultNames, (document, false)];
+      final (preferences, sessions, server) = await setup(
+        tester,
+        const Size(377, 769),
+      );
+      try {
+        await launch(tester, preferences, sessions, server);
+        final reader = find.byKey(const Key('readingDocument'));
+        await access(tester, server, () async {
+          await tester.tap(find.text(document));
+          await _waitFor(tester, reader);
+          await _pumpReal(tester, 400);
+        });
+        final viewer = find.byType(pdfrx_viewer.InteractiveViewer);
+        double scale() => tester
+            .widget<pdfrx_viewer.InteractiveViewer>(viewer)
+            .transformationController!
+            .value
+            .getMaxScaleOnAxis();
+        await _capture('doubletap-$name-fit');
+        // A single tap hides the bar at once, with no wait for a double tap.
+        expect(find.byType(AppBar), findsOneWidget);
+        await tester.tapAt(const Offset(250, 350));
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.byType(AppBar), findsNothing);
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tapAt(const Offset(250, 350));
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.byType(AppBar), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 500));
+        Future<void> doubleTap(Offset at) async {
+          await tester.tapAt(at);
+          await tester.pump(const Duration(milliseconds: 80));
+          await tester.tapAt(at);
+          // The animation starts on a frame of its own, then runs.
+          await tester.pump(const Duration(milliseconds: 16));
+          await tester.pump(const Duration(milliseconds: 500));
+        }
+
+        await doubleTap(const Offset(250, 350));
+        expect(scale(), closeTo(2.5, 0.01));
+        await _capture('doubletap-$name-in');
+        await doubleTap(const Offset(250, 350));
+        expect(scale(), closeTo(1, 0.01));
+        await _capture('doubletap-$name-out');
+      } finally {
+        _names = _defaultNames;
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() => server.close(force: true));
+      }
+    });
+  }
+
+  for (final (document, name) in [
+    ('Sunset.png', 'photo'),
+    ('Office preview.docx', 'office'),
+  ]) {
     testWidgets('pinch in the $name reader', (tester) async {
       _names = [..._defaultNames, (document, false)];
       final (preferences, sessions, server) = await setup(
@@ -1684,6 +1745,22 @@ void main() {
           await step(() => _pumpReal(tester, 800));
           expect(controller.currentZoom, closeTo(initialZoom, 0.01));
           await _capture('readers-pdf-4-zoomed-out');
+          // A double tap zooms in on the finger, the next one fits the page.
+          Future<void> doubleTap(Offset at) async {
+            await tester.tapAt(at);
+            await tester.pump(const Duration(milliseconds: 80));
+            await tester.tapAt(at);
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+
+          await doubleTap(const Offset(95, 280));
+          await step(() => _pumpReal(tester, 600));
+          expect(controller.currentZoom, closeTo(initialZoom * 2.5, 0.05));
+          await _capture('readers-pdf-5-double-tap-in');
+          await doubleTap(const Offset(95, 280));
+          await step(() => _pumpReal(tester, 600));
+          expect(controller.currentZoom, closeTo(initialZoom, 0.01));
+          await _capture('readers-pdf-6-double-tap-out');
         }
         await step(() => tester.tapAt(const Offset(188, 400)));
         await step(() => _pumpReal(tester, 400));

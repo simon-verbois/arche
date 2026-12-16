@@ -1,9 +1,23 @@
 part of '../reader.dart';
 
+/// How far a double tap zooms in.
+const _doubleTapZoomScale = 2.5;
+
 class _OfficePreview extends StatefulWidget {
-  const _OfficePreview({required this.storage, required this.file});
+  const _OfficePreview({
+    required this.storage,
+    required this.file,
+    required this.zoom,
+    required this.onTap,
+    required this.onDoubleTap,
+  });
   final AccountStorage storage;
   final CloudFile file;
+  final TransformationController zoom;
+
+  /// Taps on the picture itself (not on the "Open with" button).
+  final VoidCallback onTap;
+  final ValueChanged<Offset> onDoubleTap;
   @override
   State<_OfficePreview> createState() => _OfficePreviewState();
 }
@@ -57,16 +71,21 @@ class _OfficePreviewState extends State<_OfficePreview> {
       if (!snapshot.hasData) {
         return const Center(child: CircularProgressIndicator());
       }
-      return pdfrx.InteractiveViewer(
-        minScale: 1,
-        scaleInertiaMaxExcursion: _scaleInertiaMaxExcursion,
-        child: SizedBox.expand(
-          child: Image.memory(
-            snapshot.data!,
-            fit: BoxFit.contain,
-            errorBuilder: (_, _, _) => EmptyNotice(
-              tr(context, 'Aperçu indisponible', 'Preview unavailable'),
-              action: _openButton(context),
+      return InstantTap(
+        onTap: widget.onTap,
+        onDoubleTap: widget.onDoubleTap,
+        child: pdfrx.InteractiveViewer(
+          transformationController: widget.zoom,
+          minScale: 1,
+          scaleInertiaMaxExcursion: _scaleInertiaMaxExcursion,
+          child: SizedBox.expand(
+            child: Image.memory(
+              snapshot.data!,
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) => EmptyNotice(
+                tr(context, 'Aperçu indisponible', 'Preview unavailable'),
+                action: _openButton(context),
+              ),
             ),
           ),
         ),
@@ -82,16 +101,11 @@ class _PdfReader extends StatefulWidget {
     required this.preferences,
     required this.positionKey,
     required this.remember,
-    required this.onTap,
   });
   final File file;
   final Preferences preferences;
   final String positionKey;
   final bool remember;
-
-  /// A tap on the document (not on a link or a selection): shows or hides the
-  /// bar.
-  final VoidCallback onTap;
   @override
   State<_PdfReader> createState() => _PdfReaderState();
 }
@@ -105,6 +119,9 @@ class _PdfReaderState extends State<_PdfReader> {
   int _total = 0;
   bool _searching = false;
   Timer? _saveTimer;
+
+  /// The zoom the document opened at (the page fitted to the screen).
+  double? _baseZoom;
 
   // Built once: a new params object on every rebuild makes the viewer compare
   // and re-apply them while the user is scrolling.
@@ -122,15 +139,24 @@ class _PdfReaderState extends State<_PdfReader> {
     getPageRenderingScale: _renderingScale,
     normalizeMatrix: _normalize,
     onGeneralTap: (context, controller, details) {
-      // The viewer's own gestures win over a detector placed around it.
-      if (details.type == PdfViewerGeneralTapType.tap &&
-          details.tapOn == PdfViewerPart.background) {
-        widget.onTap();
+      if (details.type == PdfViewerGeneralTapType.doubleTap) {
+        // Zoom in where the finger is; a second double tap fits the page again.
+        final base = _baseZoom ?? controller.currentZoom;
+        final zoomed = controller.currentZoom > base * 1.1;
+        unawaited(
+          controller.zoomOnLocalPosition(
+            localPosition: details.localPosition,
+            newZoom: zoomed
+                ? base
+                : math.min(base * _doubleTapZoomScale, controller.maxScale),
+          ),
+        );
         return true;
       }
       return false;
     },
     onViewerReady: (document, controller) {
+      _baseZoom = controller.currentZoom;
       if (mounted) setState(() => _total = document.pages.length);
     },
     onPageChanged: (page) {
@@ -278,5 +304,95 @@ class _PdfReaderState extends State<_PdfReader> {
         ),
       ),
     ],
+  );
+}
+
+/// Tells a tap from a double tap without making the first one wait, unlike
+/// Flutter's double-tap detector: [onTap] fires on the finger lifting, and a
+/// second tap close to it in time and place calls [onDoubleTap] instead of
+/// [onTap] again. It only watches the pointers, so the child keeps all its own
+/// gestures (pan, pinch, buttons…).
+class InstantTap extends StatefulWidget {
+  const InstantTap({
+    super.key,
+    required this.onTap,
+    required this.child,
+    this.onDoubleTap,
+  });
+  final VoidCallback onTap;
+  final ValueChanged<Offset>? onDoubleTap;
+  final Widget child;
+
+  @override
+  State<InstantTap> createState() => _InstantTapState();
+}
+
+class _InstantTapState extends State<InstantTap> {
+  final _pointers = <int>{};
+  Offset? _down;
+  bool _candidate = false;
+  Offset? _lastTap;
+  // A finger held down is a long press, not a tap; a tap is forgotten once a
+  // second one can no longer count as its double.
+  Timer? _holdTimer, _doubleTimer;
+
+  void _pointerDown(PointerDownEvent event) {
+    _pointers.add(event.pointer);
+    _candidate = _pointers.length == 1;
+    _down = event.position;
+    _holdTimer?.cancel();
+    _holdTimer = Timer(const Duration(milliseconds: 350), () {
+      _candidate = false;
+    });
+  }
+
+  void _pointerMove(PointerMoveEvent event) {
+    if (_candidate && (event.position - _down!).distance > kTouchSlop) {
+      _candidate = false;
+    }
+  }
+
+  void _pointerUp(PointerUpEvent event) {
+    _pointers.remove(event.pointer);
+    _holdTimer?.cancel();
+    final tap = _candidate;
+    _candidate = false;
+    if (!tap || _pointers.isNotEmpty) return;
+    final previous = _lastTap;
+    final isDouble =
+        widget.onDoubleTap != null &&
+        previous != null &&
+        (event.position - previous).distance < 100;
+    _doubleTimer?.cancel();
+    if (isDouble) {
+      _lastTap = null;
+      widget.onDoubleTap!(event.localPosition);
+    } else {
+      _lastTap = event.position;
+      _doubleTimer = Timer(const Duration(milliseconds: 300), () {
+        _lastTap = null;
+      });
+      widget.onTap();
+    }
+  }
+
+  @override
+  void dispose() {
+    _holdTimer?.cancel();
+    _doubleTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.translucent,
+    onPointerDown: _pointerDown,
+    onPointerMove: _pointerMove,
+    onPointerUp: _pointerUp,
+    onPointerCancel: (event) {
+      _pointers.remove(event.pointer);
+      _candidate = false;
+    },
+    child: widget.child,
   );
 }

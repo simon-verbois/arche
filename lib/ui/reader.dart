@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:archive/archive_io.dart';
 import 'package:exif/exif.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -61,7 +62,8 @@ class ReaderPage extends StatefulWidget {
   State<ReaderPage> createState() => _ReaderPageState();
 }
 
-class _ReaderPageState extends State<ReaderPage> {
+class _ReaderPageState extends State<ReaderPage>
+    with SingleTickerProviderStateMixin {
   late CloudFile _file = widget.file;
   late Future<File> _document = _readerFile();
   Future<File> _readerFile() {
@@ -84,6 +86,12 @@ class _ReaderPageState extends State<ReaderPage> {
   int _photoDirection = 1;
   bool _preloadingPhotos = false;
   final _zoom = TransformationController();
+  late final _zoomAnimation = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  );
+  Offset _doubleTapAt = Offset.zero;
+  VoidCallback? _zoomStep;
   final _pdfKey = GlobalKey<_PdfReaderState>();
   final _textKey = GlobalKey<_TextReaderState>();
   final _readerPointers = <int>{};
@@ -125,6 +133,40 @@ class _ReaderPageState extends State<ReaderPage> {
         top: _readerToolbarHeight,
         bottom: kBarControlSize + 32,
       );
+
+  /// A double tap on a picture zooms in where the finger is; the next one
+  /// brings it back to the whole picture.
+  void _doubleTapZoom(Offset at) {
+    _doubleTapAt = at;
+    final zoomed = _zoom.value.getMaxScaleOnAxis() > 1.02;
+    final end = Matrix4.identity();
+    if (!zoomed) {
+      const scale = _doubleTapZoomScale;
+      end
+        ..translateByDouble(
+          -_doubleTapAt.dx * (scale - 1),
+          -_doubleTapAt.dy * (scale - 1),
+          0,
+          1,
+        )
+        ..scaleByDouble(scale, scale, 1, 1);
+    }
+    final tween = Matrix4Tween(begin: _zoom.value.clone(), end: end);
+    final curve = CurvedAnimation(
+      parent: _zoomAnimation,
+      curve: Curves.easeOutCubic,
+    );
+    final previous = _zoomStep;
+    if (previous != null) _zoomAnimation.removeListener(previous);
+    void step() => _zoom.value = tween.evaluate(curve);
+    _zoomStep = step;
+    _zoomAnimation.addListener(step);
+    unawaited(
+      _zoomAnimation.forward(from: 0).whenComplete(() {
+        if (_zoomStep == step) _zoom.value = end;
+      }),
+    );
+  }
 
   void _showChrome(bool visible) {
     _chrome.value = visible;
@@ -222,6 +264,7 @@ class _ReaderPageState extends State<ReaderPage> {
   void dispose() {
     if (!_chrome.value) unawaited(Phone.readerFullscreen(false));
     _chrome.dispose();
+    _zoomAnimation.dispose();
     _zoom.dispose();
     super.dispose();
   }
@@ -428,7 +471,6 @@ class _ReaderPageState extends State<ReaderPage> {
         preferences: widget.preferences,
         positionKey: _positionKey,
         remember: _remember,
-        onTap: _toggleChrome,
       ),
       'markdown' || 'text' => _TextReader(
         key: _textKey,
@@ -515,10 +557,15 @@ class _ReaderPageState extends State<ReaderPage> {
 
   Widget _documentContent() {
     if (!_isImage && _isOffice && _file.preview) {
-      return GestureDetector(
+      return KeyedSubtree(
         key: const Key('readingDocument'),
-        onTap: _toggleChrome,
-        child: _OfficePreview(storage: widget.storage, file: _file),
+        child: _OfficePreview(
+          storage: widget.storage,
+          file: _file,
+          zoom: _zoom,
+          onTap: _toggleChrome,
+          onDoubleTap: _doubleTapZoom,
+        ),
       );
     }
     return FutureBuilder(
@@ -536,10 +583,14 @@ class _ReaderPageState extends State<ReaderPage> {
             ),
           );
         }
+        // Pictures and PDFs react to the very first tap (no wait for a double
+        // tap that may follow); text keeps the usual detector so that selecting
+        // a word still works.
+        final instant = _isImage || categoryFor(_file.extension) == 'pdf';
         return GestureDetector(
           key: const Key('readingDocument'),
           behavior: HitTestBehavior.deferToChild,
-          onTap: _toggleChrome,
+          onTap: instant ? null : _toggleChrome,
           child: Listener(
             onPointerDown: (event) {
               _multiTouch = _readerPointers.isNotEmpty;
@@ -568,7 +619,14 @@ class _ReaderPageState extends State<ReaderPage> {
                 _navigatePhoto(delta.dx < 0 ? 1 : -1);
               }
             },
-            child: _body(snapshot.data!),
+            child: instant
+                ? InstantTap(
+                    onTap: _toggleChrome,
+                    // A PDF zooms by itself; the double tap only must not hide the bar again.
+                    onDoubleTap: _isImage ? _doubleTapZoom : (_) {},
+                    child: _body(snapshot.data!),
+                  )
+                : _body(snapshot.data!),
           ),
         );
       },

@@ -303,10 +303,14 @@ void main() {
       expect(find.byType(AppBar), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('readingDocument')));
+      // A single tap waits to be sure it is not a double tap.
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       expect(find.byType(AppBar), findsNothing);
       expect(find.byTooltip('Quitter le plein écran'), findsNothing);
       await tester.tap(find.byKey(const Key('readingDocument')));
+      // A single tap waits to be sure it is not a double tap.
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       expect(find.byType(AppBar), findsOneWidget);
       tester.view.physicalSize = const Size(390, 320);
@@ -420,5 +424,7 @@ void main() {
       hasLength(1),
     );
     expect(tester.takeException(), isNull);
+    // The double-tap detector of the reader lets its timer run out.
+    await tester.pump(const Duration(milliseconds: 350));
   });
 }

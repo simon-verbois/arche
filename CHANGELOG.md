@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [2026.51.7] - 2026-12-16
+
+### Added
+
+- A double tap in the PDF, picture and Office preview readers zooms in on the tapped point (×2.5); a second double tap fits the page or picture again. A single tap on a picture, a PDF or an Office preview shows or hides the bar at once, without waiting to see whether a double tap follows.
+
 ## [2026.51.6] - 2026-12-16
 
 ### Added
