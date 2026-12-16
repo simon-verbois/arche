@@ -41,9 +41,14 @@ private fun notificationBuilder(context: Context, channel: String): Notification
     }
 }
 
-private fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
-    context, 0,
-    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+internal const val EXTRA_OPEN_UPDATE = "eu.arche.arche.OPEN_UPDATE"
+
+/** Opens Arche; with [update] it also asks for the update screen, so one tap installs the downloaded release. */
+private fun openApp(context: Context, update: Boolean = false): PendingIntent = PendingIntent.getActivity(
+    context, if (update) 1 else 0,
+    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).apply {
+        if (update) putExtra(EXTRA_OPEN_UPDATE, true)
+    },
     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 )
 
@@ -91,7 +96,7 @@ internal fun notifyDownload(context: Context, id: Int, name: String, status: Str
         .setSmallIcon(transferIcon(!terminal, terminal && progress == 100))
         .setContentTitle(name)
         .setContentText(status)
-        .setContentIntent(openApp(context))
+        .setContentIntent(openApp(context, channel == UPDATES_CHANNEL))
         .setOnlyAlertOnce(true)
         .setLocalOnly(true)
         .setVisibility(Notification.VISIBILITY_SECRET)

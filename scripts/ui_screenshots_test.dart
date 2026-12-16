@@ -1187,9 +1187,19 @@ void main() {
           await tester.tap(find.text('Download and install'));
           await tester.pump(const Duration(milliseconds: 100));
           await _capture('update-3-downloading-$name');
+          // Closing the window leaves the download running.
+          await tester.tap(find.byTooltip('Close'));
+          await tester.pumpAndSettle();
+          expect(updates.stage, UpdateStage.downloading);
+          await _capture('update-3b-closed-$name');
+          await showUpdateDialog(
+            tester.element(find.byType(Scaffold).first),
+            updates,
+          ).timeout(Duration.zero, onTimeout: () {});
+          await tester.pumpAndSettle();
           await tester.tap(find.text('Cancel'));
           await tester.pumpAndSettle();
-          // Close the screen, then open Settings from the accounts drawer.
+          // Close the window, then open Settings from the accounts drawer.
           await tester.tap(find.byTooltip('Close'));
           await tester.pumpAndSettle();
           await tester.tap(find.byTooltip('Accounts'));

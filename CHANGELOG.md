@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [2026.51.5] - 2026-12-16
+
+### Changed
+
+- The update screen is now a window that can be closed. Closing it leaves the download running in the background, kept alive by a foreground service.
+- The update notification is shown even when the Notifications setting is off. Once the download is complete, tapping it opens the installer directly.
+- A downloaded update offers "Install" instead of downloading it again.
+
+### Fixed
+
+- Hiding the keyboard with the system back gesture no longer closes the search panel; a second back closes it.
+
 ## [2026.51.4] - 2026-12-16
 
 ### Changed

@@ -135,6 +135,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (Platform.isAndroid) {
       Phone.channel.setMethodCallHandler((call) async {
         if (call.method == 'shareReady') await _checkIncoming();
+        if (call.method == 'updateTapped') await _openUpdateFromNotice();
       });
     }
     final activation = _activate();
@@ -144,7 +145,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       unawaited(_restoreOtherStores());
       if (Platform.isAndroid) await _guard(_recoverPhotos);
       await _checkIncoming();
-      await _checkUpdate();
+      final tapped =
+          Platform.isAndroid &&
+          await Phone.channel
+                  .invokeMethod<bool>('takeUpdateTap')
+                  .catchError((Object _) => false) ==
+              true;
+      if (tapped) {
+        await _openUpdateFromNotice();
+      } else {
+        await _checkUpdate();
+      }
     });
   }
 
@@ -156,10 +167,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   /// "Updates"), so it can be followed, and found again, with Arche in the
   /// background. Progress moves in steps of 5 % to spare the notification.
   void _updateNotice() {
-    if (!Platform.isAndroid || !_prefs.enabled('notifications')) return;
+    if (!Platform.isAndroid) return;
     final stage = _updates.stage;
     final before = _updateStage;
     _updateStage = stage;
+    _syncService();
     final release = _updates.release;
     if (release == null) return;
     final name = 'Arche ${release.version}';
@@ -198,8 +210,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         } else {
           post(
             t(
-              'Mise à jour téléchargée, ouvrez Arche pour l’installer',
-              'Update downloaded, open Arche to install it',
+              'Mise à jour téléchargée, touchez pour l’installer',
+              'Update downloaded, tap to install it',
             ),
             progress: 100,
             terminal: true,
@@ -213,6 +225,20 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         );
       }
     }
+  }
+
+  /// The "downloaded" notification was tapped: show the update window and start
+  /// the installer right away. After a restart nothing is in memory, so the
+  /// release is looked up again; its file is still there and is only checked.
+  Future<void> _openUpdateFromNotice() async {
+    if (!mounted) return;
+    if (_updates.release == null) await _updates.check(quiet: true);
+    if (!mounted || _updates.release == null) return;
+    final shown = showUpdateDialog(context, _updates);
+    if (_updates.stage != UpdateStage.downloading) {
+      unawaited(_updates.install());
+    }
+    await shown;
   }
 
   /// At launch: look for a newer release, and offer it the first time only.
@@ -357,28 +383,40 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         });
       }
     }
-    if (Platform.isAndroid) {
-      final active = _stores.values.any(
-        (store) => store.transfers.any(
-          (item) => item.status == TransferStatus.running,
-        ),
-      );
-      if (_transferService != active) {
-        _transferService = active;
-        unawaited(
-          Phone.channel
-              .invokeMethod<void>('transferService', {
-                'label': active
-                    ? t('Tâches en cours', 'Tasks in progress')
-                    : null,
-              })
-              .catchError((Object _) {
-                _transferService = false;
-              }),
-        );
-      }
-    }
+    _syncService();
     setState(() {});
+  }
+
+  /// Keeps the process alive (a foreground service) while files are being
+  /// transferred or an update is downloading.
+  void _syncService() {
+    if (!Platform.isAndroid) return;
+    final updating = _updates.stage == UpdateStage.downloading;
+    final active =
+        updating ||
+        _stores.values.any(
+          (store) => store.transfers.any(
+            (item) => item.status == TransferStatus.running,
+          ),
+        );
+    if (_transferService == active) return;
+    _transferService = active;
+    unawaited(
+      Phone.channel
+          .invokeMethod<void>('transferService', {
+            'label': !active
+                ? null
+                : updating
+                ? t(
+                    'Téléchargement de la mise à jour',
+                    'Downloading the update',
+                  )
+                : t('Tâches en cours', 'Tasks in progress'),
+          })
+          .catchError((Object _) {
+            _transferService = false;
+          }),
+    );
   }
 
   void _updateTransferNotices() {

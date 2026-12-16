@@ -970,13 +970,8 @@ class _SearchOverlay extends StatefulWidget {
   State<_SearchOverlay> createState() => _SearchOverlayState();
 }
 
-class _SearchOverlayState extends State<_SearchOverlay>
-    with WidgetsBindingObserver {
+class _SearchOverlayState extends State<_SearchOverlay> {
   final _query = TextEditingController();
-  bool _keyboardSeen = false;
-  // Set when the search is validated with the keyboard's action key: the
-  // keyboard then hides to show the results, which must not close the panel.
-  bool _submitted = false;
   final _focus = FocusNode();
   Timer? _timer;
   CancelToken? _cancel;
@@ -989,35 +984,7 @@ class _SearchOverlayState extends State<_SearchOverlay>
   bool _local = false;
 
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    // Tapping the field again reopens the keyboard; closing it then closes
-    // the search as usual.
-    _focus.addListener(() {
-      if (_focus.hasFocus) _submitted = false;
-    });
-  }
-
-  // Android's back button first hides the keyboard without telling Flutter, so
-  // closing the keyboard is treated as closing the search: one back is enough.
-  @override
-  void didChangeMetrics() {
-    if (!mounted) return;
-    final open = View.of(context).viewInsets.bottom > 0;
-    if (open) {
-      _keyboardSeen = true;
-    } else if (_keyboardSeen) {
-      _keyboardSeen = false;
-      if (_submitted) return;
-      final route = ModalRoute.of(context);
-      if (route != null && route.isCurrent) Navigator.of(context).pop();
-    }
-  }
-
-  @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _cancel?.cancel();
     _query.dispose();
@@ -1043,7 +1010,6 @@ class _SearchOverlayState extends State<_SearchOverlay>
   }
 
   void _submit(String _) {
-    _submitted = true;
     if (_timer?.isActive == true) {
       _timer!.cancel();
       unawaited(_load());

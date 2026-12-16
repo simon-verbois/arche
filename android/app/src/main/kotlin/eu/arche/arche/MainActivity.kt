@@ -38,6 +38,7 @@ class MainActivity : AudioServiceFragmentActivity() {
     private var channel: MethodChannel? = null
     private var export: Pair<File, MethodChannel.Result>? = null
     private var pendingShare: Intent? = null
+    private var pendingUpdate = false
     private var pendingDownload: PendingDownload? = null
     private val downloads = mutableMapOf<Int, DownloadTarget>()
     private var nextDownloadId = 1
@@ -45,6 +46,7 @@ class MainActivity : AudioServiceFragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         configureNotifications(this)
         pendingShare = intent.takeIf { isShare(it) }
+        pendingUpdate = intent.getBooleanExtra(EXTRA_OPEN_UPDATE, false)
         TransferRecoveryJob.foregroundStarting()
         val engine = com.ryanheise.audioservice.AudioServicePlugin.getFlutterEngine(this)
         if (!engine.plugins.has(SessionLock::class.java)) engine.plugins.add(SessionLock())
@@ -78,6 +80,10 @@ class MainActivity : AudioServiceFragmentActivity() {
                     "documentsChanged" -> {
                         DocumentsHost.get(this).notifyRoots()
                         result.success(null)
+                    }
+                    "takeUpdateTap" -> {
+                        result.success(pendingUpdate)
+                        pendingUpdate = false
                     }
                     "hasIncoming" -> result.success(pendingShare != null)
                     "incoming" -> readShare(result)
@@ -255,6 +261,10 @@ class MainActivity : AudioServiceFragmentActivity() {
         if (isShare(intent)) {
             pendingShare = intent
             channel?.invokeMethod("shareReady", null)
+        }
+        if (intent.getBooleanExtra(EXTRA_OPEN_UPDATE, false)) {
+            pendingUpdate = true
+            channel?.invokeMethod("updateTapped", null)
         }
     }
 

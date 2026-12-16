@@ -137,26 +137,64 @@ String _fill(String text, Map<String, String> values) => values.entries.fold(
   (result, entry) => result.replaceAll('{${entry.key}}', entry.value),
 );
 
-/// The update screen: reachable from Settings at any time, and from the launch
-/// prompt.
-Future<void> showUpdateSheet(BuildContext context, UpdateController updates) {
+/// The update window: reachable from Settings at any time, and from the launch
+/// prompt and the "downloaded" notification. Closing it never stops a download,
+/// which carries on in the background and in its notification.
+Future<void> showUpdateDialog(BuildContext context, UpdateController updates) {
   if (updates.stage == UpdateStage.idle ||
       updates.stage == UpdateStage.upToDate ||
       updates.stage == UpdateStage.failed) {
     unawaited(updates.check());
   }
-  return archeSheet<void>(
-    context,
-    tr(context, 'Mises à jour', 'Updates'),
-    (context) => ListenableBuilder(
-      listenable: updates,
-      builder: (context, _) => UpdatePanel(updates),
+  return showDialog<void>(
+    context: context,
+    builder: (context) => Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 14, 14, 22),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      tr(context, 'Mises à jour', 'Updates'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -.4,
+                      ),
+                    ),
+                  ),
+                  ArcheIconButton(
+                    icon: LucideIcons.x,
+                    tooltip: tr(context, 'Fermer', 'Close'),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ListenableBuilder(
+                  listenable: updates,
+                  builder: (context, _) => UpdatePanel(updates),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     ),
   );
 }
 
 /// Shown once per new version when the app starts; leaves the install itself
-/// to the update screen.
+/// to the update window.
 Future<void> showUpdatePrompt(
   BuildContext context,
   UpdateController updates,
@@ -191,7 +229,7 @@ Future<void> showUpdatePrompt(
       ],
     ),
   );
-  if (open == true && context.mounted) await showUpdateSheet(context, updates);
+  if (open == true && context.mounted) await showUpdateDialog(context, updates);
 }
 
 class UpdatePanel extends StatelessWidget {
@@ -281,7 +319,16 @@ class UpdatePanel extends StatelessWidget {
                 minHeight: 6,
               ),
             ),
-            const SizedBox(height: 18),
+            Padding(
+              padding: const EdgeInsets.only(top: 12, bottom: 18),
+              child: Text(
+                t(
+                  'Vous pouvez fermer cette fenêtre : le téléchargement continue en arrière-plan et une notification vous proposera d’installer la mise à jour.',
+                  'You can close this window: the download carries on in the background and a notification will offer to install the update.',
+                ),
+                style: TextStyle(color: p.muted, fontSize: 13.5),
+              ),
+            ),
             OutlinedButton(
               style: sheetSecondaryStyle(context),
               onPressed: updates.cancel,
@@ -350,6 +397,8 @@ class UpdatePanel extends StatelessWidget {
               child: Text(
                 waiting
                     ? t('Réessayer l’installation', 'Try installing again')
+                    : updates.downloaded
+                    ? t('Installer', 'Install')
                     : t('Télécharger et installer', 'Download and install'),
               ),
             ),
@@ -400,7 +449,7 @@ List<Widget> updateSettings(
         ),
       ),
       trailing: const Icon(LucideIcons.chevronRight, size: 18),
-      onTap: () => showUpdateSheet(context, updates),
+      onTap: () => showUpdateDialog(context, updates),
     ),
     ListTile(
       title: Text(t('Vérifier au lancement', 'Check at launch')),
