@@ -17,12 +17,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+import 'package:image_picker/image_picker.dart';
 import 'package:arche/cloud/opencloud.dart';
 import 'package:arche/cloud/session.dart';
 import 'package:arche/cloud/updates.dart';
 import 'package:arche/main.dart';
+import 'package:arche/ui/image_embed.dart';
 import 'package:arche/ui/preferences.dart';
 import 'package:arche/ui/style.dart';
+import 'package:arche/ui/text_editor.dart';
 import 'package:arche/ui/toast.dart';
 import 'package:arche/ui/updates.dart';
 import 'package:pdfrx/pdfrx.dart';
@@ -278,7 +282,7 @@ Future<void> _serve(HttpRequest request) async {
       } else {
         response.headers.contentType = ContentType('text', 'markdown');
         response.write(
-          '# Project notes\n\nA short **summary** of the project, with a [link](https://example.org) and a list:\n\n- First point\n- Second point\n- Third point\n\n## Details\n\n```dart\nvoid main() => print("hello");\n```\n\n> A quote to finish.\n',
+          '# Project notes\n\nA short **summary** of the project, with a [link](https://example.org) and a list:\n\n- First point\n- Second point\n- Third point\n\n## Details\n\n```dart\nvoid main() => print("hello");\n```\n\n> A quote to finish.\n\n<!-- hidden comment -->\n<h3 align="center">Centered title</h3>\n<p align="center"><b>Bold</b>, <i>italic</i>, <del>struck</del>, <code>code</code> and <a href="https://example.org">a link</a>.</p>\n<hr>\n\n## Quote request\n\n| Request |\n| --- |\n| Hello,<br>I would like several offers.<br>Thank you,<br>Best regards |\n\n### Pasted image\n\n![](data:image/png;base64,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)\n',
         );
       }
     case final path
@@ -1734,6 +1738,99 @@ void main() {
       tester.view.resetViewInsets();
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
+  testWidgets(
+    'README: <br> breaks lines, pasted images show, source stays short',
+    (tester) async {
+      _delay = Duration.zero;
+      final (preferences, sessions, server) = await setup(
+        tester,
+        const Size(377, 769),
+      );
+      try {
+        await launch(tester, preferences, sessions, server);
+        await access(
+          tester,
+          server,
+          () => tester.tap(find.text('Project notes.md')),
+        );
+        await access(tester, server, () => _pumpReal(tester, 600));
+        await tester.drag(find.byType(ListView).first, const Offset(0, -600));
+        await tester.pumpAndSettle();
+        await _capture('readme-1a-html');
+        await tester.drag(find.byType(ListView).first, const Offset(0, -1200));
+        await tester.pumpAndSettle();
+        await _capture('readme-1-rendered');
+        await tester.tap(find.byTooltip('Actions'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 90));
+        await tester.pump(const Duration(milliseconds: 400));
+        await _capture('readme-1b-menu');
+        await tester.tap(find.text('Source').hitTestable());
+        await access(tester, server, () => _pumpReal(tester, 800));
+        await tester.drag(find.byType(ListView).first, const Offset(0, -1200));
+        await tester.pump(const Duration(milliseconds: 400));
+        await _capture('readme-2-source');
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() => server.close(force: true));
+      }
+    },
+  );
+  testWidgets('editor: embed a gallery image in a Markdown file', (
+    tester,
+  ) async {
+    _delay = Duration.zero;
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    final original = pickEmbeddedImage;
+    try {
+      // A 2000 x 1200 picture, bigger than what gets embedded.
+      final picture = img.Image(width: 2000, height: 1200);
+      for (final pixel in picture) {
+        pixel
+          ..r = pixel.x * 255 ~/ 2000
+          ..g = pixel.y * 255 ~/ 1200
+          ..b = (pixel.x ^ pixel.y) & 255
+          ..a = 255;
+      }
+      final png = Uint8List.fromList(img.encodePng(picture));
+      pickEmbeddedImage = () async => XFile.fromData(png, name: 'Holiday.png');
+      await launch(tester, preferences, sessions, server);
+      await access(
+        tester,
+        server,
+        () => tester.tap(find.text('Project notes.md')),
+      );
+      await access(tester, server, () => _pumpReal(tester, 600));
+      await tester.tap(find.byTooltip('Actions'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.text('Edit text').hitTestable());
+      await access(tester, server, () => _pumpReal(tester, 800));
+      await _capture('embed-1-editor');
+      await tester.tap(find.byTooltip('Insert an image'));
+      await access(tester, server, () => _pumpReal(tester, 2500));
+      final text = tester
+          .widget<TextField>(find.byType(TextField))
+          .controller!
+          .text;
+      await tester.drag(find.byType(TextField), const Offset(0, -2500));
+      await tester.pump(const Duration(milliseconds: 400));
+      await _capture('embed-2-inserted');
+      await tester.tap(find.byTooltip('Save'));
+      await access(tester, server, () => _pumpReal(tester, 1500));
+      await _capture('embed-3-saved');
+      expect(text.split('](data:image/').length, 3);
+      expect(text.length, lessThan(embeddedImageLimit + 2000));
+    } finally {
+      pickEmbeddedImage = original;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
       await tester.runAsync(() => server.close(force: true));
     }
   });

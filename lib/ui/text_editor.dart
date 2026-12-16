@@ -2,16 +2,29 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../cloud/opencloud.dart';
 import '../cloud/storage.dart';
+import 'image_embed.dart';
 import 'nav_bar.dart';
 import 'style.dart';
 import 'toast.dart';
 
+/// Plain text and Markdown open in the built-in editor.
+bool isEditableText(String extension) =>
+    extension == 'txt' || extension == 'md' || extension == 'markdown';
+
+/// Where the editor gets a picture to embed; the system gallery by default
+/// (replaced by the screenshot scenarios).
+Future<XFile?> Function() pickEmbeddedImage = () => ImagePicker().pickImage(
+  source: ImageSource.gallery,
+  requestFullMetadata: false,
+);
+
 bool canEditText(CloudFile file) =>
-    file.extension == 'txt' &&
+    isEditableText(file.extension) &&
     file.downloadable &&
     file.allows('W') &&
     file.etag?.isNotEmpty == true;
@@ -48,6 +61,66 @@ class _TextEditorState extends State<_TextEditor> {
       _saving = false,
       _saved = false,
       _confirming = false;
+
+  bool get _markdown => widget.file.extension != 'txt';
+  bool _embedding = false;
+
+  /// Embeds a picture of the gallery in the text, at the cursor, as a
+  /// `data:` image: reduced first so the file stays light.
+  Future<void> _insertImage() async {
+    if (_embedding || _saving) return;
+    setState(() => _embedding = true);
+    try {
+      final file = await pickEmbeddedImage();
+      if (file == null) return;
+      final markdown = await embeddedImage(await file.readAsBytes(), file.name);
+      if (!mounted) return;
+      final room = _editableBytes - utf8.encode(_text.text).length;
+      if (markdown == null || markdown.length > room) {
+        showToast(
+          t(
+            'Image illisible ou trop lourde pour ce fichier',
+            'Image unreadable or too large for this file',
+          ),
+        );
+        return;
+      }
+      final value = _text.value;
+      final at = value.selection.isValid
+          ? value.selection.start
+          : value.text.length;
+      final end = value.selection.isValid ? value.selection.end : at;
+      final before = value.text.substring(0, at);
+      final after = value.text.substring(end);
+      // On its own paragraph.
+      final lead = before.isEmpty || before.endsWith('\n\n')
+          ? ''
+          : before.endsWith('\n')
+          ? '\n'
+          : '\n\n';
+      final trail = after.startsWith('\n\n')
+          ? ''
+          : after.startsWith('\n')
+          ? '\n'
+          : '\n\n';
+      final insert = '$lead$markdown$trail';
+      _text.value = TextEditingValue(
+        text: '$before$insert$after',
+        selection: TextSelection.collapsed(offset: at + insert.length),
+      );
+    } catch (_) {
+      if (mounted) {
+        showToast(
+          t(
+            'Image illisible ou trop lourde pour ce fichier',
+            'Image unreadable or too large for this file',
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _embedding = false);
+    }
+  }
 
   bool get _dirty => _ready && !_saved && _text.text != _original;
   String t(String fr, String en) => tr(context, fr, en);
@@ -144,6 +217,17 @@ class _TextEditorState extends State<_TextEditor> {
                 onPressed: _saving ? null : _back,
               ),
             ),
+            actions: [
+              if (_ready && _markdown)
+                Padding(
+                  padding: const EdgeInsets.only(right: 10),
+                  child: ArcheIconButton(
+                    icon: LucideIcons.imagePlus,
+                    tooltip: t('Insérer une image', 'Insert an image'),
+                    onPressed: _saving || _embedding ? null : _insertImage,
+                  ),
+                ),
+            ],
             title: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.start,

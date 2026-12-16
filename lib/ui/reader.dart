@@ -66,7 +66,7 @@ class _ReaderPageState extends State<ReaderPage> {
   late Future<File> _document = _readerFile();
   Future<File> _readerFile() {
     if (_isImage && _photoIndex >= 0) return _loadPhoto(_photoIndex);
-    return _file.extension == 'txt'
+    return isEditableText(_file.extension)
         ? widget.storage.readerSource(_file)
         : widget.storage.fileFor(_file);
   }

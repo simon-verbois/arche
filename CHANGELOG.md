@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [2026.51.6] - 2026-12-16
+
+### Added
+
+- Markdown files (`.md`, `.markdown`) can be edited in the built-in editor, like text files.
+- In a Markdown file, the editor's "Insert an image" button picks a photo from the gallery and embeds it at the cursor as a `data:` image. It is reduced first (up to 1200 px, JPEG or PNG) so that it adds at most about 300 KB of text.
+
+### Fixed
+
+- Markdown files are read with a light interpretation of HTML: `<br>` (notably in table cells), bold, italics, strikethrough, code, links, images, `<h1>`–`<h6>`, `<hr>` and comments are shown as intended, and wrapper tags such as `<p>`, `<div>` and `<center>` no longer appear as text. Other HTML stays as text.
+- Images embedded in a Markdown file as `data:image/...;base64,...` are displayed.
+- The source view shows an embedded image's size instead of its whole base64 text.
+
 ## [2026.51.5] - 2026-12-16
 
 ### Changed

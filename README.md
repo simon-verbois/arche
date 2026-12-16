@@ -61,7 +61,7 @@ The test certificate is loaded by the integration test only. Use a dedicated acc
 
 ## Editing and Android transfers
 
-The menu of an editable TXT file opens the built-in editor, which accepts UTF-8 text up to 4 MB. A save joins the transfer queue and keeps the starting version as a server-side condition. On conflict, the local edit can be uploaded under another name from the Tasks tab.
+The menu of an editable TXT or Markdown file opens the built-in editor, which accepts UTF-8 text up to 4 MB. In Markdown, the image button embeds a gallery photo at the cursor as a base64 `data:` image, reduced to at most about 300 KB of text. A save joins the transfer queue and keeps the starting version as a server-side condition. On conflict, the local edit can be uploaded under another name from the Tasks tab.
 
 Android schedules the resumption of transfers and the refresh of pinned copies after the process ends, depending on network availability and system constraints. After a force stop from Android settings, Arche must be reopened to re-enable these tasks. Direct downloads, transfers and sync use separate notification channels, adjustable from Arche's or Android's settings.
 

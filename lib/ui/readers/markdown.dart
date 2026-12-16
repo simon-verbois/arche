@@ -369,6 +369,155 @@ class _ReadmeCardState extends State<ReadmeCard> {
   }
 }
 
+/// A light reading of the HTML that READMEs mix into Markdown: line breaks,
+/// bold, italics, links, images, headings, rules and comments. Anything else
+/// stays as text. Tags only change how text is shown; nothing is executed.
+Map<String, String> _htmlAttributes(String tag) => {
+  for (final match in RegExp(
+    r'''([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')''',
+  ).allMatches(tag))
+    match[1]!.toLowerCase(): match[2] ?? match[3] ?? '',
+};
+
+class _HtmlInlineSyntax extends md.InlineSyntax {
+  _HtmlInlineSyntax()
+    : super(
+        r'<br\s*/?>|<img\b[^>]*>|<a\s[^>]*>.*?</a\s*>|'
+        r'<(b|strong|i|em|s|del|strike|code|kbd|u|ins|mark|sub|sup|small|big|span|font|abbr)(?:\s[^>]*)?>.*?</\1\s*>',
+        startCharacter: 0x3C,
+        caseSensitive: false,
+      );
+
+  static final _anchor = RegExp(
+    r'^(<a\s[^>]*>)(.*?)</a\s*>$',
+    caseSensitive: false,
+  );
+  static final _pair = RegExp(
+    r'^<(\w+)(?:\s[^>]*)?>(.*?)</\1\s*>$',
+    caseSensitive: false,
+  );
+
+  @override
+  bool onMatch(md.InlineParser parser, Match match) {
+    final text = match[0]!;
+    final lower = text.toLowerCase();
+    List<md.Node> parse(String inner) =>
+        md.InlineParser(inner, parser.document).parse();
+    if (lower.startsWith('<br')) {
+      parser.addNode(md.Element.empty('br'));
+    } else if (lower.startsWith('<img')) {
+      final attributes = _htmlAttributes(text);
+      final source = attributes['src'];
+      if (source == null || source.isEmpty) {
+        parser.addNode(md.Text(text));
+      } else {
+        parser.addNode(
+          md.Element.empty('img')
+            ..attributes['src'] = source
+            ..attributes['alt'] = attributes['alt'] ?? ''
+            ..attributes['title'] = attributes['title'] ?? '',
+        );
+      }
+    } else if (RegExp(r'^<a\s').hasMatch(lower)) {
+      final parts = _anchor.firstMatch(text)!;
+      final href = _htmlAttributes(parts[1]!)['href'];
+      final children = parse(parts[2]!);
+      if (href == null) {
+        children.forEach(parser.addNode);
+      } else {
+        parser.addNode(md.Element('a', children)..attributes['href'] = href);
+      }
+    } else {
+      final parts = _pair.firstMatch(text)!;
+      final inner = parts[2]!;
+      switch (parts[1]!.toLowerCase()) {
+        case 'code' || 'kbd':
+          parser.addNode(md.Element.text('code', inner));
+        case 'b' || 'strong':
+          parser.addNode(md.Element('strong', parse(inner)));
+        case 'i' || 'em':
+          parser.addNode(md.Element('em', parse(inner)));
+        case 's' || 'del' || 'strike':
+          parser.addNode(md.Element('del', parse(inner)));
+        default:
+          parse(inner).forEach(parser.addNode);
+      }
+    }
+    return true;
+  }
+}
+
+/// Whole lines of HTML: `<h1>`…`<h6>`, `<hr>`, comments, and the containers
+/// (`<p>`, `<div>`, `<center>`, `<details>`…) whose tags are simply dropped.
+class _HtmlBlockSyntax extends md.BlockSyntax {
+  const _HtmlBlockSyntax();
+
+  static const _containers =
+      'p|div|center|section|details|summary|picture|source|figure|figcaption|article|header|footer|main|nav|aside';
+  static final _start = RegExp(
+    '^ {0,3}(?:<!--|<(?:/?(?:$_containers)|h[1-6]|hr)\\b)',
+    caseSensitive: false,
+  );
+  static final _heading = RegExp(
+    r'^\s*<h([1-6])(?:\s[^>]*)?>(.*)</h\1\s*>\s*$',
+    caseSensitive: false,
+  );
+  static final _rule = RegExp(r'^\s*<hr\b[^>]*>\s*$', caseSensitive: false);
+  static final _tags = RegExp(
+    '</?(?:$_containers)(?:\\s[^>]*)?>',
+    caseSensitive: false,
+  );
+
+  @override
+  RegExp get pattern => _start;
+
+  @override
+  md.Node? parse(md.BlockParser parser) {
+    final line = parser.current.content;
+    if (line.trimLeft().startsWith('<!--')) {
+      // A comment ends at the line holding `-->`.
+      while (!parser.isDone) {
+        final done = parser.current.content.contains('-->');
+        parser.advance();
+        if (done) break;
+      }
+      return null;
+    }
+    parser.advance();
+    final heading = _heading.firstMatch(line);
+    if (heading != null) {
+      return md.Element('h${heading[1]}', [
+        md.UnparsedContent(heading[2]!.trim()),
+      ]);
+    }
+    if (_rule.hasMatch(line)) return md.Element.empty('hr');
+    final rest = line.replaceAll(_tags, '').trim();
+    // A line holding only a container tag (or a stray `<hr>`/`<h1>`) is dropped.
+    if (rest.isEmpty || RegExp(r'^</?(?:hr|h[1-6])\b').hasMatch(rest)) {
+      return null;
+    }
+    return md.Element('p', [md.UnparsedContent(rest)]);
+  }
+}
+
+/// Images written inline as `data:image/...;base64,...` (screenshots pasted
+/// into a README, mostly): decoded on the spot, with no network involved.
+Uint8List? _inlineImage(Uri uri) {
+  if (uri.scheme != 'data') return null;
+  const limit = 12 * 1024 * 1024;
+  try {
+    final data = UriData.fromUri(uri);
+    if (!data.mimeType.startsWith('image/') ||
+        data.mimeType == 'image/svg+xml' ||
+        uri.toString().length > limit * 4 / 3 + 100) {
+      return null;
+    }
+    return data.contentAsBytes();
+  } on FormatException {
+    return null;
+  }
+}
+
 class MarkdownContent extends StatelessWidget {
   const MarkdownContent({
     super.key,
@@ -398,6 +547,8 @@ class MarkdownContent extends StatelessWidget {
       data: source,
       selectable: true,
       extensionSet: md.ExtensionSet.gitHubFlavored,
+      inlineSyntaxes: [_HtmlInlineSyntax()],
+      blockSyntaxes: const [_HtmlBlockSyntax()],
       builders: {
         'code': _CodeBlock(p),
         if (headingBuilder != null)
@@ -438,6 +589,18 @@ class MarkdownContent extends StatelessWidget {
         ),
       ),
       imageBuilder: (uri, title, alt) {
+        if (uri.scheme == 'data') {
+          final bytes = _inlineImage(uri);
+          final label = alt ?? title ?? tr(context, 'Image', 'Image');
+          return bytes == null
+              ? Text(label)
+              : Image.memory(
+                  bytes,
+                  semanticLabel: label,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) => Text(label),
+                );
+        }
         final target = file.uri.resolveUri(uri);
         if (!storage.cloud.trusted(target)) {
           final label =

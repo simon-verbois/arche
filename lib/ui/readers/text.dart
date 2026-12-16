@@ -53,8 +53,24 @@ class _HeadingBuilder extends MarkdownElementBuilder {
   }
 }
 
+/// A pasted image is one line of base64 that fills several screens. Only its
+/// size is shown in the source view.
+String _shortenData(String line) => line.length < 300
+    ? line
+    : line.replaceAllMapped(
+        RegExp(r'(data:[\w.+/-]+;base64,)[A-Za-z0-9+/=%]{200,}'),
+        (match) {
+          final kb = ((match[0]!.length - match[1]!.length) * 3 / 4 / 1024)
+              .round();
+          return '${match[1]}…[${kb < 1 ? '<1' : kb} Ko]';
+        },
+      );
+
 List<String> _markdownHeadings(String source) {
-  final document = md.Document(extensionSet: md.ExtensionSet.gitHubFlavored);
+  final document = md.Document(
+    extensionSet: md.ExtensionSet.gitHubFlavored,
+    blockSyntaxes: const [_HtmlBlockSyntax()],
+  );
   final headings = <String>[];
   void visit(md.Node node) {
     if (node is! md.Element) return;
@@ -246,7 +262,7 @@ class _TextReaderState extends State<_TextReader> {
                   style: TextStyle(color: p.muted),
                 ),
               ..._highlight(
-                lines[line].isEmpty ? ' ' : lines[line],
+                lines[line].isEmpty ? ' ' : _shortenData(lines[line]),
                 language,
                 p,
               ),
