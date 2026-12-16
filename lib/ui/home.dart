@@ -729,7 +729,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     TabPage.transfers => LucideIcons.arrowDownUp,
   };
 
-  String _title() => _tabName(_tab);
+  /// The tab's name, or the name of the folder being browsed in it.
+  String _title() {
+    final folder = _stack.lastOrNull?.$2;
+    final browsing =
+        _tab == TabPage.files ||
+        _tab == TabPage.spaces ||
+        _tab == TabPage.favorites;
+    return browsing && folder != null && folder.isNotEmpty
+        ? folder
+        : _tabName(_tab);
+  }
 
   String _message(Object error) {
     if (error is FlutterAppAuthUserCancelledException) {
@@ -852,7 +862,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         tooltip: t('Comptes', 'Accounts'),
         onPressed: _accounts,
         padding: EdgeInsets.zero,
-        constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+        constraints: const BoxConstraints.tightFor(width: 44, height: 38),
         icon: Stack(
           clipBehavior: Clip.none,
           children: [
@@ -1150,7 +1160,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         }),
       );
     }
-    return PageHead(_title(), controls: controls);
+    return PageHead(
+      _title(),
+      controls: controls,
+      onBack: _inside ? () => unawaited(_back()) : null,
+    );
   }
 
   /// Preview of an image or document, when thumbnails are enabled.
@@ -1210,6 +1224,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       store: store,
       grid: grid,
       image: image,
+      location: search ? _locationLabel(file.uri, _spaces) : null,
       trailing: showCheckbox
           ? SizedBox.square(
               dimension: 44,
@@ -1892,13 +1907,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               SizedBox(
-                height: 48,
+                height: 38,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      const Expanded(child: Wordmark()),
+                      const Expanded(child: Wordmark(size: 21)),
                       // Centred above the toolbar's last button (the tool
                       // group is itself shifted 4.75 px to the right); its right
                       // edge is 17.5 px from the screen edge, like the wordmark.
@@ -1913,7 +1928,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               ColoredBox(
                 color: p.bg,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
                   child: _toolbar(),
                 ),
               ),
@@ -1987,9 +2002,11 @@ class _FileEntry extends StatelessWidget {
     this.image,
     this.trailing,
     this.onLongPress,
+    this.location,
   });
 
   final CloudFile file;
+  final String? location;
   final AccountStorage? store;
   final bool grid;
   final Widget? image, trailing;
@@ -2041,6 +2058,16 @@ class _FileEntry extends StatelessWidget {
               ),
           ],
         ),
+        if (location != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              location!,
+              overflow: TextOverflow.ellipsis,
+              maxLines: 1,
+              style: TextStyle(fontSize: 11.5, color: p.accent),
+            ),
+          ),
         if (meta.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 4),

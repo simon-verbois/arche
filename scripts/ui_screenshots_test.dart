@@ -1443,7 +1443,8 @@ void main() {
         () => tester.tap(find.text('Documents').hitTestable().last),
       );
       await access(tester, server, () => tester.tap(moveHere));
-      expect(find.text('Taxes'), findsOneWidget);
+      // The name can appear twice now that the folder is also the page title.
+      expect(find.text('Taxes'), findsWidgets);
       expect(find.text('Invoice.pdf'), findsNothing);
       expect(_relocated?.$2, childUri(_root, ['Documents', 'Invoice.pdf']));
       expect(find.text('Move complete.'), findsOneWidget);
@@ -1721,6 +1722,51 @@ void main() {
       await tester.pump();
       await _capture('reader-2-keyboard');
       tester.view.resetViewInsets();
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
+  testWidgets('the title follows the folder and search shows where files are', (
+    tester,
+  ) async {
+    _delay = Duration.zero;
+    _network = ['wifi'];
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    try {
+      await launch(tester, preferences, sessions, server);
+      await _settle(tester, 1500);
+      expect(find.text('Files'), findsOneWidget);
+      await tester.tap(find.text('Documents'));
+      await _settle(tester, 800);
+      expect(find.text('Documents'), findsOneWidget);
+      expect(find.text('Files'), findsNothing);
+      await tester.tap(find.text('Taxes'));
+      await _settle(tester, 800);
+      await _capture('title-1-subfolder');
+      expect(find.text('Taxes'), findsOneWidget);
+      expect(find.byTooltip('Parent folder'), findsOneWidget);
+      // The arrow before the title goes up one folder at a time.
+      await tester.tap(find.byTooltip('Parent folder'));
+      await _settle(tester, 800);
+      expect(find.text('Documents'), findsOneWidget);
+      await _capture('title-1b-after-arrow');
+      await tester.tap(find.byTooltip('Parent folder'));
+      await _settle(tester, 800);
+      expect(find.text('Files'), findsOneWidget);
+      expect(find.byTooltip('Parent folder'), findsNothing);
+      await _capture('title-1c-root');
+      await tester.tap(find.byTooltip('Search'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'invoice');
+      await _settle(tester, 700);
+      expect(find.text('Documents / Taxes'), findsOneWidget);
+      await _capture('title-2-search-location');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(() => server.close(force: true));

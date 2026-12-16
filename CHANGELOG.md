@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [2026.51.4] - 2026-12-16
+
+### Changed
+
+- The page title shows the name of the folder being browsed instead of the tab name, with an arrow before it to go up one folder.
+- The header is more compact: a smaller wordmark and less space around the title.
+- Search results show the folder each file is in (with the space name for project spaces), including in the destination picker.
+
 ## [2026.51.3] - 2026-12-15
 
 ### Changed

@@ -537,15 +537,40 @@ class ToolGroup extends StatelessWidget {
 }
 
 class PageHead extends StatelessWidget {
-  const PageHead(this.title, {super.key, this.controls});
+  const PageHead(this.title, {super.key, this.controls, this.onBack});
   final String title;
   final Widget? controls;
+
+  /// Goes up one folder: shows a small arrow before the title.
+  final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext context) => SizedBox(
     height: 44,
     child: Row(
       children: [
+        if (onBack != null)
+          Tooltip(
+            message: tr(context, 'Dossier parent', 'Parent folder'),
+            child: InkResponse(
+              onTap: onBack,
+              radius: 22,
+              child: SizedBox(
+                width: 32,
+                height: 44,
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Icon(
+                    Directionality.of(context) == TextDirection.ltr
+                        ? LucideIcons.arrowLeft
+                        : LucideIcons.arrowRight,
+                    size: 21,
+                    color: Palette.of(context).muted,
+                  ),
+                ),
+              ),
+            ),
+          ),
         Expanded(
           child: Padding(
             // Optical alignment: the "F" stem lines up with the "A" of the

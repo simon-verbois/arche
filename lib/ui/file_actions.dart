@@ -1343,6 +1343,20 @@ Space? _spaceFor(Uri folder, List<Space> spaces) => spaces
           : closest,
     );
 
+/// Where a search result lives: its folders from the root of its space, with
+/// the space's name in front for a project space.
+String? _locationLabel(Uri file, List<Space> spaces) {
+  final space = _spaceFor(file, spaces);
+  if (space == null) return null;
+  final path = file.pathSegments
+      .where((part) => part.isNotEmpty)
+      .skip(space.root.pathSegments.where((part) => part.isNotEmpty).length)
+      .toList();
+  if (path.isEmpty) return null;
+  final folders = path.take(path.length - 1);
+  return [if (space.type == 'project') space.name, ...folders].join(' / ');
+}
+
 List<(Uri, String)> _folderTrail(Space space, Uri folder) {
   final tail = folder.pathSegments
       .where((part) => part.isNotEmpty)
@@ -1481,7 +1495,7 @@ class _DestinationPageState extends State<DestinationPage> {
       store: widget.store,
       showHidden: widget.showHidden,
       errorText: widget.errorText,
-      tile: (file, open) => _row(file, open),
+      tile: (file, open) => _row(file, open, search: true),
       accept: (file) => _canEnter(file) && _spaceFor(file.uri, _spaces) != null,
     );
     if (!mounted || result == null) return;
@@ -1530,25 +1544,27 @@ class _DestinationPageState extends State<DestinationPage> {
     }
   }
 
-  Widget _row(CloudFile file, VoidCallback? open) => _FileEntry(
-    key: ValueKey(file.uri),
-    file: file,
-    store: widget.store,
-    image: widget.thumbnail?.call(file),
-    onTap: open,
-    trailing: open == null
-        ? null
-        : SizedBox.square(
-            dimension: 44,
-            child: Icon(
-              Directionality.of(context) == TextDirection.ltr
-                  ? LucideIcons.chevronRight
-                  : LucideIcons.chevronLeft,
-              size: 19,
-              color: Palette.of(context).muted,
-            ),
-          ),
-  );
+  Widget _row(CloudFile file, VoidCallback? open, {bool search = false}) =>
+      _FileEntry(
+        key: ValueKey(file.uri),
+        file: file,
+        location: search ? _locationLabel(file.uri, _spaces) : null,
+        store: widget.store,
+        image: widget.thumbnail?.call(file),
+        onTap: open,
+        trailing: open == null
+            ? null
+            : SizedBox.square(
+                dimension: 44,
+                child: Icon(
+                  Directionality.of(context) == TextDirection.ltr
+                      ? LucideIcons.chevronRight
+                      : LucideIcons.chevronLeft,
+                  size: 19,
+                  color: Palette.of(context).muted,
+                ),
+              ),
+      );
 
   Widget _location(Space space) {
     final p = Palette.of(context);
