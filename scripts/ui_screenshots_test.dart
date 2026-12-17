@@ -58,6 +58,9 @@ const _defaultNames = [
 
 var _names = _defaultNames;
 
+// How long ago each file changed, by name; the others carry no date.
+var _ages = <String, Duration>{};
+
 // What the connectivity plugin reports.
 var _network = ['wifi'];
 
@@ -118,6 +121,7 @@ String _entry(
     ${name == 'Office preview.docx' ? '<oc:has-preview>1</oc:has-preview>' : ''}
     <oc:permissions>${folder ? 'RDNVCK' : 'RDNVW'}</oc:permissions>
     ${folder ? '' : '<d:getcontentlength>17280</d:getcontentlength>'}
+    ${_ages[name] == null ? '' : '<d:getlastmodified>${HttpDate.format(DateTime.now().toUtc().subtract(_ages[name]!))}</d:getlastmodified>'}
     </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>''';
 }
 
@@ -828,6 +832,55 @@ void main() {
       }
     });
   }
+
+  testWidgets('long file names wrap on two lines and dates count up', (
+    tester,
+  ) async {
+    _delay = Duration.zero;
+    _network = ['wifi'];
+    const long = [
+      '2024-02-07_solor_rapport-percolation-parcelle-12-neufchateau.pdf',
+      '2024-03-11_permis-urbanisation_plan-de-situation.pdf',
+      '2024-03-11_permis-urbanisation_presentation-du-projet.pdf',
+      '2024-11-18_dony_permis-urbanisation-demande-complementaire-v2.pdf',
+      'Garden plan.pdf',
+      '2026-12-10_cadgis_extrait-cadastral-lotissement-des-vignes-nord.pdf',
+      'Old scan.pdf',
+    ];
+    _names = [for (final name in long) (name, false)];
+    _ages = {
+      long[0]: const Duration(seconds: 20),
+      long[1]: const Duration(minutes: 27),
+      long[2]: const Duration(hours: 3, minutes: 10),
+      long[3]: const Duration(hours: 30),
+      long[4]: const Duration(days: 4),
+      long[5]: const Duration(days: 20),
+      long[6]: const Duration(days: 500),
+    };
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    try {
+      await launch(tester, preferences, sessions, server);
+      await _settle(tester, 800);
+      await _capture('long-names-list');
+      expect(find.textContaining('27 min ago'), findsOneWidget);
+      await preferences.put('layout', 'grid');
+      await _settle(tester, 400);
+      await _capture('long-names-grid');
+      await preferences.put('layout', 'list');
+      await preferences.put('language', 'fr');
+      await _settle(tester, 400);
+      await _capture('long-names-list-fr');
+    } finally {
+      _names = _defaultNames;
+      _ages = {};
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
 
   testWidgets('scrolling does not leave a file row highlighted', (
     tester,

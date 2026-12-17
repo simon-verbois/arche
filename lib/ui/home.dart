@@ -2064,7 +2064,7 @@ class _FileEntry extends StatelessWidget {
             Flexible(
               child: Text(
                 file.name,
-                maxLines: 1,
+                maxLines: grid ? 1 : 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontSize: 13,
@@ -2109,11 +2109,14 @@ class _FileEntry extends StatelessWidget {
         if (meta.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              meta,
-              overflow: TextOverflow.ellipsis,
-              maxLines: 1,
-              style: TextStyle(fontSize: 11.5, color: p.muted),
+            child: LiveDate(
+              date: file.modified,
+              builder: (context) => Text(
+                fileMeta(context, file, compact: grid),
+                overflow: TextOverflow.ellipsis,
+                maxLines: 1,
+                style: TextStyle(fontSize: 11.5, color: p.muted),
+              ),
             ),
           ),
       ],

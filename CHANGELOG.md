@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [2026.51.8] - 2026-12-17
+
+### Changed
+
+- In the file list, a long name now wraps on two lines instead of being cut after one, so the end of the name (the part that tells similar files apart) stays readable.
+- A file's modification date is now relative and keeps counting while the list is open: "Just now", "27 min ago", "3 h ago", "Yesterday, 07:17", "4 d ago", then a calendar date (with the year when it is not the current one). The grid view uses a shorter form. The file details and the version history show the full date with the time.
+
 ## [2026.51.7] - 2026-12-16
 
 ### Added

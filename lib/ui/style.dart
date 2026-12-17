@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show SemanticsRole;
 
@@ -184,41 +185,170 @@ String units(BuildContext context, int bytes) {
   return '${code == 'en' ? value : value.replaceAll('.', ',')} ${code == 'fr' ? labels[unit] : english[unit]}';
 }
 
+const _frMonths = [
+  'janv.',
+  'févr.',
+  'mars',
+  'avr.',
+  'mai',
+  'juin',
+  'juil.',
+  'août',
+  'sept.',
+  'oct.',
+  'nov.',
+  'déc.',
+];
+
+DateTime _day(DateTime date) => DateTime(date.year, date.month, date.day);
+
+/// A calendar date: "27 nov." this year, "27 nov. 2025" another year.
 String dateLabel(BuildContext context, DateTime date) {
   final local = date.toLocal();
-  final now = DateTime.now();
-  final today = DateTime(now.year, now.month, now.day);
-  final day = DateTime(local.year, local.month, local.day);
+  final today = _day(DateTime.now());
+  final day = _day(local);
   if (day == today) return tr(context, 'Aujourd’hui', 'Today');
   if (day == today.subtract(const Duration(days: 1))) {
     return tr(context, 'Hier', 'Yesterday');
   }
   if (Localizations.localeOf(context).languageCode != 'fr') {
-    return MaterialLocalizations.of(context).formatShortDate(local);
+    final dates = MaterialLocalizations.of(context);
+    return local.year == today.year
+        ? dates.formatShortMonthDay(local)
+        : dates.formatShortDate(local);
   }
-  const months = [
-    'janv.',
-    'févr.',
-    'mars',
-    'avr.',
-    'mai',
-    'juin',
-    'juil.',
-    'août',
-    'sept.',
-    'oct.',
-    'nov.',
-    'déc.',
-  ];
-  return '${local.day} ${months[local.month - 1]}';
+  final label = '${local.day} ${_frMonths[local.month - 1]}';
+  return local.year == today.year ? label : '$label ${local.year}';
 }
 
-String fileMeta(BuildContext context, CloudFile file) => [
-  if (file.folder && file.count != null)
-    amount(context, file.count!, 'élément', 'item'),
-  if (!file.folder && file.size != null) units(context, file.size!),
-  if (file.modified != null) dateLabel(context, file.modified!),
-].join(' · ');
+String _clock(BuildContext context, DateTime local) =>
+    MaterialLocalizations.of(context).formatTimeOfDay(
+      TimeOfDay.fromDateTime(local),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+
+/// A full date with its time, for the places that have room for it.
+String dateTimeLabel(BuildContext context, DateTime date) {
+  final local = date.toLocal();
+  final fr = Localizations.localeOf(context).languageCode == 'fr';
+  final day = fr
+      ? '${local.day} ${_frMonths[local.month - 1]} ${local.year}'
+      : MaterialLocalizations.of(context).formatShortDate(local);
+  return '$day, ${_clock(context, local)}';
+}
+
+/// How long ago something changed, the way chat and file apps show it:
+/// "Just now", "27 min ago", "3 h ago", "Yesterday, 14:32", "3 d ago", then a
+/// calendar date. The age is counted in elapsed time up to a day, in calendar
+/// days after that.
+String relativeDateLabel(
+  BuildContext context,
+  DateTime date, {
+  DateTime? now,
+  bool compact = false,
+}) {
+  final local = date.toLocal();
+  final current = now ?? DateTime.now();
+  final age = current.difference(local);
+  String count(String fr, String en, int n) =>
+      tr(context, fr, en).replaceFirst('{n}', '$n');
+  // A clock a little ahead of the server's would otherwise show the future.
+  if (age < const Duration(minutes: 1)) {
+    return age < const Duration(minutes: -5)
+        ? dateTimeLabel(context, local)
+        : tr(context, 'À l’instant', 'Just now');
+  }
+  if (age < const Duration(hours: 1)) {
+    return count('Il y a {n} min', '{n} min ago', age.inMinutes);
+  }
+  if (age < const Duration(hours: 24)) {
+    return count('Il y a {n} h', '{n} h ago', age.inHours);
+  }
+  final days = _day(current).difference(_day(local)).inDays;
+  if (days == 1) {
+    final yesterday = tr(context, 'Hier', 'Yesterday');
+    return compact ? yesterday : '$yesterday, ${_clock(context, local)}';
+  }
+  if (days < 7) return count('Il y a {n} j', '{n} d ago', days);
+  return dateLabel(context, local);
+}
+
+/// The next moment [relativeDateLabel] changes its text, or null when it is a
+/// plain date that no longer moves.
+Duration? relativeDateRefresh(DateTime date, {DateTime? now}) {
+  final local = date.toLocal();
+  final current = now ?? DateTime.now();
+  final age = current.difference(local);
+  if (age < Duration.zero) return const Duration(minutes: 1);
+  const minute = Duration(minutes: 1), hour = Duration(hours: 1);
+  if (age < hour)
+    return minute -
+        Duration(microseconds: age.inMicroseconds % minute.inMicroseconds);
+  if (age < const Duration(hours: 24)) {
+    return hour -
+        Duration(microseconds: age.inMicroseconds % hour.inMicroseconds);
+  }
+  if (_day(current).difference(_day(local)).inDays >= 7) return null;
+  final midnight = DateTime(current.year, current.month, current.day + 1);
+  return midnight.difference(current);
+}
+
+/// Rebuilds [builder] when the relative age of [date] changes, so "27 min ago"
+/// keeps counting while the list stays open.
+class LiveDate extends StatefulWidget {
+  const LiveDate({super.key, required this.date, required this.builder});
+  final DateTime? date;
+  final WidgetBuilder builder;
+
+  @override
+  State<LiveDate> createState() => _LiveDateState();
+}
+
+class _LiveDateState extends State<LiveDate> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _schedule();
+  }
+
+  @override
+  void didUpdateWidget(LiveDate oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.date != widget.date) _schedule();
+  }
+
+  void _schedule() {
+    _timer?.cancel();
+    final date = widget.date;
+    final delay = date == null ? null : relativeDateRefresh(date);
+    if (delay == null) return;
+    _timer = Timer(delay + const Duration(milliseconds: 500), () {
+      if (!mounted) return;
+      setState(() {});
+      _schedule();
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context);
+}
+
+String fileMeta(BuildContext context, CloudFile file, {bool compact = false}) =>
+    [
+      if (file.folder && file.count != null)
+        amount(context, file.count!, 'élément', 'item'),
+      if (!file.folder && file.size != null) units(context, file.size!),
+      if (file.modified != null)
+        relativeDateLabel(context, file.modified!, compact: compact),
+    ].join(' · ');
 
 const _amountSingular = {
   'item': {

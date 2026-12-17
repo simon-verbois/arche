@@ -327,5 +327,9 @@
   "Version {version} available": "Version {version} verfügbar",
   "Installed version: {version}": "Installierte Version: {version}",
   "Check at launch": "Beim Start prüfen",
-  "Asks GitHub once per launch and offers each version only once.": "Fragt GitHub bei jedem Start einmal ab und bietet jede Version nur einmal an."
+  "Asks GitHub once per launch and offers each version only once.": "Fragt GitHub bei jedem Start einmal ab und bietet jede Version nur einmal an.",
+  "Just now": "Gerade eben",
+  "{n} min ago": "vor {n} Min.",
+  "{n} h ago": "vor {n} Std.",
+  "{n} d ago": "vor {n} T."
 }

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:arche/ui/style.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -237,6 +238,70 @@ void main() {
     // The fixed divider under the toolbar acts as the top border.
     expect(border.top, BorderSide.none);
     expect(border.bottom, BorderSide(color: palette.line));
+  });
+
+  testWidgets('relative dates count up, then fall back to a calendar date', (
+    tester,
+  ) async {
+    late BuildContext context;
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('fr'),
+        supportedLocales: const [Locale('fr')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: Builder(
+          builder: (built) {
+            context = built;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    final now = DateTime(2026, 12, 17, 14, 30, 20);
+    String label(Duration age, {bool compact = false}) => relativeDateLabel(
+      context,
+      now.subtract(age),
+      now: now,
+      compact: compact,
+    );
+    expect(label(const Duration(seconds: 20)), 'À l’instant');
+    expect(label(const Duration(seconds: -90)), 'À l’instant');
+    expect(label(const Duration(minutes: 27, seconds: 5)), 'Il y a 27 min');
+    expect(label(const Duration(hours: 3, minutes: 10)), 'Il y a 3 h');
+    // 00:10 is 14 h before 14:30 the same day; yesterday 23:50 is 14 h 40 min.
+    expect(label(const Duration(hours: 14, minutes: 40)), 'Il y a 14 h');
+    expect(label(const Duration(hours: 30)), 'Hier, 08:30');
+    expect(label(const Duration(hours: 30), compact: true), 'Hier');
+    expect(label(const Duration(days: 4)), 'Il y a 4 j');
+    expect(label(const Duration(days: 20)), '27 nov.');
+    expect(label(const Duration(days: 400)), '12 nov. 2025');
+    expect(
+      dateTimeLabel(context, DateTime(2026, 12, 17, 9, 5)),
+      '17 déc. 2026, 09:05',
+    );
+
+    expect(
+      relativeDateRefresh(
+        now.subtract(const Duration(minutes: 27, seconds: 5)),
+        now: now,
+      ),
+      const Duration(seconds: 55),
+    );
+    expect(
+      relativeDateRefresh(
+        now.subtract(const Duration(hours: 3, minutes: 10)),
+        now: now,
+      ),
+      const Duration(minutes: 50),
+    );
+    expect(
+      relativeDateRefresh(now.subtract(const Duration(days: 2)), now: now),
+      DateTime(2026, 12, 18).difference(now),
+    );
+    expect(
+      relativeDateRefresh(now.subtract(const Duration(days: 9)), now: now),
+      isNull,
+    );
   });
 
   test('secondary text meets WCAG AA contrast on app backgrounds', () {

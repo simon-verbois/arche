@@ -327,5 +327,9 @@
   "Version {version} available": "Versie {version} beschikbaar",
   "Installed version: {version}": "Geïnstalleerde versie: {version}",
   "Check at launch": "Bij het opstarten controleren",
-  "Asks GitHub once per launch and offers each version only once.": "Vraagt GitHub één keer per start en biedt elke versie maar één keer aan."
+  "Asks GitHub once per launch and offers each version only once.": "Vraagt GitHub één keer per start en biedt elke versie maar één keer aan.",
+  "Just now": "Zojuist",
+  "{n} min ago": "{n} min geleden",
+  "{n} h ago": "{n} u geleden",
+  "{n} d ago": "{n} d geleden"
 }

@@ -656,7 +656,9 @@ extension _FileActions on _HomeState {
             ),
             row(
               t('Modifié', 'Modified'),
-              file.modified == null ? '—' : dateLabel(context, file.modified!),
+              file.modified == null
+                  ? '—'
+                  : dateTimeLabel(context, file.modified!),
               true,
             ),
             row(t('Emplacement', 'Location'), location, false),
@@ -1821,7 +1823,7 @@ class _VersionsPageState extends State<VersionsPage> {
                 title: Text(
                   version.modified == null
                       ? version.name
-                      : dateLabel(context, version.modified!),
+                      : dateTimeLabel(context, version.modified!),
                 ),
                 subtitle: version.size == null
                     ? null
