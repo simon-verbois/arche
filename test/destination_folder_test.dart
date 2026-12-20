@@ -141,9 +141,10 @@ void main() {
       expect(cloud.requests, [cloud.root]);
       expect(find.text('My files'), findsOneWidget);
       expect(find.byTooltip('New folder'), findsOneWidget);
-      expect(find.text('Archive.pdf'), findsOneWidget);
+      // Once as the item being moved, once in the folder.
+      expect(find.text('Archive.pdf'), findsNWidgets(2));
       final fileRow = find.ancestor(
-        of: find.text('Archive.pdf'),
+        of: find.text('Archive.pdf').last,
         matching: find.byType(InkWell),
       );
       expect(tester.widget<InkWell>(fileRow).onTap, isNull);

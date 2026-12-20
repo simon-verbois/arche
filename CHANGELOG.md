@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [2026.51.10] - 2026-12-20
+
+### Changed
+
+- Moving a file to the trash is immediate: a message offers to put it back with Undo, instead of asking first. Moving a file also ends with a message and an Undo that moves it back.
+- Pending uploads appear under "Uploads in progress" in their folder, with their progress, and the message that follows an import tells how many files are being uploaded.
+- The sort menu lists Name, Last modified, Size and File type, with an arrow on the active criterion; choosing it again reverses the order.
+- The destination picker is titled "Move to …" with the name of what is being moved above the folders, and its buttons read Cancel and Move.
+
 ## [2026.51.9] - 2026-12-20
 
 ### Added

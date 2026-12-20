@@ -134,7 +134,11 @@ class Palette {
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         backgroundColor: ink,
-        contentTextStyle: TextStyle(color: surface, fontSize: 13),
+        contentTextStyle: TextStyle(
+          fontFamily: 'Inter',
+          color: surface,
+          fontSize: 13,
+        ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
       listTileTheme: ListTileThemeData(

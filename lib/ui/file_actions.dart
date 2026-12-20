@@ -101,7 +101,7 @@ extension _FileActions on _HomeState {
             );
           }
           if (mounted && identical(store, _store) && _folder == folder) {
-            _importFeedback(folderName);
+            _importFeedback(store, folder, folderName);
           }
         case 'directory':
           if (await _importDirectory(store, folder) &&
@@ -110,7 +110,7 @@ extension _FileActions on _HomeState {
               _folder == folder) {
             await _loadFolder(refresh: true);
             if (mounted && identical(store, _store) && _folder == folder) {
-              _importFeedback(folderName);
+              _importFeedback(store, folder, folderName);
             }
           }
         case 'photos' || 'camera':
@@ -122,7 +122,7 @@ extension _FileActions on _HomeState {
               mounted &&
               identical(store, _store) &&
               _folder == folder) {
-            _importFeedback(folderName);
+            _importFeedback(store, folder, folderName);
           }
         case 'document':
           final name = await _fileName(
@@ -149,7 +149,7 @@ extension _FileActions on _HomeState {
               mounted &&
               identical(store, _store) &&
               _folder == folder) {
-            _importFeedback(folderName);
+            _importFeedback(store, folder, folderName);
           }
         case 'scan':
           final scanned = Platform.isAndroid
@@ -164,7 +164,7 @@ extension _FileActions on _HomeState {
               final name = localName(file.uri.pathSegments.last);
               await store.queueUpload(folder, name, file.openRead());
               if (mounted && identical(store, _store) && _folder == folder) {
-                _importFeedback(folderName);
+                _importFeedback(store, folder, folderName);
               }
             } finally {
               await file.delete().catchError((Object _) => file);
@@ -180,13 +180,36 @@ extension _FileActions on _HomeState {
     messenger.showSnackBar(SnackBar(content: Text(message), action: action));
   }
 
-  void _importFeedback(String folderName) => _folderFeedback(
-    _withName(
-      'Import ajouté dans « {name} ».',
-      'Upload queued in “{name}”.',
-      folderName,
-    ),
-  );
+  /// Uploads of [folder] (and of the folders imported into it) not finished.
+  int _pendingUploads(AccountStorage store, Uri folder) {
+    final root = OpenCloud.pathKey(folder);
+    return store.transfers
+        .where(
+          (item) =>
+              item.kind == TransferKind.upload &&
+              !item.finished &&
+              (OpenCloud.pathKey(_transferFolder(item)) == root ||
+                  OpenCloud.pathKey(_transferFolder(item))
+                      .startsWith('$root/')),
+        )
+        .length;
+  }
+
+  void _importFeedback(AccountStorage store, Uri folder, String folderName) {
+    final pending = _pendingUploads(store, folder);
+    final count = pending < 1 ? 1 : pending;
+    _folderFeedback(
+      _withName(
+        count == 1
+            ? '1 fichier est en cours d’importation dans « {name} ».'
+            : '{count} fichiers sont en cours d’importation dans « {name} ».',
+        count == 1
+            ? '1 file is being uploaded to “{name}”.'
+            : '{count} files are being uploaded to “{name}”.',
+        folderName,
+      ).replaceFirst('{count}', '$count'),
+    );
+  }
 
   Future<bool> _importDirectory(AccountStorage store, Uri folder) async {
     final String? path;
@@ -888,29 +911,87 @@ extension _FileActions on _HomeState {
     if (_folder != null) await _loadFolder(refresh: true);
   }
 
+  /// Sends [files] to the trash at once: the trash keeps them, so the message
+  /// offers to put them back instead of asking first.
   Future<void> _deleteFiles(AccountStorage store, List<CloudFile> files) async {
-    if (!await confirm(
-      context,
-      t('Supprimer', 'Delete'),
-      files.length == 1
-          ? t(
-              'Placer ${files.single.name} dans la corbeille ?',
-              'Move ${files.single.name} to trash?',
-            )
-          : t(
-              'Déplacer ${files.length} élément(s) vers la corbeille ?',
-              'Move ${files.length} item(s) to trash?',
-            ),
-      confirmLabel: t('Placer dans la corbeille', 'Move to trash'),
-    )) {
-      return;
-    }
+    final spaces = [_personal, ..._projects].whereType<Space>().toList();
+    final trashed = <CloudFile>[];
     try {
       for (final file in files) {
         await store.cloud.delete(file.uri);
+        trashed.add(file);
       }
     } finally {
       await _refreshAfter(store);
+    }
+    if (trashed.isEmpty || !mounted || !identical(store, _store)) return;
+    final space = _spaceFor(trashed.first.uri, spaces);
+    _folderFeedback(
+      trashed.length == 1
+          ? t('1 élément envoyé dans la corbeille.', '1 item moved to trash.')
+          : t(
+              '{count} éléments envoyés dans la corbeille.',
+              '{count} items moved to trash.',
+            ).replaceFirst('{count}', '${trashed.length}'),
+      action: space == null
+          ? null
+          : _undoAction(store, () => _restoreFromTrash(store, space, trashed)),
+    );
+  }
+
+  SnackBarAction _undoAction(
+    AccountStorage store,
+    Future<void> Function() undo,
+  ) => SnackBarAction(
+    label: t('Annuler', 'Undo'),
+    textColor: Palette.of(context).surface,
+    onPressed: () {
+      if (!mounted || !identical(store, _store)) return;
+      unawaited(
+        _guard(() async {
+          try {
+            await undo();
+          } finally {
+            await _refreshAfter(store);
+          }
+        }),
+      );
+    },
+  );
+
+  /// Puts back what the trash of [space] holds for [files]: the most recently
+  /// trashed entry that came from the same place.
+  Future<void> _restoreFromTrash(
+    AccountStorage store,
+    Space space,
+    List<CloudFile> files,
+  ) async {
+    List<String> parts(String path) =>
+        path.split('/').where((part) => part.isNotEmpty).toList();
+    final inside = space.root.pathSegments.where((part) => part.isNotEmpty);
+    final entries = await store.cloud.entries(store.cloud.trash(space));
+    for (final file in files) {
+      final original = parts(
+        file.uri.pathSegments
+            .where((part) => part.isNotEmpty)
+            .skip(inside.length)
+            .join('/'),
+      ).join('/');
+      final candidates =
+          entries
+              .where(
+                (entry) => parts(entry.original ?? '').join('/') == original,
+              )
+              .toList()
+            ..sort(
+              (a, b) => (b.modified ?? DateTime(0)).compareTo(
+                a.modified ?? DateTime(0),
+              ),
+            );
+      final entry = candidates.firstOrNull;
+      if (entry == null) continue;
+      await store.cloud.relocate(entry.uri, file.uri);
+      entries.remove(entry);
     }
   }
 
@@ -921,6 +1002,7 @@ extension _FileActions on _HomeState {
     List<CloudFile> exclude = const [],
     List<CloudFile> selection = const [],
     int? selectionCount,
+    String? title,
     String? confirmLabel,
   }) => Navigator.push<Uri>(
     context,
@@ -936,6 +1018,7 @@ extension _FileActions on _HomeState {
             mounted && identical(store, _store) ? _thumbnail(file) : null,
         showHidden: _prefs.enabled('hidden'),
         errorText: _message,
+        title: title,
         confirmLabel: confirmLabel,
         sort: _prefs.value('sort', 'name'),
         descending: _prefs.enabled('descending'),
@@ -957,27 +1040,44 @@ extension _FileActions on _HomeState {
       initialFolder: _parentFolder(files.first.uri),
       exclude: files,
       selection: files,
-      confirmLabel: copy
-          ? t('Copier ici', 'Copy here')
-          : t('Déplacer ici', 'Move here'),
+      title: copy
+          ? t('Copier vers {name}', 'Copy to {name}')
+          : t('Déplacer vers {name}', 'Move to {name}'),
+      confirmLabel: copy ? t('Copier', 'Copy') : t('Déplacer', 'Move'),
     );
     if (to == null || !mounted || !identical(store, _store)) return;
+    final moved = <(Uri, Uri)>[];
     try {
       for (final file in files) {
         final dest = childUri(to, [file.name]);
         if (OpenCloud.pathKey(dest) == OpenCloud.pathKey(file.uri)) continue;
         await store.cloud.relocate(file.uri, dest, copy: copy);
+        moved.add((file.uri, dest));
       }
     } finally {
       await _refreshAfter(store);
     }
-    if (!mounted || !identical(store, _store)) return;
+    if (!mounted || !identical(store, _store) || moved.isEmpty) return;
+    if (!copy) {
+      _folderFeedback(
+        moved.length == 1
+            ? t('Le fichier a été déplacé.', 'The file was moved.')
+            : t(
+                '{count} éléments ont été déplacés.',
+                '{count} items were moved.',
+              ).replaceFirst('{count}', '${moved.length}'),
+        action: _undoAction(store, () async {
+          for (final (from, dest) in moved) {
+            await store.cloud.relocate(dest, from);
+          }
+        }),
+      );
+      return;
+    }
     final space = _spaceFor(to, spaces);
     if (space == null) return;
     showToast(
-      copy
-          ? t('Copie terminée.', 'Copy complete.')
-          : t('Déplacement terminé.', 'Move complete.'),
+      t('Copie terminée.', 'Copy complete.'),
       duration: const Duration(seconds: 5),
       action: (
         t('Afficher dans le dossier', 'Show in folder'),
@@ -1066,17 +1166,13 @@ extension _FileActions on _HomeState {
   }
 
   Future<void> _sort(BuildContext anchor) async {
-    final choice = await _chooseFileOrder(
-      anchor,
-      _prefs.value('sort', 'name'),
-      _prefs.enabled('descending'),
-    );
+    final current = _prefs.value('sort', 'name');
+    final descending = _prefs.enabled('descending');
+    final choice = await _chooseFileOrder(anchor, current, descending);
     if (!mounted || choice == null) return;
-    if (choice == 'descending') {
-      await _prefs.put('descending', !_prefs.enabled('descending'));
-    } else {
-      await _prefs.put('sort', choice);
-    }
+    final (order, down) = _nextOrder(current, descending, choice);
+    await _prefs.put('sort', order);
+    await _prefs.put('descending', down);
   }
 
   Future<void> _search() async {
@@ -1106,6 +1202,14 @@ extension _FileActions on _HomeState {
   }
 }
 
+/// What a tap on [choice] in the sort menu gives: the same criterion again
+/// reverses the order, another one starts with its natural direction (names
+/// and types from A to Z, dates and sizes from the largest or newest).
+(String, bool) _nextOrder(String order, bool descending, String choice) =>
+    choice == order
+    ? (order, !descending)
+    : (choice, choice == 'date' || choice == 'size');
+
 Future<String?> _chooseFileOrder(
   BuildContext anchor,
   String order,
@@ -1114,25 +1218,37 @@ Future<String?> _chooseFileOrder(
   String t(String fr, String en) => tr(anchor, fr, en);
   final values = {
     'name': t('Nom', 'Name'),
-    'date': t('Date', 'Date'),
+    'date': t('Dernière modification', 'Last modified'),
     'size': t('Taille', 'Size'),
-    'type': t('Type', 'Type'),
+    'type': t('Type de fichier', 'File type'),
   };
-  return anchoredActions(anchor, [
-    for (final entry in values.entries)
-      SheetAction(
-        entry.key,
-        order == entry.key ? LucideIcons.check : LucideIcons.circle,
-        entry.value,
+  final p = Palette.of(anchor);
+  return anchoredActions(
+    anchor,
+    [
+      for (final entry in values.entries)
+        SheetAction(entry.key, switch (entry.key) {
+          'name' => LucideIcons.arrowDownAZ,
+          'date' => LucideIcons.calendar,
+          'size' => LucideIcons.hardDrive,
+          _ => LucideIcons.file,
+        }, entry.value),
+    ],
+    header: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+      child: Text(
+        t('Trier par', 'Sort by'),
+        style: TextStyle(color: p.muted, fontSize: 13),
       ),
-    SheetAction(
-      'descending',
-      LucideIcons.arrowDown,
-      descending
-          ? t('Ordre croissant', 'Ascending order')
-          : t('Ordre décroissant', 'Descending order'),
     ),
-  ]);
+    trailing: (value) => value == order
+        ? Icon(
+            descending ? LucideIcons.arrowDown : LucideIcons.arrowUp,
+            size: 18,
+            color: p.accent,
+          )
+        : null,
+  );
 }
 
 Future<(CloudFile, List<CloudFile>)?> _searchFiles(
@@ -1494,6 +1610,7 @@ class DestinationPage extends StatefulWidget {
     this.selectionCount,
     this.thumbnail,
     this.confirmLabel,
+    this.title,
     this.sort = 'name',
     this.descending = false,
   });
@@ -1508,6 +1625,9 @@ class DestinationPage extends StatefulWidget {
   final int? selectionCount;
   final Widget? Function(CloudFile)? thumbnail;
   final String? confirmLabel;
+
+  /// Page title with `{name}` for the folder being browsed.
+  final String? title;
 
   @override
   State<DestinationPage> createState() => _DestinationPageState();
@@ -1619,12 +1739,10 @@ class _DestinationPageState extends State<DestinationPage> {
   Future<void> _changeOrder(BuildContext anchor) async {
     final choice = await _chooseFileOrder(anchor, _sort, _descending);
     if (!mounted || choice == null) return;
+    final (order, down) = _nextOrder(_sort, _descending, choice);
     setState(() {
-      if (choice == 'descending') {
-        _descending = !_descending;
-      } else {
-        _sort = choice;
-      }
+      _sort = order;
+      _descending = down;
     });
   }
 
@@ -1677,6 +1795,36 @@ class _DestinationPageState extends State<DestinationPage> {
                 ),
               ),
       );
+
+  String _title(Space? space) {
+    final pattern = widget.title;
+    if (pattern == null || space == null || _trail.isEmpty) {
+      return t('Sélection d’un dossier', 'Select a folder');
+    }
+    final name = _trail.length == 1 ? _spaceName(space) : _trail.last.$2;
+    return pattern.replaceFirst('{name}', name);
+  }
+
+  /// The names of what is being moved, above the folders.
+  Widget _moving() {
+    final names = widget.selection.map((file) => file.name).toList();
+    final count = widget.selectionCount ?? names.length;
+    if (names.isEmpty && count == 0) return const SizedBox.shrink();
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+        child: Text(
+          names.length == 1
+              ? names.single
+              : amount(context, count, 'élément', 'item'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+      ),
+    );
+  }
 
   Widget _location(Space space) {
     final p = Palette.of(context);
@@ -1772,8 +1920,6 @@ class _DestinationPageState extends State<DestinationPage> {
   Widget _bar(FolderListing? ready) {
     final p = Palette.of(context);
     final folder = _folder;
-    final count = widget.selectionCount ?? widget.selection.length;
-    final first = widget.selection.firstOrNull;
     return Material(
       color: p.surface,
       child: DecoratedBox(
@@ -1785,25 +1931,6 @@ class _DestinationPageState extends State<DestinationPage> {
           minimum: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Row(
             children: [
-              if (count > 0) ...[
-                Semantics(
-                  label: amount(context, count, 'élément', 'item'),
-                  excludeSemantics: true,
-                  child: Badge(
-                    backgroundColor: p.brandGradient.colors.first,
-                    textColor: p.onBrand,
-                    label: Text('$count'),
-                    child: first != null
-                        ? TypeIcon(
-                            first,
-                            image: widget.thumbnail?.call(first),
-                            size: 36,
-                          )
-                        : const Icon(LucideIcons.files, size: 32),
-                  ),
-                ),
-                const SizedBox(width: 12),
-              ],
               TextButton(
                 onPressed: () => Navigator.pop(context),
                 child: Text(t('Annuler', 'Cancel')),
@@ -1858,7 +1985,7 @@ class _DestinationPageState extends State<DestinationPage> {
             leading: _trail.length > 1
                 ? BackButton(onPressed: _back)
                 : const CloseButton(),
-            title: Text(t('Sélection d’un dossier', 'Select a folder')),
+            title: Text(_title(space)),
             actions: [
               if (space != null) ...[
                 ArcheIconButton(
@@ -1888,6 +2015,7 @@ class _DestinationPageState extends State<DestinationPage> {
               constraints: const BoxConstraints(maxWidth: 680),
               child: Column(
                 children: [
+                  _moving(),
                   if (space != null) _location(space),
                   if (snapshot.connectionState == ConnectionState.waiting)
                     const LinearProgressIndicator(minHeight: 2)

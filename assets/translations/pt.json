@@ -355,5 +355,17 @@
   "Send": "Enviar",
   "File information": "Informações do ficheiro",
   "Modified: {date}": "Modificação: {date}",
-  "Loading video": "A carregar vídeo"
+  "Loading video": "A carregar vídeo",
+  "Uploads in progress": "Envios em curso",
+  "Waiting to upload": "A aguardar envio",
+  "Upload progress: {percent}%": "Progresso do envio: {percent}%",
+  "1 file is being uploaded to “{name}”.": "1 ficheiro está a ser enviado para «{name}».",
+  "{count} files are being uploaded to “{name}”.": "{count} ficheiros estão a ser enviados para «{name}».",
+  "1 item moved to trash.": "1 item enviado para o lixo.",
+  "{count} items moved to trash.": "{count} itens enviados para o lixo.",
+  "Undo": "Anular",
+  "The file was moved.": "O ficheiro foi movido.",
+  "{count} items were moved.": "{count} itens foram movidos.",
+  "File type": "Tipo de ficheiro",
+  "Sort by": "Ordenar por"
 }

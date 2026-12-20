@@ -72,6 +72,10 @@ Completer<void>? _holdArchives;
 bool _favoriteArchive = false;
 (String, Uri)? _relocated;
 
+// The path the fixture server sent to the trash, and the uploads it holds.
+String? _trashed;
+Completer<void>? _holdUploads;
+
 class _FixtureHttpClient implements HttpClient {
   _FixtureHttpClient(this.client, this.port);
   final HttpClient client;
@@ -211,7 +215,8 @@ String _children(String path) {
   final relocated = _relocated;
   return [
     for (final name in names)
-      if (relocated?.$1 != childUri(folder, [name]).path)
+      if (relocated?.$1 != childUri(folder, [name]).path &&
+          _trashed != childUri(folder, [name]).path)
         _entry(name, depth < 2, parent: folder),
     if (relocated case (_, final destination)
         when destination.path.startsWith('$path/') &&
@@ -236,6 +241,28 @@ final _pdf = utf8.encode(
 );
 
 Future<void> _serve(HttpRequest request) async {
+  if (_holdUploads case final hold?
+      when const ['PUT', 'POST', 'PATCH'].contains(request.method) &&
+          request.uri.path.startsWith('/dav/')) {
+    // The body is left unread: the upload stays in progress.
+    await hold.future;
+    request.response.statusCode = HttpStatus.internalServerError;
+    await request.response.close();
+    return;
+  }
+  if (_holdUploads != null &&
+      (request.method == 'MKCOL' ||
+          (request.method == 'PROPFIND' &&
+              !_names.any(
+                (e) => request.uri.path.endsWith(Uri.encodeComponent(e.$1)),
+              ) &&
+              request.uri.path.split('/').last.contains('.')))) {
+    request.response.statusCode = request.method == 'MKCOL'
+        ? HttpStatus.created
+        : HttpStatus.notFound;
+    await request.response.close();
+    return;
+  }
   final body = await utf8.decodeStream(request);
   if (_delay > Duration.zero) await Future<void>.delayed(_delay);
   if (request.method == 'PROPFIND' &&
@@ -244,6 +271,40 @@ Future<void> _serve(HttpRequest request) async {
   }
   if (await _servePermissions(request, body)) return;
   final response = request.response;
+  if (request.method == 'DELETE') {
+    _trashed = request.uri.path;
+    response.statusCode = HttpStatus.noContent;
+    await response.close();
+    return;
+  }
+  if (request.method == 'MOVE' &&
+      request.uri.path.startsWith('/dav/spaces/trash-bin/')) {
+    _trashed = null;
+    response.statusCode = HttpStatus.created;
+    await response.close();
+    return;
+  }
+  if (request.method == 'PROPFIND' &&
+      request.uri.path == '/dav/spaces/trash-bin/personal') {
+    final original = Uri.decodeComponent(
+      (_trashed ?? '').replaceFirst('/dav/spaces/personal/', ''),
+    );
+    response.statusCode = 207;
+    response.headers.contentType = ContentType('application', 'xml');
+    response.write('''
+      <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+      <d:response><d:href>/dav/spaces/trash-bin/personal</d:href><d:propstat><d:prop>
+      <d:resourcetype><d:collection/></d:resourcetype></d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+      <d:response><d:href>/dav/spaces/trash-bin/personal/entry-1</d:href><d:propstat><d:prop>
+      <d:resourcetype/><oc:trashbin-original-filename>${original.split('/').last}</oc:trashbin-original-filename>
+      <oc:trashbin-original-location>$original</oc:trashbin-original-location>
+      <oc:trashbin-delete-timestamp>1766000000</oc:trashbin-delete-timestamp>
+      </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+      </d:multistatus>''');
+    await response.close();
+    return;
+  }
   if (request.method == 'MOVE') {
     _relocated = (
       request.uri.path,
@@ -316,7 +377,7 @@ Future<void> _serve(HttpRequest request) async {
       response.write('''
         <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
         ${_entry('My files', true, root: true)}
-        ${_names.map((e) => _entry(e.$1, e.$2)).join()}
+        ${_names.where((e) => _trashed != childUri(_root, [e.$1]).path).map((e) => _entry(e.$1, e.$2)).join()}
         </d:multistatus>''');
     case '/dav/spaces' when request.method == 'REPORT':
       // The server's own search: one file the index does not know.
@@ -433,6 +494,7 @@ void main() {
     WidgetTester tester,
     Size logical, {
     bool pausedDownload = false,
+    List<(String, int)> uploads = const [],
   }) async {
     tester.view.devicePixelRatio = 2.625;
     tester.view.physicalSize = logical * 2.625;
@@ -461,6 +523,31 @@ void main() {
               'path': '${accountDir.path}/Notes.txt',
               'status': 'paused',
             },
+          ],
+        }),
+      );
+    }
+    if (uploads.isNotEmpty) {
+      final accountDir = Directory('${directory.path}/accounts/${_account.id}')
+        ..createSync(recursive: true);
+      File('${accountDir.path}/state.json').writeAsStringSync(
+        jsonEncode({
+          'transfers': [
+            for (final (index, (name, size)) in uploads.indexed)
+              {
+                'id': 'upload-$index',
+                'kind': 'upload',
+                'uri': childUri(_root, [name]).toString(),
+                'name': name,
+                'path': '',
+                'source':
+                    (File('${accountDir.path}/uploads/$index/$name')
+                          ..createSync(recursive: true)
+                          ..writeAsBytesSync(List.filled(size, 7)))
+                        .path,
+                'status': 'waiting',
+                'total': size,
+              },
           ],
         }),
       );
@@ -1487,6 +1574,109 @@ void main() {
     }
   });
 
+  testWidgets('trash: immediate, with an undo that puts the file back', (
+    tester,
+  ) async {
+    _delay = Duration.zero;
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    try {
+      await launch(tester, preferences, sessions, server);
+      await tester.tap(find.byTooltip('Actions for Garden plan.pdf'));
+      await tester.pumpAndSettle();
+      await access(
+        tester,
+        server,
+        () => _pickMenuAction(tester, 'Move to trash'),
+      );
+      await tester.pumpAndSettle();
+      // No question first: the trash keeps the file.
+      expect(find.text('Garden plan.pdf'), findsNothing);
+      expect(find.text('1 item moved to trash.'), findsOneWidget);
+      await _capture('trash-1-undo');
+      await access(tester, server, () => tester.tap(find.text('Undo')));
+      await tester.pumpAndSettle();
+      expect(_trashed, isNull);
+      expect(find.text('Garden plan.pdf'), findsOneWidget);
+      await _capture('trash-2-restored');
+    } finally {
+      _trashed = null;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
+
+  for (final dark in [false, true]) {
+    testWidgets('sort: menu with the direction on the active criterion '
+        '(${dark ? 'dark' : 'light'})', (tester) async {
+      _delay = Duration.zero;
+      dispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      final name = dark ? 'dark' : 'light';
+      final (preferences, sessions, server) = await setup(
+        tester,
+        const Size(377, 769),
+      );
+      try {
+        await launch(tester, preferences, sessions, server);
+        await tester.tap(find.byTooltip('Sort'));
+        await tester.pumpAndSettle();
+        await _capture('sort-1-menu-$name');
+        await tester.tap(find.text('Size').last);
+        await tester.pumpAndSettle();
+        expect(preferences.value('sort', 'name'), 'size');
+        expect(preferences.enabled('descending'), isTrue);
+        await tester.tap(find.byTooltip('Sort'));
+        await tester.pumpAndSettle();
+        await _capture('sort-2-size-$name');
+        // The same criterion again reverses the order.
+        await tester.tap(find.text('Size').last);
+        await tester.pumpAndSettle();
+        expect(preferences.enabled('descending'), isFalse);
+        await tester.tap(find.byTooltip('Sort'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Name').last);
+        await tester.pumpAndSettle();
+        expect(preferences.value('sort', 'name'), 'name');
+        expect(preferences.enabled('descending'), isFalse);
+        await _capture('sort-3-name-$name');
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() => server.close(force: true));
+      }
+    });
+  }
+
+  testWidgets('uploads in progress show in their folder', (tester) async {
+    _delay = Duration.zero;
+    _holdUploads = Completer<void>();
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+      uploads: const [
+        ('Screenshot_20261220_201659.jpg', 30 * 1024 * 1024),
+        ('Screenshot_20261220_162516_T3 Code.jpg', 30 * 1024 * 1024),
+        ('Scan.pdf', 30 * 1024 * 1024),
+      ],
+    );
+    try {
+      await launch(tester, preferences, sessions, server);
+      await access(tester, server, () => _pumpReal(tester, 1500));
+      expect(find.text('Uploads in progress'), findsOneWidget);
+      await _capture('uploads-1-in-progress');
+    } finally {
+      _holdUploads?.complete();
+      _holdUploads = null;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
+
   testWidgets('move: starts in a nested folder and offers the destination', (
     tester,
   ) async {
@@ -1503,10 +1693,11 @@ void main() {
       await tester.pumpAndSettle();
       await access(tester, server, () => _pickMenuAction(tester, 'Move'));
       await tester.pumpAndSettle();
-      expect(find.text('Select a folder'), findsOneWidget);
+      expect(find.text('Move to Taxes'), findsOneWidget);
+      expect(find.text('Invoice.pdf'), findsWidgets);
       expect(find.text('Taxes'), findsOneWidget);
       expect(find.text('Notes.txt'), findsOneWidget);
-      final moveHere = find.widgetWithText(FilledButton, 'Move here');
+      final moveHere = find.widgetWithText(FilledButton, 'Move');
       expect(tester.widget<FilledButton>(moveHere).onPressed, isNull);
 
       await tester.tap(find.byTooltip('Search'));
@@ -1530,18 +1721,16 @@ void main() {
       await access(tester, server, () => tester.tap(moveHere));
       // The name can appear twice now that the folder is also the page title.
       expect(find.text('Taxes'), findsWidgets);
+      await tester.pump(const Duration(seconds: 1));
       expect(find.text('Invoice.pdf'), findsNothing);
       expect(_relocated?.$2, childUri(_root, ['Documents', 'Invoice.pdf']));
-      expect(find.text('Move complete.'), findsOneWidget);
+      expect(find.text('The file was moved.'), findsOneWidget);
+      await _capture('move-6-moved-undo');
 
-      await access(
-        tester,
-        server,
-        () => tester.tap(find.text('Show in folder')),
-      );
-      expect(find.text('Receipts'), findsOneWidget);
-      expect(find.text('Invoice.pdf'), findsOneWidget);
-      expect(find.text('Show in folder'), findsNothing);
+      // The message offers to move the file back.
+      await access(tester, server, () => tester.tap(find.text('Undo')));
+      expect(_relocated?.$1, startsWith('/dav/spaces/personal/Documents/'));
+      expect(find.text('Undo'), findsNothing);
     } finally {
       _relocated = null;
       await tester.pumpWidget(const SizedBox.shrink());

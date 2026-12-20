@@ -355,5 +355,17 @@
   "Send": "Senden",
   "File information": "Dateiinformationen",
   "Modified: {date}": "Geändert: {date}",
-  "Loading video": "Video wird geladen"
+  "Loading video": "Video wird geladen",
+  "Uploads in progress": "Uploads laufen",
+  "Waiting to upload": "Wartet auf Upload",
+  "Upload progress: {percent}%": "Upload-Fortschritt: {percent} %",
+  "1 file is being uploaded to “{name}”.": "1 Datei wird nach „{name}“ hochgeladen.",
+  "{count} files are being uploaded to “{name}”.": "{count} Dateien werden nach „{name}“ hochgeladen.",
+  "1 item moved to trash.": "1 Element in den Papierkorb verschoben.",
+  "{count} items moved to trash.": "{count} Elemente in den Papierkorb verschoben.",
+  "Undo": "Rückgängig",
+  "The file was moved.": "Die Datei wurde verschoben.",
+  "{count} items were moved.": "{count} Elemente wurden verschoben.",
+  "File type": "Dateityp",
+  "Sort by": "Sortieren nach"
 }

@@ -1222,7 +1222,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       final order = switch (_prefs.value('sort', 'name')) {
         'date' => t('Dernière modification', 'Last modified'),
         'size' => t('Taille', 'Size'),
-        'type' => t('Type', 'Type'),
+        'type' => t('Type de fichier', 'File type'),
         _ => t('Nom', 'Name'),
       };
       return Row(
@@ -1564,7 +1564,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
               child: Text(
-                t('Imports', 'Uploads'),
+                t('Chargement en cours', 'Uploads in progress'),
                 style: TextStyle(color: p.muted),
               ),
             ),
@@ -1573,40 +1573,59 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             itemCount: items.length,
             itemBuilder: (anchor, index) {
               final item = items[index];
-              return ListTile(
+              final active =
+                  item.status == TransferStatus.running ||
+                  item.status == TransferStatus.waiting;
+              final percent = ((item.progress ?? 0) * 100).floor().clamp(
+                0,
+                100,
+              );
+              final status = switch (item.status) {
+                TransferStatus.waiting => t(
+                  'En attente du chargement',
+                  'Waiting to upload',
+                ),
+                TransferStatus.running => t(
+                  'Progression de l’import : {percent} %',
+                  'Upload progress: {percent}%',
+                ).replaceFirst('{percent}', '$percent'),
+                TransferStatus.failed when item.error != null =>
+                  '${_transferStatus(item.status)} · ${_message(item.error!)}',
+                _ => _transferStatus(item.status),
+              };
+              return Column(
                 key: ValueKey(item.id),
-                leading: Icon(LucideIcons.fileUp, color: p.accent),
-                title: Text(
-                  item.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(_transferStatus(item.status)),
-                    if (item.status == TransferStatus.failed &&
-                        item.error != null)
-                      Text(
-                        _message(item.error!),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _FileEntry(
+                    file: CloudFile(
+                      uri: item.uri,
+                      name: item.name,
+                      folder: false,
+                    ),
+                    status: status,
+                    onTap: () => _transferMenu(anchor, TransferBatch([item])),
+                    trailing: ArcheIconButton(
+                      icon: LucideIcons.x,
+                      tooltip: t('Annuler le transfert', 'Cancel transfer'),
+                      width: 44,
+                      height: 44,
+                      iconSize: 19,
+                      radius: 9,
+                      onPressed: () => _guard(
+                        () => store.setStatus(item, TransferStatus.canceled),
                       ),
-                    if (item.status == TransferStatus.running)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: LinearProgressIndicator(value: item.progress),
-                      ),
-                  ],
-                ),
-                onTap: () => _transferMenu(anchor, TransferBatch([item])),
-                trailing: IconButton(
-                  tooltip: t('Annuler le transfert', 'Cancel transfer'),
-                  icon: const Icon(LucideIcons.x),
-                  onPressed: () => _guard(
-                    () => store.setStatus(item, TransferStatus.canceled),
+                    ),
                   ),
-                ),
+                  if (active)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: LinearProgressIndicator(
+                        minHeight: 2,
+                        value: item.progress ?? 0,
+                      ),
+                    ),
+                ],
               );
             },
           ),
@@ -2121,9 +2140,13 @@ class _FileEntry extends StatelessWidget {
     this.trailing,
     this.onLongPress,
     this.location,
+    this.status,
   });
 
   final CloudFile file;
+
+  /// Replaces the size and date line (an upload in progress, for instance).
+  final String? status;
   final String? location;
   final AccountStorage? store;
   final bool grid, selected;
@@ -2134,7 +2157,9 @@ class _FileEntry extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     String t(String fr, String en) => tr(context, fr, en);
-    final meta = grid ? '' : fileMeta(context, file, showModifiedLabel: true);
+    final meta = grid || status != null
+        ? ''
+        : fileMeta(context, file, showModifiedLabel: true);
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -2184,6 +2209,16 @@ class _FileEntry extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               maxLines: 1,
               style: TextStyle(fontSize: 11.5, color: p.accent),
+            ),
+          ),
+        if (status != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              status!,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11.5, color: p.muted),
             ),
           ),
         if (meta.isNotEmpty)

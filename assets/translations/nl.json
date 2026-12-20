@@ -355,5 +355,17 @@
   "Send": "Versturen",
   "File information": "Bestandsinformatie",
   "Modified: {date}": "Gewijzigd: {date}",
-  "Loading video": "Video laden"
+  "Loading video": "Video laden",
+  "Uploads in progress": "Uploads bezig",
+  "Waiting to upload": "Wacht op upload",
+  "Upload progress: {percent}%": "Voortgang van de upload: {percent}%",
+  "1 file is being uploaded to “{name}”.": "1 bestand wordt geüpload naar ‘{name}’.",
+  "{count} files are being uploaded to “{name}”.": "{count} bestanden worden geüpload naar ‘{name}’.",
+  "1 item moved to trash.": "1 item naar de prullenbak verplaatst.",
+  "{count} items moved to trash.": "{count} items naar de prullenbak verplaatst.",
+  "Undo": "Ongedaan maken",
+  "The file was moved.": "Het bestand is verplaatst.",
+  "{count} items were moved.": "{count} items zijn verplaatst.",
+  "File type": "Bestandstype",
+  "Sort by": "Sorteren op"
 }
