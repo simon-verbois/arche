@@ -1,27 +1,55 @@
 part of 'home.dart';
 
 extension _FileActions on _HomeState {
-  Future<void> _add(BuildContext anchor) async {
+  Future<void> _add() async {
     final folder = _folder;
     final store = _store;
-    if (folder == null || store == null) return;
-    final action = await floatingActions(anchor, [
-      SheetAction(
-        'folder',
-        LucideIcons.folder,
-        t('Nouveau dossier', 'New folder'),
-      ),
-      SheetAction(
-        'files',
-        LucideIcons.upload,
-        t('Importer des fichiers', 'Import files'),
-      ),
-      SheetAction(
-        'photos',
-        LucideIcons.camera,
-        t('Importer une photo', 'Import a photo'),
-      ),
-    ]);
+    final folderName = _title();
+    if (folder == null || store == null || !_canAdd) return;
+    final mobile = Platform.isAndroid || Platform.isIOS;
+    final action = await actionSheet(
+      context,
+      _withName('Dans « {name} »', 'In “{name}”', folderName),
+      [
+        SheetAction(
+          'files',
+          LucideIcons.fileUp,
+          t('Importer des fichiers', 'Import files'),
+        ),
+        SheetAction(
+          'directory',
+          LucideIcons.folderUp,
+          t('Importer un dossier', 'Import a folder'),
+        ),
+        SheetAction(
+          'photos',
+          LucideIcons.images,
+          t('Choisir des photos ou vidéos', 'Choose photos or videos'),
+        ),
+        if (mobile)
+          SheetAction(
+            'camera',
+            LucideIcons.camera,
+            t('Prendre une photo', 'Take a photo'),
+          ),
+        SheetAction(
+          'folder',
+          LucideIcons.folderPlus,
+          t('Créer un dossier', 'Create a folder'),
+        ),
+        SheetAction(
+          'document',
+          LucideIcons.filePlus,
+          t('Créer un document', 'Create a document'),
+        ),
+        if (mobile)
+          SheetAction(
+            'scan',
+            LucideIcons.scanLine,
+            t('Scanner un document', 'Scan a document'),
+          ),
+      ],
+    );
     if (action == null ||
         !mounted ||
         !identical(store, _store) ||
@@ -29,69 +57,240 @@ extension _FileActions on _HomeState {
       return;
     }
     await _guard(() async {
-      if (action == 'folder') {
-        final name = await _fileName(t('Nouveau dossier', 'New folder'));
-        if (name == null ||
-            !mounted ||
-            !identical(store, _store) ||
-            _folder != folder) {
-          return;
-        }
-        await store.cloud.mkdir(folder, name);
-        if (mounted && identical(store, _store) && _folder == folder) {
-          await _openFolder(childUri(folder, [name]), name);
-        }
-      } else if (action == 'files') {
-        final result = await FilePicker.pickFiles();
-        if (result.isEmpty || !mounted || !identical(store, _store)) return;
-        for (final file in result) {
-          final stream = file.readAsByteStream();
-          await store.queueUpload(folder, localName(file.name), stream);
-        }
-        if (mounted) {
-          _toast(t('Import ajouté aux tâches', 'Import added to tasks'));
-        }
-      } else if (action == 'photos') {
-        // The system photo picker (Android Photo Picker, iOS photo library),
-        // not the documents browser.
-        if (_pickingPhotos) return;
-        _pickingPhotos = true;
-        try {
-          if (Platform.isAndroid) {
-            await _recoverPhotos();
-            if (!mounted || !identical(store, _store)) return;
-            final destination = [
-              store.cloud.account.id,
-              folder.toString(),
-              DateTime.now().microsecondsSinceEpoch.toString(),
-            ];
-            await _savePhotoImport(destination);
-            final files = await ImagePicker().pickMultipleMedia(
-              requestFullMetadata: false,
+      switch (action) {
+        case 'folder':
+          final name = await _fileName(
+            t('Nouveau dossier', 'New folder'),
+            save: (name) {
+              if (!mounted || !identical(store, _store) || _folder != folder) {
+                throw StateError('Folder destination changed');
+              }
+              return store.cloud.mkdir(folder, name);
+            },
+          );
+          if (name == null ||
+              !mounted ||
+              !identical(store, _store) ||
+              _folder != folder) {
+            return;
+          }
+          await _loadFolder(refresh: true);
+          if (!mounted || !identical(store, _store) || _folder != folder) {
+            return;
+          }
+          _folderFeedback(
+            _withName('« {name} » a été créé.', '“{name}” was created.', name),
+            action: SnackBarAction(
+              label: t('Ouvrir', 'Open'),
+              textColor: Palette.of(context).surface,
+              onPressed: () {
+                if (mounted && identical(store, _store) && _folder == folder) {
+                  unawaited(_openFolder(childUri(folder, [name]), name));
+                }
+              },
+            ),
+          );
+        case 'files':
+          final files = await FilePicker.pickFiles();
+          if (files.isEmpty || !mounted || !identical(store, _store)) return;
+          for (final file in files) {
+            await store.queueUpload(
+              folder,
+              localName(file.name),
+              file.readAsByteStream(),
             );
-            await _finishPhotoImport(destination, files);
-            if (files.isEmpty) return;
-          } else {
-            final files = await ImagePicker().pickMultipleMedia(
-              requestFullMetadata: false,
-            );
-            if (files.isEmpty || !mounted || !identical(store, _store)) return;
-            for (final file in files) {
-              await store.queueUpload(
-                folder,
-                localName(file.name),
-                file.openRead(),
-              );
+          }
+          if (mounted && identical(store, _store) && _folder == folder) {
+            _importFeedback(folderName);
+          }
+        case 'directory':
+          if (await _importDirectory(store, folder) &&
+              mounted &&
+              identical(store, _store) &&
+              _folder == folder) {
+            await _loadFolder(refresh: true);
+            if (mounted && identical(store, _store) && _folder == folder) {
+              _importFeedback(folderName);
             }
           }
-        } finally {
-          _pickingPhotos = false;
-        }
-        if (mounted) {
-          _toast(t('Import ajouté aux tâches', 'Import added to tasks'));
-        }
+        case 'photos' || 'camera':
+          if (await _pickImportPhotos(
+                store,
+                folder,
+                camera: action == 'camera',
+              ) &&
+              mounted &&
+              identical(store, _store) &&
+              _folder == folder) {
+            _importFeedback(folderName);
+          }
+        case 'document':
+          final name = await _fileName(
+            t('Créer un document', 'Create a document'),
+            validateExtension: (name) {
+              if (!name.contains('.') ||
+                  isEditableText(name.split('.').last.toLowerCase())) {
+                return null;
+              }
+              return t(
+                'Utilisez une extension .txt ou .md.',
+                'Use a .txt or .md extension.',
+              );
+            },
+          );
+          if (name == null ||
+              !mounted ||
+              !identical(store, _store) ||
+              _folder != folder) {
+            return;
+          }
+          final fileName = name.contains('.') ? name : '$name.txt';
+          if (await createTextFile(context, store, folder, fileName) &&
+              mounted &&
+              identical(store, _store) &&
+              _folder == folder) {
+            _importFeedback(folderName);
+          }
+        case 'scan':
+          final scanned = Platform.isAndroid
+              ? await Phone.channel.invokeMethod<String>('scanDocument')
+              : (await CunningDocumentScanner.scanDocuments(
+                  output: ScanOutput.pdf,
+                ))?.pdf;
+          if (scanned case final path?) {
+            final file = File(path);
+            try {
+              if (!mounted || !identical(store, _store)) return;
+              final name = localName(file.uri.pathSegments.last);
+              await store.queueUpload(folder, name, file.openRead());
+              if (mounted && identical(store, _store) && _folder == folder) {
+                _importFeedback(folderName);
+              }
+            } finally {
+              await file.delete().catchError((Object _) => file);
+            }
+          }
       }
     });
+  }
+
+  void _folderFeedback(String message, {SnackBarAction? action}) {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(content: Text(message), action: action));
+  }
+
+  void _importFeedback(String folderName) => _folderFeedback(
+    _withName(
+      'Import ajouté dans « {name} ».',
+      'Upload queued in “{name}”.',
+      folderName,
+    ),
+  );
+
+  Future<bool> _importDirectory(AccountStorage store, Uri folder) async {
+    final String? path;
+    Directory? staging;
+    if (Platform.isIOS) {
+      path = await Phone.channel.invokeMethod<String>('pickImportDirectory');
+      if (path != null) staging = Directory(path).parent;
+    } else {
+      final picked = await FilePicker.pickDirectory();
+      if (picked == null || !mounted || !identical(store, _store)) return false;
+      if (picked.scheme == 'content') {
+        path = await Phone.channel.invokeMethod<String>(
+          'stageImportDirectory',
+          {'uri': picked.toString()},
+        );
+        if (path != null) staging = Directory(path).parent;
+      } else {
+        path = picked.toFilePath();
+      }
+    }
+    if (path == null) return false;
+    try {
+      if (!mounted || !identical(store, _store)) return false;
+      await _queueDirectory(store, folder, Directory(path));
+      return true;
+    } finally {
+      if (staging != null) {
+        await staging
+            .delete(recursive: true)
+            .catchError((Object _) => staging!);
+      }
+    }
+  }
+
+  Future<void> _queueDirectory(
+    AccountStorage store,
+    Uri parent,
+    Directory directory,
+  ) async {
+    if (!mounted || !identical(store, _store)) {
+      throw StateError('Folder import interrupted');
+    }
+    final name = localName(
+      directory.uri.pathSegments.where((part) => part.isNotEmpty).last,
+    );
+    await store.cloud.mkdir(parent, name);
+    final folder = childUri(parent, [name]);
+    await for (final entry in directory.list(followLinks: false)) {
+      if (!mounted || !identical(store, _store)) {
+        throw StateError('Folder import interrupted');
+      }
+      if (entry is Directory) {
+        await _queueDirectory(store, folder, entry);
+      } else if (entry is File) {
+        await store.queueUpload(
+          folder,
+          localName(entry.uri.pathSegments.last),
+          entry.openRead(),
+        );
+      }
+    }
+  }
+
+  Future<bool> _pickImportPhotos(
+    AccountStorage store,
+    Uri folder, {
+    required bool camera,
+  }) async {
+    if (_pickingPhotos) return false;
+    _pickingPhotos = true;
+    try {
+      final picker = ImagePicker();
+      Future<List<XFile>> pick() async {
+        if (!camera)
+          return picker.pickMultipleMedia(requestFullMetadata: false);
+        final picture = await picker.pickImage(
+          source: ImageSource.camera,
+          requestFullMetadata: false,
+        );
+        return [?picture];
+      }
+
+      if (Platform.isAndroid) {
+        await _recoverPhotos();
+        if (!mounted || !identical(store, _store)) return false;
+        final destination = [
+          store.cloud.account.id,
+          folder.toString(),
+          DateTime.now().microsecondsSinceEpoch.toString(),
+        ];
+        await _savePhotoImport(destination);
+        final files = await pick();
+        await _finishPhotoImport(destination, files);
+        return files.isNotEmpty;
+      }
+      final files = await pick();
+      if (!mounted || !identical(store, _store)) return false;
+      for (final file in files) {
+        await store.queueUpload(folder, localName(file.name), file.openRead());
+      }
+      return files.isNotEmpty;
+    } finally {
+      _pickingPhotos = false;
+    }
   }
 
   Future<void> _savePhotoImport(List<String> manifest) async {
@@ -153,13 +352,20 @@ extension _FileActions on _HomeState {
     String title, {
     String initial = '',
     bool popup = true,
+    Future<void> Function(String)? save,
+    String? Function(String)? validateExtension,
   }) => askText(
     context,
     title,
     initial: initial,
     popup: popup,
+    save: save,
+    errorText: _message,
     label: t('Nom', 'Name'),
-    submitLabel: title == t('Nouveau dossier', 'New folder')
+    submitLabel:
+        save != null ||
+            validateExtension != null ||
+            title == t('Nouveau dossier', 'New folder')
         ? t('Créer', 'Create')
         : t('Enregistrer', 'Save'),
     validate: (name) =>
@@ -169,139 +375,151 @@ extension _FileActions on _HomeState {
             name.contains('/') ||
             name.contains('\\')
         ? t('Nom invalide', 'Invalid name')
-        : null,
+        : validateExtension?.call(name),
   );
-
-  List<List<SheetAction<String>>> _fileActionGroups(
-    CloudFile file,
-    AccountStorage store,
-  ) {
-    final sharing =
-        file.id.isNotEmpty &&
-        file.allows('R') &&
-        asJson(_capabilities['files_sharing'])['api_enabled'] != false;
-    return <List<SheetAction<String>>>[
-      [
-        if (file.downloadable)
-          SheetAction('share', LucideIcons.share2, t('Partager', 'Share')),
-        if (sharing)
-          SheetAction(
-            'permissions',
-            LucideIcons.settings,
-            t('Gérer l’accès', 'Manage access'),
-          ),
-      ],
-      [
-        if (file.folder || file.downloadable)
-          SheetAction(
-            'offline',
-            LucideIcons.cloudDownload,
-            store.available(file)
-                ? t('Disponible hors ligne', 'Available offline')
-                : t('Rendre accessible hors ligne', 'Make available offline'),
-          ),
-      ],
-      [
-        SheetAction(
-          'favorite',
-          LucideIcons.star,
-          store.isFavorite(file)
-              ? t('Retirer des favoris', 'Remove from favorites')
-              : t('Ajouter aux favoris', 'Add to favorites'),
-        ),
-        if (file.downloadable)
-          SheetAction(
-            'download',
-            LucideIcons.download,
-            t('Enregistrer sur l’appareil', 'Save to device'),
-          ),
-        if (file.allows('N'))
-          SheetAction(
-            'rename',
-            LucideIcons.textCursorInput,
-            t('Renommer', 'Rename'),
-          ),
-        if (file.downloadable || file.folder)
-          SheetAction(
-            'copy',
-            LucideIcons.copyPlus,
-            t('Dupliquer', 'Duplicate'),
-          ),
-        if (file.allows('V'))
-          SheetAction('move', LucideIcons.move, t('Déplacer', 'Move')),
-        if (file.downloadable)
-          SheetAction(
-            'choose',
-            LucideIcons.externalLink,
-            t('Ouvrir dans…', 'Open in…'),
-          ),
-        if (!file.folder && file.id.isNotEmpty && file.downloadable)
-          SheetAction(
-            'versions',
-            LucideIcons.history,
-            t('Historique des versions', 'Version history'),
-          ),
-      ],
-      [
-        if (file.allows('D'))
-          SheetAction(
-            'delete',
-            LucideIcons.trash2,
-            t('Supprimer', 'Delete'),
-            danger: true,
-          ),
-      ],
-    ].where((group) => group.isNotEmpty).toList();
-  }
 
   Future<void> _fileMenu(BuildContext anchor, CloudFile file) async {
     final store = _store;
     if (store == null) return;
     final sourceRoute = ModalRoute.of(anchor);
-    final groups = _fileActionGroups(file, store);
-    final meta = fileMeta(context, file);
-    final muted = Palette.of(context).muted;
-    final action = await anchoredActions<String>(
+    final sharing =
+        file.id.isNotEmpty &&
+        file.allows('R') &&
+        asJson(_capabilities['files_sharing'])['api_enabled'] != false;
+    final action = await archeSheet<String>(
       anchor,
-      groups.expand((group) => group).toList(),
-      dividersBefore: {for (final group in groups.skip(1)) group.first.value},
-      trailing: (value) => value == 'offline'
-          ? ExcludeSemantics(
-              child: IgnorePointer(
-                child: ArcheSwitch(
-                  value: store.available(file),
-                  onChanged: (_) {},
-                ),
+      file.name,
+      (sheetContext) => Column(
+        children: [
+          const SheetDivider(),
+          for (final item in [
+            if (file.folder || file.downloadable)
+              SheetAction(
+                'offline',
+                store.available(file)
+                    ? LucideIcons.circleCheck
+                    : LucideIcons.circleArrowDown,
+                store.available(file)
+                    ? t('Disponible hors ligne', 'Available offline')
+                    : t(
+                        'Rendre accessible hors ligne',
+                        'Make available offline',
+                      ),
               ),
-            )
-          : null,
-      header: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          children: [
-            TypeIcon(file, image: _thumbnail(file)),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    file.name,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  if (meta.isNotEmpty)
-                    Text(meta, style: TextStyle(fontSize: 12.5, color: muted)),
-                ],
+            if (sharing) ...[
+              SheetAction('link', LucideIcons.userPlus, t('Partager', 'Share')),
+              SheetAction(
+                'permissions',
+                LucideIcons.users,
+                t('Gérer l’accès', 'Manage access'),
               ),
+            ],
+            if (file.downloadable) ...[
+              SheetAction('share', LucideIcons.send, t('Envoyer', 'Send')),
+              SheetAction(
+                'download',
+                LucideIcons.download,
+                t('Télécharger', 'Download'),
+              ),
+            ],
+            if (file.allows('V'))
+              SheetAction('move', LucideIcons.move, t('Déplacer', 'Move')),
+            if (file.allows('N'))
+              SheetAction(
+                'rename',
+                LucideIcons.squarePen,
+                t('Renommer', 'Rename'),
+              ),
+            SheetAction(
+              'info',
+              LucideIcons.info,
+              t('Informations sur le fichier', 'File information'),
             ),
-          ],
-        ),
+            SheetAction(
+              'more',
+              LucideIcons.ellipsis,
+              t('Autres actions', 'More actions'),
+            ),
+            if (file.allows('D'))
+              SheetAction(
+                'delete',
+                LucideIcons.trash2,
+                t('Déplacer vers la corbeille', 'Move to trash'),
+                danger: true,
+              ),
+          ])
+            ActionRow(
+              icon: item.icon,
+              label: item.label,
+              danger: item.danger,
+              onTap: () => Navigator.pop(sheetContext, item.value),
+            ),
+        ],
+      ),
+      header: Row(
+        children: [
+          TypeIcon(file, image: _thumbnail(file)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  file.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                if (file.size != null || file.modified != null)
+                  Text(
+                    [
+                      if (file.size case final size?) units(context, size),
+                      if (file.modified case final modified?)
+                        dateLabel(context, modified),
+                    ].join(' | '),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Palette.of(context).muted,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
-    if (action != null) {
-      await _runFileAction(store, file, action, sourceRoute: sourceRoute);
+    if (!mounted || !identical(store, _store) || action == null) return;
+    final choice = action == 'more'
+        ? await actionSheet(context, file.name, [
+            SheetAction(
+              'favorite',
+              LucideIcons.star,
+              store.isFavorite(file)
+                  ? t('Retirer des favoris', 'Remove from favorites')
+                  : t('Ajouter aux favoris', 'Add to favorites'),
+            ),
+            if (file.downloadable || file.folder)
+              SheetAction(
+                'copy',
+                LucideIcons.copyPlus,
+                t('Dupliquer', 'Duplicate'),
+              ),
+            if (file.downloadable)
+              SheetAction(
+                'choose',
+                LucideIcons.externalLink,
+                t('Ouvrir dans…', 'Open in…'),
+              ),
+            if (!file.folder && file.id.isNotEmpty && file.downloadable)
+              SheetAction(
+                'versions',
+                LucideIcons.history,
+                t('Historique des versions', 'Version history'),
+              ),
+          ])
+        : action;
+    if (choice != null) {
+      await _runFileAction(store, file, choice, sourceRoute: sourceRoute);
     }
   }
 
@@ -607,14 +825,10 @@ extension _FileActions on _HomeState {
   );
 
   Future<void> _fileInfo(CloudFile file) async {
-    final parts = file.uri.pathSegments
-        .skipWhile((part) => part != 'spaces')
-        .skip(2)
-        .toList();
-    if (parts.isNotEmpty) parts.removeLast();
-    final location = parts.isEmpty
-        ? t('Mes fichiers', 'My files')
-        : parts.join('/');
+    final directory = _locationLabel(file.uri, _spaces);
+    final location = directory?.isNotEmpty == true
+        ? directory!
+        : t('Mes fichiers', 'My files');
     Widget row(String label, String value, bool divider) {
       final p = Palette.of(context);
       return Container(
@@ -783,40 +997,45 @@ extension _FileActions on _HomeState {
     );
   }
 
-  Future<void> _bulk(BuildContext anchor) async {
+  Future<void> _bulk() async {
     final store = _store;
     if (store == null) return;
     final files = _visibleFiles()
         .where((file) => _selected.contains(file.key))
         .toList();
-    final action = await floatingActions(anchor, [
-      if (files.every((file) => file.downloadable)) ...[
-        SheetAction('export', LucideIcons.download, t('Exporter', 'Export')),
-        SheetAction('share', LucideIcons.share2, t('Partager', 'Share')),
-        SheetAction(
-          'download',
-          LucideIcons.arrowDownToLine,
-          t('Télécharger', 'Download'),
-        ),
+    if (files.isEmpty) return;
+    final action = await actionSheet(
+      context,
+      t('Actions sur la sélection', 'Actions on selection'),
+      [
+        if (files.every((file) => file.downloadable)) ...[
+          SheetAction('export', LucideIcons.download, t('Exporter', 'Export')),
+          SheetAction('share', LucideIcons.share2, t('Partager', 'Share')),
+          SheetAction(
+            'download',
+            LucideIcons.arrowDownToLine,
+            t('Télécharger', 'Download'),
+          ),
+        ],
+        if (files.every((file) => file.downloadable || file.folder))
+          SheetAction(
+            'offline',
+            LucideIcons.circleArrowDown,
+            t('Disponible hors ligne', 'Make available offline'),
+          ),
+        if (files.every((file) => file.downloadable || file.folder))
+          SheetAction('copy', LucideIcons.copy, t('Copier', 'Copy')),
+        if (files.every((file) => file.allows('V')))
+          SheetAction('move', LucideIcons.folderInput, t('Déplacer', 'Move')),
+        if (files.every((file) => file.allows('D')))
+          SheetAction(
+            'delete',
+            LucideIcons.trash2,
+            t('Supprimer', 'Delete'),
+            danger: true,
+          ),
       ],
-      if (files.every((file) => file.downloadable || file.folder))
-        SheetAction(
-          'offline',
-          LucideIcons.circleArrowDown,
-          t('Disponible hors ligne', 'Make available offline'),
-        ),
-      if (files.every((file) => file.downloadable || file.folder))
-        SheetAction('copy', LucideIcons.copy, t('Copier', 'Copy')),
-      if (files.every((file) => file.allows('V')))
-        SheetAction('move', LucideIcons.folderInput, t('Déplacer', 'Move')),
-      if (files.every((file) => file.allows('D')))
-        SheetAction(
-          'delete',
-          LucideIcons.trash2,
-          t('Supprimer', 'Delete'),
-          danger: true,
-        ),
-    ]);
+    );
     if (!mounted || action == null || !identical(store, _store)) return;
     await _guard(() async {
       switch (action) {
@@ -924,33 +1143,15 @@ Future<(CloudFile, List<CloudFile>)?> _searchFiles(
   required Widget Function(CloudFile, VoidCallback) tile,
   bool Function(CloudFile)? accept,
 }) {
-  return showGeneralDialog<(CloudFile, List<CloudFile>)>(
-    context: context,
-    barrierDismissible: true,
-    barrierLabel: tr(context, 'Fermer la recherche', 'Close search'),
-    barrierColor: const Color(0x52000000),
-    transitionDuration: MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 180),
-    transitionBuilder: (context, animation, _, child) {
-      final curved = CurvedAnimation(parent: animation, curve: Curves.easeOut);
-      return FadeTransition(
-        opacity: curved,
-        child: SlideTransition(
-          position: Tween(
-            begin: const Offset(0, -.025),
-            end: Offset.zero,
-          ).animate(curved),
-          child: child,
-        ),
-      );
-    },
-    pageBuilder: (context, _, _) => _SearchOverlay(
-      store: store,
-      showHidden: showHidden,
-      errorText: errorText,
-      tile: tile,
-      accept: accept,
+  return Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) => _SearchOverlay(
+        store: store,
+        showHidden: showHidden,
+        errorText: errorText,
+        tile: tile,
+        accept: accept,
+      ),
     ),
   );
 }
@@ -1023,7 +1224,10 @@ class _SearchOverlayState extends State<_SearchOverlay> {
     if (query.isEmpty) return;
     final token = CancelToken();
     _cancel = token;
-    setState(() => _pending = true);
+    setState(() {
+      _pending = true;
+      _error = null;
+    });
     var triedLocal = false;
     try {
       // The index answers first: instant, and without the network. The server
@@ -1077,121 +1281,46 @@ class _SearchOverlayState extends State<_SearchOverlay> {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final hasQuery = _query.text.trim().isNotEmpty;
-    final duration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 180);
-    return SafeArea(
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: AnimatedPadding(
-          duration: duration,
-          curve: Curves.easeOut,
-          padding: EdgeInsets.fromLTRB(
-            10,
-            16,
-            10,
-            // Right above the keyboard when it is open, above the bar otherwise.
-            MediaQuery.viewInsetsOf(context).bottom > 0
-                ? MediaQuery.viewInsetsOf(context).bottom + 12
-                : 110,
+    return Scaffold(
+      backgroundColor: p.bg,
+      appBar: AppBar(
+        leading: const BackButton(),
+        titleSpacing: 0,
+        title: TextField(
+          controller: _query,
+          focusNode: _focus,
+          autofocus: true,
+          onChanged: _schedule,
+          onSubmitted: _submit,
+          textInputAction: TextInputAction.search,
+          decoration: InputDecoration(
+            hintText: tr(context, 'Rechercher', 'Search'),
+            prefixIcon: const Icon(LucideIcons.search, size: 20),
+            filled: false,
           ),
+        ),
+        actions: [
+          if (_query.text.isNotEmpty)
+            IconButton(
+              tooltip: tr(context, 'Effacer', 'Clear'),
+              icon: const Icon(LucideIcons.x),
+              onPressed: () {
+                _query.clear();
+                _schedule('');
+              },
+            )
+          else
+            const SizedBox(width: 12),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 440),
-            child: AnimatedSize(
-              duration: duration,
-              curve: Curves.easeOut,
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: Align(
               alignment: Alignment.topCenter,
-              child: Material(
-                color: p.surface,
-                elevation: 12,
-                shadowColor: p.dark ? Colors.black54 : const Color(0x1517231f),
-                shape: RoundedRectangleBorder(
-                  side: BorderSide(color: p.line),
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                              ),
-                              decoration: BoxDecoration(
-                                color: p.bg,
-                                border: Border.all(color: p.line),
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    LucideIcons.search,
-                                    size: 21,
-                                    color: p.muted,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: TextField(
-                                      controller: _query,
-                                      focusNode: _focus,
-                                      autofocus: true,
-                                      onChanged: _schedule,
-                                      onSubmitted: _submit,
-                                      textInputAction: TextInputAction.search,
-                                      decoration: InputDecoration(
-                                        hintText: tr(
-                                          context,
-                                          'Rechercher',
-                                          'Search',
-                                        ),
-                                        border: InputBorder.none,
-                                        enabledBorder: InputBorder.none,
-                                        focusedBorder: InputBorder.none,
-                                        filled: false,
-                                        isCollapsed: true,
-                                        contentPadding:
-                                            const EdgeInsets.symmetric(
-                                              vertical: 13,
-                                            ),
-                                      ),
-                                    ),
-                                  ),
-                                  if (_query.text.isNotEmpty)
-                                    ArcheIconButton(
-                                      icon: LucideIcons.x,
-                                      tooltip: tr(context, 'Effacer', 'Clear'),
-                                      width: 44,
-                                      height: 44,
-                                      iconSize: 18,
-                                      onPressed: () {
-                                        _query.clear();
-                                        _schedule('');
-                                      },
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Flexible(
-                      fit: FlexFit.loose,
-                      child: ConstrainedBox(
-                        // Grows with the results up to the space left above the
-                        // keyboard (the padding around the panel bounds it).
-                        constraints: const BoxConstraints(maxHeight: 900),
-                        child: _resultsView(context, hasQuery),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              child: _resultsView(context, hasQuery),
             ),
           ),
         ),
@@ -1201,15 +1330,30 @@ class _SearchOverlayState extends State<_SearchOverlay> {
 
   Widget _resultsView(BuildContext context, bool hasQuery) {
     final p = Palette.of(context);
-    // EmptyNotice centres itself in the space it is given; inside a Column it
-    // gets unbounded height and hugs its content, so the panel never grows
-    // taller than needed (and never shrinks again when the keyboard opens).
-    Widget notice(EmptyNotice child) =>
-        Column(mainAxisSize: MainAxisSize.min, children: [child]);
+    Widget notice(EmptyNotice child) => Center(child: child);
     if (_error != null) {
-      return notice(EmptyNotice(widget.errorText(_error!)));
+      return notice(
+        EmptyNotice(
+          widget.errorText(_error!),
+          action: TextButton(
+            onPressed: _load,
+            child: Text(tr(context, 'Réessayer', 'Retry')),
+          ),
+        ),
+      );
     }
-    if (!hasQuery) return const SizedBox.shrink();
+    if (!hasQuery) {
+      return notice(
+        EmptyNotice(
+          tr(
+            context,
+            'Recherchez dans vos fichiers et dossiers.',
+            'Search your files and folders.',
+          ),
+          icon: LucideIcons.search,
+        ),
+      );
+    }
     if (_pending && _results.isEmpty) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 8),
@@ -1711,7 +1855,9 @@ class _DestinationPageState extends State<DestinationPage> {
           resizeToAvoidBottomInset: false,
           appBar: AppBar(
             automaticallyImplyLeading: false,
-            leading: _trail.length > 1 ? BackButton(onPressed: _back) : null,
+            leading: _trail.length > 1
+                ? BackButton(onPressed: _back)
+                : const CloseButton(),
             title: Text(t('Sélection d’un dossier', 'Select a folder')),
             actions: [
               if (space != null) ...[

@@ -265,7 +265,7 @@ void main() {
       expect(find.text('Community garden'), findsOneWidget);
       await _capture('spaces');
 
-      await tester.tap(find.text('Tasks'));
+      await tester.tap(find.byTooltip('Tasks'));
       await tester.pumpAndSettle();
       expect(find.text('Winter photos.zip'), findsOneWidget);
       await _capture('transfers');
@@ -292,12 +292,17 @@ void main() {
     );
     await tester.tap(find.text('My files'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('New folder'));
+    await tester.tap(find.byTooltip('New folder'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField), 'Garden photos');
     await tester.pump(const Duration(milliseconds: 600));
     await _capture('share');
-    await tester.tap(find.text('Cancel'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Cancel'),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 1));
   });

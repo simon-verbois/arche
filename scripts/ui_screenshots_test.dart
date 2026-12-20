@@ -11,6 +11,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -363,15 +364,14 @@ Future<void> _capture(String name) => expectLater(
   matchesGoldenFile('../artifacts/review/$name.png'),
 );
 
-Finder _menuScroll() => find.descendant(
-  of: find.byType(SizeTransition),
-  matching: find.byType(Scrollable),
-);
-
 Future<void> _pickMenuAction(WidgetTester tester, String label) async {
-  final action = find.widgetWithText(PopupMenuItem<String>, label);
+  final action = find.widgetWithText(ActionRow, label);
   if (action.hitTestable().evaluate().isEmpty) {
-    await tester.scrollUntilVisible(action, 80, scrollable: _menuScroll());
+    final scroll = find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(action, 80, scrollable: scroll);
     await tester.pumpAndSettle();
   }
   expect(action.hitTestable(), findsOneWidget);
@@ -500,20 +500,19 @@ void main() {
     Sessions sessions,
     HttpServer server, {
     int? port,
+    Finder? ready,
   }) async {
     final target = port ?? server.port;
     await tester.runAsync(
       () => HttpOverrides.runWithHttpOverrides(() async {
         await tester.pumpWidget(Arche(preferences, sessions));
-        await _waitFor(tester, find.text('Garden plan.pdf'));
+        await _waitFor(tester, ready ?? find.text('Garden plan.pdf'));
       }, _Overrides(target)),
     );
     await _settle(tester);
   }
 
-  testWidgets('file menu stays anchored and scrolls on a short screen', (
-    tester,
-  ) async {
+  testWidgets('file actions open in a scrollable bottom sheet', (tester) async {
     _delay = Duration.zero;
     final (preferences, sessions, server) = await setup(
       tester,
@@ -522,28 +521,34 @@ void main() {
     try {
       await launch(tester, preferences, sessions, server);
       final trigger = find.byTooltip('Actions for Garden plan.pdf');
-      final close = find.byTooltip('Close');
-      final triggerRect = tester.getRect(trigger);
+      final sheet = find.byType(BottomSheet);
       await tester.tap(trigger);
       await tester.pumpAndSettle();
-      expect(tester.getRect(close), triggerRect);
+      expect(sheet, findsOneWidget);
       await _capture('drawer-fits');
-      await tester.tap(close);
+      await _systemBack(tester);
       await tester.pumpAndSettle();
-      expect(find.text('Make available offline'), findsNothing);
+      expect(sheet, findsNothing);
 
-      tester.view.physicalSize = const Size(411, 560) * 2.625;
-      await tester.pumpAndSettle();
       await tester.tap(trigger);
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(411, 420) * 2.625;
       await tester.pumpAndSettle();
       await _capture('drawer-full');
-      await tester.drag(_menuScroll(), const Offset(0, -400));
+      await tester.scrollUntilVisible(
+        find.text('Move to trash'),
+        90,
+        scrollable: find.descendant(
+          of: sheet,
+          matching: find.byType(Scrollable),
+        ),
+      );
       await tester.pumpAndSettle();
-      expect(find.text('Delete').hitTestable(), findsOneWidget);
+      expect(find.text('Move to trash').hitTestable(), findsOneWidget);
       await _capture('drawer-full-scrolled');
-      await tester.tapAt(const Offset(15, 50));
+      await _systemBack(tester);
       await tester.pumpAndSettle();
-      expect(close, findsNothing);
+      expect(sheet, findsNothing);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(() => server.close(force: true));
@@ -665,17 +670,17 @@ void main() {
       final receipts = find.text('Receipts');
       final search = find.byTooltip('Search');
       final add = find.byTooltip('Add');
-      final addInk = find.descendant(of: add, matching: find.byType(InkWell));
-      final header = find.byType(PageHead);
+      final addButton = find.widgetWithIcon(IconButton, LucideIcons.plus);
+      final sort = find.byTooltip('Sort');
       final firstRowOrigin = tester.getTopLeft(archive);
       final searchRect = tester.getRect(search);
       final addRect = tester.getRect(add);
-      final headerRect = tester.getRect(header);
+      final headerRect = tester.getRect(sort);
 
       void expectControlsInPlace() {
         expect(tester.getRect(search), searchRect);
         expect(tester.getRect(add), addRect);
-        expect(tester.getRect(header), headerRect);
+        expect(tester.getRect(sort), headerRect);
       }
 
       void expectFavoriteBadge() {
@@ -693,13 +698,13 @@ void main() {
       }
 
       expectFavoriteBadge();
-      expect(tester.widget<InkWell>(addInk).onTap, isNotNull);
+      expect(tester.widget<IconButton>(addButton).onPressed, isNotNull);
 
       await tester.tap(archive);
       await tester.pump();
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
       expectControlsInPlace();
-      expect(tester.widget<InkWell>(addInk).onTap, isNull);
+      expect(tester.widget<IconButton>(addButton).onPressed, isNull);
 
       archives.complete();
       await tester.runAsync(() => _waitFor(tester, receipts));
@@ -820,7 +825,13 @@ void main() {
           ('Winter photos.zip', false),
         ];
         await preferences.put('layout', 'grid');
-        await launch(tester, preferences, sessions, server);
+        await launch(
+          tester,
+          preferences,
+          sessions,
+          server,
+          ready: find.text('Drone'),
+        );
         await _settle(tester, 800);
         await _capture('grid-$label');
         await tester.pumpWidget(const SizedBox.shrink());
@@ -954,7 +965,7 @@ void main() {
       }
 
       const palette = Palette(false);
-      expect(await rowColor(), palette.surface);
+      expect(await rowColor(), palette.bg);
       await pen.removePointer();
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: sample);
@@ -980,7 +991,6 @@ void main() {
       );
       try {
         await preferences.put('layout', layout);
-        await preferences.put('navigationActions', 'floating');
         await launch(tester, preferences, sessions, server);
         await tester.tap(find.text('Documents'));
         await tester.runAsync(() => _waitFor(tester, find.text('Taxes')));
@@ -1002,24 +1012,16 @@ void main() {
         final rect = tester.getRect(row);
         final pixels = position.pixels;
         final extent = position.maxScrollExtent;
-        final select = find.byTooltip('Select');
-        final selectRect = tester.getRect(select);
-
-        await tester.tap(select);
+        expect(find.byTooltip('Select'), findsNothing);
+        await tester.longPress(row);
         await tester.pumpAndSettle();
-        expect(tester.getRect(row), rect);
-        expect(tester.getRect(select), selectRect);
-        expect(position.pixels, pixels);
-        expect(position.maxScrollExtent, extent);
-
-        await tester.tap(row);
-        await tester.pumpAndSettle();
+        expect(find.text('1 selected'), findsOneWidget);
         expect(find.byTooltip('Actions on selection'), findsOneWidget);
         expect(tester.getRect(row), rect);
         expect(position.pixels, pixels);
         expect(position.maxScrollExtent, extent);
 
-        await tester.tap(select);
+        await tester.tap(find.byTooltip('Close'));
         await tester.pumpAndSettle();
         expect(tester.getRect(row), rect);
         expect(position.pixels, pixels);
@@ -1050,6 +1052,13 @@ void main() {
       await tester.tap(find.text('Photos'));
       await _settle(tester, 300);
       await _capture('selection-2-second-item');
+      expect(find.text('2 selected'), findsOneWidget);
+      await tester.tap(find.byTooltip('Select all'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Select none'), findsOneWidget);
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Select all'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 5));
     } finally {
@@ -1142,7 +1151,7 @@ void main() {
 
   for (final dark in [false, true]) {
     testWidgets(
-      'floating bar uses the top bar color (${dark ? 'dark' : 'light'})',
+      'fixed navigation stays visible while scrolling (${dark ? 'dark' : 'light'})',
       (tester) async {
         _delay = Duration.zero;
         dispatcher.platformBrightnessTestValue = dark
@@ -1153,21 +1162,20 @@ void main() {
           const Size(377, 769),
         );
         try {
-          // Long list: rows scroll under the floating bar.
+          // A long list makes the navigation bar visible throughout scrolling.
           _names = [
             ('Garden plan.pdf', false),
             for (var i = 1; i <= 14; i++) ('Report $i.pdf', false),
           ];
-          await preferences.put('navigation', 'oneui');
           await launch(tester, preferences, sessions, server);
-          await _capture('floating-bar-long-${dark ? 'dark' : 'light'}');
-          // Text and icons scroll under the bar: that is where the blur shows.
+          await _capture('fixed-nav-long-${dark ? 'dark' : 'light'}');
+          // The navigation bar stays fixed while the file list scrolls.
           await tester.drag(
             find.byType(Scrollable).first,
             const Offset(0, -75),
           );
           await _settle(tester);
-          await _capture('floating-bar-scrolled-${dark ? 'dark' : 'light'}');
+          await _capture('fixed-nav-scrolled-${dark ? 'dark' : 'light'}');
         } finally {
           _names = _defaultNames;
           await tester.pumpWidget(const SizedBox.shrink());
@@ -1250,10 +1258,12 @@ void main() {
           await tester.pumpAndSettle();
           expect(updates.stage, UpdateStage.downloading);
           await _capture('update-3b-closed-$name');
-          await showUpdateDialog(
-            tester.element(find.byType(Scaffold).first),
-            updates,
-          ).timeout(Duration.zero, onTimeout: () {});
+          unawaited(
+            showUpdateDialog(
+              tester.element(find.byType(Scaffold).first),
+              updates,
+            ),
+          );
           await tester.pumpAndSettle();
           await tester.tap(find.text('Cancel'));
           await tester.pumpAndSettle();
@@ -1501,15 +1511,22 @@ void main() {
 
       await tester.tap(find.byTooltip('Search'));
       await tester.pumpAndSettle();
+      final resultName = find.descendant(
+        of: find.byType(ListView),
+        matching: find.text('Documents'),
+      );
       await access(tester, server, () async {
         await tester.enterText(find.byType(TextField), 'Documents');
-        await _waitFor(tester, find.text('Documents').hitTestable().last);
+        await _waitFor(tester, resultName.hitTestable());
       });
-      await access(
-        tester,
-        server,
-        () => tester.tap(find.text('Documents').hitTestable().last),
+      final result = find.ancestor(
+        of: resultName.hitTestable(),
+        matching: find.byType(InkWell),
       );
+      expect(result, findsOneWidget);
+      await access(tester, server, () => tester.tap(result));
+      await tester.pumpAndSettle();
+      expect(moveHere, findsOneWidget);
       await access(tester, server, () => tester.tap(moveHere));
       // The name can appear twice now that the folder is also the page title.
       expect(find.text('Taxes'), findsWidgets);
@@ -1697,27 +1714,20 @@ void main() {
         ];
         await launch(tester, preferences, sessions, server);
 
-        if (dark) {
-          await step(() => preferences.put('navigationActions', 'floating'));
-        }
         await step(() => tester.tap(find.byTooltip('Sort')));
         await step(() => tester.tap(find.text('Size')));
         expect(preferences.value('sort', 'name'), 'size');
         await step(() => tester.tap(find.byTooltip('Sort')));
         await step(() => tester.tap(find.text('Name')));
-        await step(() => tester.tap(find.byTooltip('Select')));
-        await step(() => tester.tap(find.text('Garden plan.pdf')));
+        await step(() => tester.longPress(find.text('Garden plan.pdf')));
         await step(() => tester.tap(find.byTooltip('Actions on selection')));
-        expect(
-          find.widgetWithText(PopupMenuItem<String>, 'Export'),
-          findsOneWidget,
-        );
+        expect(find.widgetWithText(ActionRow, 'Export'), findsOneWidget);
         await step(() => tester.tapAt(const Offset(20, 40)));
-        await step(() => tester.tap(find.byTooltip('Select')));
+        await step(() => tester.tap(find.byTooltip('Close')));
         await step(() => tester.tap(find.byTooltip('Add')));
-        expect(find.byType(PopupMenuItem<String>), findsNWidgets(3));
-        await _capture('home-add-popup-$name');
-        await step(() => tester.tap(find.text('New folder')));
+        expect(find.widgetWithText(ActionRow, 'Import files'), findsOneWidget);
+        await _capture('home-add-sheet-$name');
+        await step(() => tester.tap(find.text('Create a folder')));
         await step(() => tester.tap(find.text('Cancel')));
 
         // Markdown reader.
@@ -1732,7 +1742,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 400));
         await _capture('readers-2-markdown-menu-$name');
         // A tap anywhere else (here on the bar) folds it back.
-        await tester.tapAt(const Offset(188, 40));
+        await tester.tap(find.byTooltip('Close'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 80));
         await _capture('readers-2b-menu-closing-$name');
@@ -1976,25 +1986,25 @@ void main() {
     try {
       await launch(tester, preferences, sessions, server);
       await _settle(tester, 1500);
-      expect(find.text('Files'), findsOneWidget);
+      expect(find.text('My files'), findsOneWidget);
       await tester.tap(find.text('Documents'));
       await _settle(tester, 800);
       expect(find.text('Documents'), findsOneWidget);
-      expect(find.text('Files'), findsNothing);
+      expect(find.text('My files'), findsNothing);
       await tester.tap(find.text('Taxes'));
       await _settle(tester, 800);
       await _capture('title-1-subfolder');
       expect(find.text('Taxes'), findsOneWidget);
-      expect(find.byTooltip('Parent folder'), findsOneWidget);
+      expect(find.byTooltip('Back'), findsOneWidget);
       // The arrow before the title goes up one folder at a time.
-      await tester.tap(find.byTooltip('Parent folder'));
+      await tester.tap(find.byTooltip('Back'));
       await _settle(tester, 800);
       expect(find.text('Documents'), findsOneWidget);
       await _capture('title-1b-after-arrow');
-      await tester.tap(find.byTooltip('Parent folder'));
+      await tester.tap(find.byTooltip('Back'));
       await _settle(tester, 800);
-      expect(find.text('Files'), findsOneWidget);
-      expect(find.byTooltip('Parent folder'), findsNothing);
+      expect(find.text('My files'), findsOneWidget);
+      expect(find.byTooltip('Back'), findsNothing);
       await _capture('title-1c-root');
       await tester.tap(find.byTooltip('Search'));
       await tester.pumpAndSettle();

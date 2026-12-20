@@ -159,6 +159,11 @@ extension _AccountActions on _HomeState {
                 ),
               ),
             ),
+            action(
+              'add',
+              LucideIcons.userPlus,
+              t('Ajouter une instance', 'Add an instance'),
+            ),
             if (account != null && _cloud != null)
               action('trash', LucideIcons.trash2, t('Corbeille', 'Trash')),
             action(
@@ -177,6 +182,8 @@ extension _AccountActions on _HomeState {
           if (item.id != account?.id) await _activateAccount(item);
         case 'settings':
           await _settings();
+        case 'add':
+          await _addAccount();
         case 'trash':
           final cloud = _cloud;
           if (cloud == null) return;
@@ -632,8 +639,16 @@ class _SignInPageState extends State<_SignInPage> {
               padding: const EdgeInsets.all(24),
               shrinkWrap: true,
               children: [
-                const Wordmark(size: 44),
-                const SizedBox(height: 26),
+                const Wordmark(size: 36),
+                const SizedBox(height: 22),
+                Text(
+                  t(
+                    'Adresse de l’instance OpenCloud',
+                    'OpenCloud instance address',
+                  ),
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 10),
                 Form(
                   key: _form,
                   child: AutofillGroup(
@@ -773,50 +788,6 @@ class _TrashPageState extends State<TrashPage> {
     }
   });
 
-  Widget _overlayButton({
-    required IconData icon,
-    required String label,
-    required VoidCallback? onPressed,
-    required Color color,
-    required Color foreground,
-  }) => GlassSurface(
-    color: color,
-    gradient: color == Palette.of(context).accent
-        ? Palette.of(context).brandGradient
-        : null,
-    opacity: .78,
-    shape: RoundedRectangleBorder(
-      side: color == Palette.of(context).accent
-          ? BorderSide.none
-          : BorderSide(color: Palette.of(context).line),
-      borderRadius: BorderRadius.circular(kBarControlSize / 3),
-    ),
-    child: InkWell(
-      onTap: onPressed,
-      child: SizedBox(
-        height: kBarControlSize,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 21, color: foreground),
-              const SizedBox(width: 9),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: foreground,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-
   Future<void> _apply(List<CloudFile> items, {required String mode}) async {
     String t(String fr, String en) => tr(context, fr, en);
     if (busy) return;
@@ -876,143 +847,129 @@ class _TrashPageState extends State<TrashPage> {
     final batch = loaded.where((file) => selected.contains(file.key)).toList();
     return Scaffold(
       resizeToAvoidBottomInset: false,
-      appBar: AppBar(title: Text(t('Corbeille', 'Trash'))),
-      body: Stack(
-        children: [
-          Column(
-            children: [
-              if (widget.spaces.length > 1)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: ChipStrip(
-                    [
-                      for (final entry in widget.spaces)
-                        entry.type == 'personal'
-                            ? t('Mes fichiers', 'My files')
-                            : entry.name,
-                    ],
-                    index,
-                    (next) {
-                      if (busy || index == next) return;
-                      setState(() {
-                        index = next;
-                        selected.clear();
-                        files = _load();
-                      });
-                    },
-                  ),
-                ),
-              Expanded(
-                child: FutureBuilder(
-                  future: files,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState != ConnectionState.done) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
-                    if (snapshot.hasError) {
-                      return EmptyNotice(widget.errorText(snapshot.error!));
-                    }
-                    final items = snapshot.data ?? [];
-                    if (items.isEmpty) {
-                      return EmptyNotice(
-                        t('Corbeille vide', 'Trash is empty'),
-                        icon: LucideIcons.trash2,
-                      );
-                    }
-                    return Column(
-                      children: [
-                        Expanded(
-                          child: ListView.builder(
-                            padding: const EdgeInsets.only(bottom: 100),
-                            itemCount: items.length,
-                            itemBuilder: (context, index) {
-                              final file = items[index];
-                              return CheckboxListTile(
-                                value: selected.contains(file.key),
-                                title: Text(file.name),
-                                secondary: TypeIcon(file),
-                                subtitle: Text(fileMeta(context, file)),
-                                onChanged: busy
-                                    ? null
-                                    : (value) => setState(() {
-                                        if (value == true) {
-                                          selected.add(file.key);
-                                        } else {
-                                          selected.remove(file.key);
-                                        }
-                                      }),
-                              );
-                            },
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
+      appBar: AppBar(
+        title: Text(
+          batch.isEmpty
+              ? t('Corbeille', 'Trash')
+              : t(
+                  '{name} sélectionné(s)',
+                  '{name} selected',
+                ).replaceFirst('{name}', '${batch.length}'),
+        ),
+        actions: [
           if (loaded.isNotEmpty)
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: 16,
-              child: SafeArea(
-                child: Row(
+            IconButton(
+              tooltip: everything
+                  ? t('Tout désélectionner', 'Select none')
+                  : t('Tout sélectionner', 'Select all'),
+              icon: Icon(
+                everything ? LucideIcons.squareCheckBig : LucideIcons.square,
+              ),
+              onPressed: busy ? null : _toggleAll,
+            ),
+        ],
+      ),
+      bottomNavigationBar: batch.isEmpty
+          ? null
+          : SafeArea(
+              minimum: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      style: sheetSecondaryStyle(context).copyWith(
+                        foregroundColor: WidgetStatePropertyAll(p.danger),
+                      ),
+                      onPressed: busy
+                          ? null
+                          : () => _apply(batch, mode: 'delete'),
+                      child: Text(t('Supprimer', 'Delete')),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton(
+                      style: sheetPrimaryStyle(context),
+                      onPressed: busy
+                          ? null
+                          : () => _apply(batch, mode: 'restore'),
+                      child: Text(t('Restaurer', 'Restore')),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+      body: Column(
+        children: [
+          if (widget.spaces.length > 1)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: ChipStrip(
+                [
+                  for (final entry in widget.spaces)
+                    entry.type == 'personal'
+                        ? t('Mes fichiers', 'My files')
+                        : entry.name,
+                ],
+                index,
+                (next) {
+                  if (busy || index == next) return;
+                  setState(() {
+                    index = next;
+                    selected.clear();
+                    files = _load();
+                  });
+                },
+              ),
+            ),
+          Expanded(
+            child: FutureBuilder(
+              future: files,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                if (snapshot.hasError) {
+                  return EmptyNotice(widget.errorText(snapshot.error!));
+                }
+                final items = snapshot.data ?? [];
+                if (items.isEmpty) {
+                  return EmptyNotice(
+                    t('Corbeille vide', 'Trash is empty'),
+                    icon: LucideIcons.trash2,
+                  );
+                }
+                return Column(
                   children: [
-                    if (batch.isNotEmpty) ...[
-                      Expanded(
-                        child: _overlayButton(
-                          icon: LucideIcons.undo2,
-                          label: t('Restaurer', 'Restore'),
-                          onPressed: busy
-                              ? null
-                              : () => _apply(batch, mode: 'restore'),
-                          color: p.accent,
-                          foreground: p.onBrand,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _overlayButton(
-                          icon: LucideIcons.trash2,
-                          label: t('Supprimer', 'Delete'),
-                          onPressed: busy
-                              ? null
-                              : () => _apply(batch, mode: 'delete'),
-                          color: p.bg,
-                          foreground: p.danger,
-                        ),
-                      ),
-                    ] else
-                      const Spacer(),
-                    const SizedBox(width: 12),
-                    Tooltip(
-                      message: everything
-                          ? t('Tout désélectionner', 'Select none')
-                          : t('Tout sélectionner', 'Select all'),
-                      child: GlassSurface(
-                        color: p.bg,
-                        shape: CircleBorder(side: BorderSide(color: p.line)),
-                        child: InkWell(
-                          onTap: busy ? null : _toggleAll,
-                          customBorder: const CircleBorder(),
-                          child: SizedBox(
-                            width: kBarControlSize,
-                            height: kBarControlSize,
-                            child: Icon(
-                              LucideIcons.squareCheckBig,
-                              size: 22,
-                              color: everything ? p.accent : p.muted,
-                            ),
-                          ),
-                        ),
+                    Expanded(
+                      child: ListView.builder(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        itemCount: items.length,
+                        itemBuilder: (context, index) {
+                          final file = items[index];
+                          return CheckboxListTile(
+                            value: selected.contains(file.key),
+                            title: Text(file.name),
+                            secondary: TypeIcon(file),
+                            subtitle: Text(fileMeta(context, file)),
+                            onChanged: busy
+                                ? null
+                                : (value) => setState(() {
+                                    if (value == true) {
+                                      selected.add(file.key);
+                                    } else {
+                                      selected.remove(file.key);
+                                    }
+                                  }),
+                          );
+                        },
                       ),
                     ),
                   ],
-                ),
-              ),
+                );
+              },
             ),
+          ),
         ],
       ),
     );

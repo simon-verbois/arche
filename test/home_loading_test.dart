@@ -12,7 +12,6 @@ import 'package:arche/cloud/opencloud.dart';
 import 'package:arche/cloud/session.dart';
 import 'package:arche/cloud/storage.dart';
 import 'package:arche/main.dart';
-import 'package:arche/ui/nav_bar.dart';
 import 'package:arche/ui/preferences.dart';
 
 class _FixtureClient implements HttpClient {
@@ -137,6 +136,22 @@ void main() {
           }),
         );
 
+        final createdFolder = childUri(root, ['Created']);
+        if (empty) {
+          final pending = Transfer(
+            'pending',
+            TransferKind.upload,
+            childUri(createdFolder, ['pending.txt']),
+            'pending.txt',
+            '',
+          )..status = TransferStatus.paused;
+          File('$accountPath/state.json').writeAsStringSync(
+            jsonEncode({
+              'transfers': [pending.toJson()],
+            }),
+          );
+        }
+
         final messenger = tester.binding.defaultBinaryMessenger;
         for (final (channel, result) in <(MethodChannel, Object?)>[
           (
@@ -161,6 +176,7 @@ void main() {
         final allowDrives = Completer<void>();
         final allowFolder = Completer<void>();
         var rootRequests = 0;
+        var madeFolder = false;
         final server = (await tester.runAsync(() async {
           final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
           server.listen((request) async {
@@ -174,9 +190,17 @@ void main() {
                   'value': [space.data],
                 }),
               );
-            } else if (request.uri.path == root.path) {
-              rootRequests++;
-              await allowFolder.future;
+            } else if (request.method == 'MKCOL' &&
+                request.uri.path == createdFolder.path) {
+              madeFolder = true;
+              response.statusCode = HttpStatus.created;
+            } else if (request.uri.path == root.path ||
+                (madeFolder && request.uri.path == createdFolder.path)) {
+              final isRoot = request.uri.path == root.path;
+              if (isRoot) {
+                rootRequests++;
+                await allowFolder.future;
+              }
               response.statusCode = 207;
               response.headers.contentType = ContentType('application', 'xml');
               String entry(String uri, String name, {bool folder = false}) =>
@@ -184,15 +208,17 @@ void main() {
               <d:response><d:href>$uri</d:href><d:propstat><d:prop>
               <d:displayname>$name</d:displayname>
               <d:resourcetype>${folder ? '<d:collection/>' : ''}</d:resourcetype>
+              <d:permissions>K</d:permissions>
               </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
             ''';
               response.write('''
               <d:multistatus xmlns:d="DAV:">
-              ${entry(root.path, 'My files', folder: true)}
-              ${List.generate(8, (index) {
-                final name = 'file ${index + 1}.txt';
-                return entry('${root.path}/$name', name);
-              }).join()}
+              ${entry(request.uri.path, isRoot ? 'My files' : 'Created', folder: true)}
+              ${isRoot ? List.generate(8, (index) {
+                      final name = 'file ${index + 1}.txt';
+                      return entry('${root.path}/$name', name);
+                    }).join() : ''}
+              ${isRoot && madeFolder ? entry(createdFolder.path, 'Created', folder: true) : ''}
               </d:multistatus>
             ''');
             } else {
@@ -207,11 +233,11 @@ void main() {
             () => HttpOverrides.runWithHttpOverrides(() async {
               await tester.pumpWidget(Arche(preferences, sessions));
               final cached = find.text(
-                empty ? 'No files to display.' : 'cached.txt',
+                empty ? 'This folder is empty' : 'cached.txt',
               );
               final count = find.text(empty ? '0 item(s)' : '1 item(s)');
               await _pumpUntil(tester, cached);
-              expect(count, findsOneWidget);
+              expect(count, empty ? findsNothing : findsOneWidget);
               expect(find.text('.hidden.txt'), findsNothing);
 
               allowDrives.complete();
@@ -225,7 +251,7 @@ void main() {
               }
               expect(rootRequests, 1);
               expect(cached, findsOneWidget);
-              expect(count, findsOneWidget);
+              expect(count, empty ? findsNothing : findsOneWidget);
 
               allowFolder.complete();
               await _pumpUntil(tester, find.text('file 8.txt'));
@@ -292,8 +318,50 @@ void main() {
               await tester.pumpAndSettle();
               expect(
                 tester.getBottomLeft(total).dy,
-                lessThan(tester.getTopLeft(find.byType(PillNavBar)).dy),
+                lessThan(
+                  tester
+                      .getTopLeft(
+                        find.byWidget(
+                          tester
+                              .widget<Scaffold>(find.byType(Scaffold))
+                              .bottomNavigationBar!,
+                        ),
+                      )
+                      .dy,
+                ),
               );
+
+              if (empty) {
+                tester.view.physicalSize = const Size(390, 844);
+                await tester.pumpAndSettle();
+                await tester.tap(find.byTooltip('Add'));
+                await tester.pumpAndSettle();
+                expect(find.text('In “My files”'), findsOneWidget);
+                await tester.tap(find.text('Create a folder'));
+                await tester.pumpAndSettle();
+                await tester.enterText(find.byType(TextFormField), 'Created');
+                await tester.tap(find.text('Create'));
+                await _pumpUntil(tester, find.text('Open'));
+                expect(madeFolder, isTrue);
+                expect(find.text('My files'), findsOneWidget);
+
+                await tester.pump(const Duration(milliseconds: 300));
+                await tester.tap(find.text('Open'));
+                await _pumpUntil(tester, find.text('pending.txt'));
+                expect(find.text('This folder is empty'), findsOneWidget);
+                expect(find.text('Paused'), findsOneWidget);
+                expect(
+                  find.widgetWithText(FilledButton, 'Upload'),
+                  findsOneWidget,
+                );
+
+                await tester.tap(find.byTooltip('Tasks'));
+                await tester.pumpAndSettle();
+                expect(find.text('Tasks'), findsOneWidget);
+                await tester.tap(find.byTooltip('Back'));
+                await _pumpUntil(tester, find.text('This folder is empty'));
+                expect(find.text('Created'), findsOneWidget);
+              }
             }, _FixtureNetwork(server.port)),
           );
         } finally {

@@ -7,4 +7,7 @@
     <string name="notification_sync">Background synchronization</string>
     <string name="documents_offline">Showing saved content while offline</string>
     <string name="documents_uploading">Uploading files</string>
+    <string name="scan_retake_page">Retake page</string>
+    <string name="scan_finish">Finish scan</string>
+    <string name="scan_add_page">Scan another page</string>
 </resources>

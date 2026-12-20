@@ -26,14 +26,14 @@ class Palette {
   final bool dark;
   static Palette of(BuildContext context) =>
       Palette(Theme.of(context).brightness == Brightness.dark);
-  Color get bg => dark ? const Color(0xff090a0b) : const Color(0xfff3f7fd);
-  Color get surface => dark ? const Color(0xff17191c) : Colors.white;
+  Color get bg => dark ? const Color(0xff141922) : const Color(0xfff7f9fa);
+  Color get surface => dark ? const Color(0xff1e2631) : Colors.white;
   Color get ink => dark ? const Color(0xfff3f4f6) : const Color(0xff0e1d33);
   Color get muted => dark ? const Color(0xffacb1b9) : const Color(0xff5a6b84);
-  Color get line => dark ? const Color(0xff2d3138) : const Color(0xffdde6f3);
-  Color get accent => dark ? const Color(0xffdadee5) : const Color(0xff0a7a93);
-  Color get onAccent => dark ? const Color(0xff16191d) : Colors.white;
-  Color get soft => dark ? const Color(0xff2b3038) : const Color(0xffd7f1f7);
+  Color get line => dark ? const Color(0xff333d4b) : const Color(0xffdde6f3);
+  Color get accent => dark ? const Color(0xff79d4dc) : const Color(0xff0a7a93);
+  Color get onAccent => dark ? const Color(0xff102636) : Colors.white;
+  Color get soft => dark ? const Color(0xff263c49) : const Color(0xffd7f1f7);
 
   /// The logo gradient, for the main actions, with the logo's navy on top.
   LinearGradient get brandGradient => const LinearGradient(
@@ -78,9 +78,19 @@ class Palette {
         titleTextStyle: TextStyle(
           color: ink,
           fontFamily: 'Inter',
-          fontSize: 20,
+          fontSize: 17,
           fontWeight: FontWeight.w700,
           letterSpacing: -.4,
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        titleTextStyle: TextStyle(
+          fontFamily: 'Inter',
+          color: ink,
+          fontSize: 19,
+          fontWeight: FontWeight.w700,
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
@@ -341,14 +351,23 @@ class _LiveDateState extends State<LiveDate> {
   Widget build(BuildContext context) => widget.builder(context);
 }
 
-String fileMeta(BuildContext context, CloudFile file, {bool compact = false}) =>
-    [
-      if (file.folder && file.count != null)
-        amount(context, file.count!, 'élément', 'item'),
-      if (!file.folder && file.size != null) units(context, file.size!),
-      if (file.modified != null)
-        relativeDateLabel(context, file.modified!, compact: compact),
-    ].join(' · ');
+String fileMeta(
+  BuildContext context,
+  CloudFile file, {
+  bool showModifiedLabel = false,
+}) => [
+  if (file.folder && file.count != null)
+    amount(context, file.count!, 'élément', 'item'),
+  if (!file.folder && file.size != null) units(context, file.size!),
+  if (file.modified case final modified?)
+    showModifiedLabel
+        ? tr(
+            context,
+            'Modification : {date}',
+            'Modified: {date}',
+          ).replaceFirst('{date}', relativeDateLabel(context, modified))
+        : relativeDateLabel(context, modified),
+].join(showModifiedLabel ? ', ' : ' · ');
 
 const _amountSingular = {
   'item': {
@@ -413,18 +432,23 @@ class TypeIcon extends StatelessWidget {
     this.expand = false,
     this.favorite = false,
     this.size = 40,
+    this.previewHeight = 60,
   });
   final CloudFile file;
   final Widget? image;
   final bool expand, favorite;
-  final double size;
+  final double size, previewHeight;
 
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final type = file.contentType;
     final (icon, bg, ink) = switch ((file.folder, file.extension)) {
-      (true, _) => (LucideIcons.folder, p.soft, p.accent),
+      (true, _) => (
+        Icons.folder_rounded,
+        expand ? p.soft : Colors.transparent,
+        p.dark ? const Color(0xfff0bd73) : const Color(0xff996319),
+      ),
       (_, 'pdf') => (
         LucideIcons.fileText,
         const Color(0xfffae4e2),
@@ -465,11 +489,17 @@ class TypeIcon extends StatelessWidget {
     final tint = p.dark && !file.folder;
     final tile = Container(
       width: expand ? double.infinity : size,
-      height: expand ? 60 : size,
+      height: expand ? previewHeight : size,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: tint ? ink.withValues(alpha: .2) : bg,
-        borderRadius: BorderRadius.circular(size > 40 ? 18 : 10),
+        borderRadius: BorderRadius.circular(
+          expand
+              ? 9
+              : size > 40
+              ? 18
+              : 10,
+        ),
       ),
       child: Stack(
         fit: StackFit.expand,
@@ -477,7 +507,7 @@ class TypeIcon extends StatelessWidget {
           Center(
             child: Icon(
               icon,
-              size: size > 40 ? 34 : 21,
+              size: expand || file.folder || size > 40 ? 34 : 21,
               color: tint ? Color.lerp(ink, Colors.white, .45) : ink,
             ),
           ),
@@ -900,7 +930,7 @@ class SelectionCheck extends StatelessWidget {
       decoration: BoxDecoration(
         color: selected ? p.accent : Colors.transparent,
         border: selected ? null : Border.all(color: p.muted),
-        borderRadius: BorderRadius.circular(5),
+        shape: BoxShape.circle,
       ),
       child: selected
           ? Icon(LucideIcons.check, size: 15, color: p.onAccent)
@@ -1191,8 +1221,8 @@ class SheetDivider extends StatelessWidget {
 ButtonStyle sheetPrimaryStyle(BuildContext context) {
   final p = Palette.of(context);
   return FilledButton.styleFrom(
-    backgroundColor: p.brandGradient.colors.first,
-    foregroundColor: p.onBrand,
+    backgroundColor: p.accent,
+    foregroundColor: p.onAccent,
     minimumSize: const Size.fromHeight(45),
     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -1245,6 +1275,8 @@ Future<String?> askText(
   bool obscure = false,
   bool allowEmpty = false,
   bool popup = false,
+  Future<void> Function(String)? save,
+  String Function(Object)? errorText,
   String? Function(String)? validate,
 }) async {
   final controller = TextEditingController(text: initial);
@@ -1252,40 +1284,93 @@ Future<String?> askText(
   final result = popup
       ? await showDialog<String>(
           context: context,
+          barrierDismissible: save == null,
           builder: (context) {
-            void submit() {
-              if (form.currentState!.validate()) {
-                Navigator.pop(context, controller.text.trim());
-              }
-            }
+            var saving = false;
+            String? failure;
+            return StatefulBuilder(
+              builder: (context, update) {
+                Future<void> submit() async {
+                  if (saving || !form.currentState!.validate()) return;
+                  final value = controller.text.trim();
+                  if (save == null) {
+                    Navigator.pop(context, value);
+                    return;
+                  }
+                  update(() {
+                    saving = true;
+                    failure = null;
+                  });
+                  try {
+                    await save(value);
+                    if (context.mounted) Navigator.pop(context, value);
+                  } catch (error) {
+                    if (context.mounted) {
+                      update(() {
+                        saving = false;
+                        failure =
+                            errorText?.call(error) ??
+                            tr(
+                              context,
+                              'L’opération a échoué.',
+                              'The operation failed.',
+                            );
+                      });
+                    }
+                  }
+                }
 
-            return AlertDialog(
-              title: Text(title),
-              content: Form(
-                key: form,
-                child: TextFormField(
-                  controller: controller,
-                  autofocus: true,
-                  obscureText: obscure,
-                  decoration: InputDecoration(labelText: label ?? title),
-                  validator: (value) =>
-                      validate?.call(value?.trim() ?? '') ??
-                      (!allowEmpty && (value?.trim().isEmpty ?? true)
-                          ? tr(context, 'Champ requis', 'Required')
-                          : null),
-                  onFieldSubmitted: (_) => submit(),
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(tr(context, 'Annuler', 'Cancel')),
-                ),
-                FilledButton(
-                  onPressed: submit,
-                  child: Text(submitLabel ?? tr(context, 'Valider', 'Confirm')),
-                ),
-              ],
+                return PopScope(
+                  canPop: !saving,
+                  child: AlertDialog(
+                    title: Text(title),
+                    content: Form(
+                      key: form,
+                      child: TextFormField(
+                        controller: controller,
+                        autofocus: true,
+                        readOnly: saving,
+                        obscureText: obscure,
+                        textInputAction: TextInputAction.done,
+                        decoration: InputDecoration(
+                          labelText: label ?? title,
+                          errorText: failure,
+                        ),
+                        validator: (value) =>
+                            validate?.call(value?.trim() ?? '') ??
+                            (!allowEmpty && (value?.trim().isEmpty ?? true)
+                                ? tr(context, 'Champ requis', 'Required')
+                                : null),
+                        onChanged: (_) {
+                          if (failure != null) update(() => failure = null);
+                        },
+                        onFieldSubmitted: (_) => submit(),
+                      ),
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: saving ? null : () => Navigator.pop(context),
+                        child: Text(tr(context, 'Annuler', 'Cancel')),
+                      ),
+                      if (saving)
+                        const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: SizedBox.square(
+                            dimension: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
+                      else
+                        TextButton(
+                          onPressed: submit,
+                          child: Text(
+                            submitLabel ?? tr(context, 'Valider', 'Confirm'),
+                          ),
+                        ),
+                    ],
+                  ),
+                );
+              },
             );
           },
         )

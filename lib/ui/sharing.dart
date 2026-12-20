@@ -39,7 +39,6 @@ class SharesPanel extends StatefulWidget {
     required this.errorText,
     required this.filter,
     required this.showHidden,
-    required this.showTopBorder,
   });
   final OpenCloud cloud;
   final Future<void> Function(CloudFile) open;
@@ -47,7 +46,6 @@ class SharesPanel extends StatefulWidget {
   final int filter;
   final bool showHidden;
 
-  final bool showTopBorder;
   @override
   State<SharesPanel> createState() => _SharesPanelState();
 }
@@ -181,45 +179,32 @@ class _SharesPanelState extends State<SharesPanel> {
         .join(' · ');
   }
 
-  Widget _shareRow(Json item, CloudFile file, bool received, bool topBorder) {
+  Widget _shareRow(Json item, CloudFile file, bool received) {
     final p = Palette.of(context);
-    final border = BorderSide(color: p.line);
-    return Material(
-      color: p.surface,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(
-            top: topBorder ? border : BorderSide.none,
-            bottom: border,
-          ),
+    return Builder(
+      builder: (anchor) => ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+        leading: TypeIcon(file),
+        title: Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Text(
+          _detail(item, received),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: p.muted, fontSize: 12),
         ),
-        child: Builder(
-          builder: (anchor) => ListTile(
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 10,
-              vertical: 3,
-            ),
-            leading: TypeIcon(file),
-            title: Text(
-              file.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-            ),
-            subtitle: Text(
-              _detail(item, received),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: p.muted, fontSize: 11.5),
-            ),
-            trailing: Icon(
-              LucideIcons.ellipsisVertical,
-              size: 21,
-              color: p.muted,
-            ),
-            onTap: () => _openShare(anchor, item, file, received),
-          ),
+        trailing: IconButton(
+          tooltip: tr(context, 'Actions du partage', 'Share actions'),
+          icon: const Icon(LucideIcons.ellipsisVertical),
+          onPressed: () => _openShare(anchor, item, file, received),
         ),
+        onTap: () async {
+          try {
+            final stat = await widget.cloud.propfind(file.uri, depth: '0');
+            if (mounted) await widget.open(stat.firstOrNull ?? file);
+          } catch (error) {
+            if (mounted) _error(context, widget.errorText(error));
+          }
+        },
       ),
     );
   }
@@ -268,12 +253,7 @@ class _SharesPanelState extends State<SharesPanel> {
           itemCount: items.length,
           itemBuilder: (context, index) {
             final (item, file, received) = items[index];
-            return _shareRow(
-              item,
-              file,
-              received,
-              index == 0 && widget.showTopBorder,
-            );
+            return _shareRow(item, file, received);
           },
         );
       },

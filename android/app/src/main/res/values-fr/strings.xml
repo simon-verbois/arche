@@ -7,4 +7,7 @@
     <string name="notification_sync">Synchronisation en arrière-plan</string>
     <string name="documents_offline">Contenu enregistré affiché hors ligne</string>
     <string name="documents_uploading">Envoi des fichiers</string>
+    <string name="scan_retake_page">Reprendre la page</string>
+    <string name="scan_finish">Terminer le scan</string>
+    <string name="scan_add_page">Scanner une autre page</string>
 </resources>

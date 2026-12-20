@@ -41,10 +41,36 @@ Future<bool> editTextFile(
     ) ??
     false;
 
+Future<bool> createTextFile(
+  BuildContext context,
+  AccountStorage storage,
+  Uri folder,
+  String name,
+) async =>
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => _TextEditor(
+          storage: storage,
+          file: CloudFile(
+            uri: childUri(folder, [name]),
+            name: name,
+            folder: false,
+          ),
+          destination: folder,
+        ),
+      ),
+    ) ??
+    false;
+
 class _TextEditor extends StatefulWidget {
-  const _TextEditor({required this.storage, required this.file});
+  const _TextEditor({
+    required this.storage,
+    required this.file,
+    this.destination,
+  });
   final AccountStorage storage;
   final CloudFile file;
+  final Uri? destination;
 
   @override
   State<_TextEditor> createState() => _TextEditorState();
@@ -122,10 +148,17 @@ class _TextEditorState extends State<_TextEditor> {
     }
   }
 
+  bool get _canSave =>
+      _dirty || (_ready && !_saved && widget.destination != null);
+
   bool get _dirty => _ready && !_saved && _text.text != _original;
   String t(String fr, String en) => tr(context, fr, en);
 
   Future<void> _load() async {
+    if (widget.destination != null) {
+      _ready = true;
+      return;
+    }
     final source = await widget.storage.editorSource(widget.file);
     if (await source.length() > _editableBytes) {
       throw const FileSystemException('Size');
@@ -149,14 +182,22 @@ class _TextEditorState extends State<_TextEditor> {
   }
 
   Future<void> _save() async {
-    if (!_dirty || _saving) return;
+    if (!_canSave || _saving) return;
     setState(() => _saving = true);
     try {
       final text = _text.text;
       final output = utf8.encode(
         '${_bom ? '\uFEFF' : ''}${_newline == '\n' ? text : text.replaceAll('\n', _newline)}',
       );
-      await widget.storage.queueTextEdit(widget.file, output);
+      if (widget.destination case final folder?) {
+        await widget.storage.queueUpload(
+          folder,
+          widget.file.name,
+          Stream.value(output),
+        );
+      } else {
+        await widget.storage.queueTextEdit(widget.file, output);
+      }
       if (!mounted) return;
       setState(() {
         _saved = true;
@@ -204,8 +245,8 @@ class _TextEditorState extends State<_TextEditor> {
         child: Scaffold(
           backgroundColor: p.bg,
           appBar: AppBar(
-            backgroundColor: p.surface,
-            toolbarHeight: 66,
+            backgroundColor: p.bg,
+            toolbarHeight: 56,
             leadingWidth: 48,
             titleSpacing: 0,
             shape: Border(bottom: BorderSide(color: p.line)),
@@ -255,7 +296,7 @@ class _TextEditorState extends State<_TextEditor> {
           // Floats over the text, bottom right, like the reading tools.
           floatingActionButton: _ready
               ? OverlayButton(
-                  onPressed: _dirty && !_saving ? _save : null,
+                  onPressed: _canSave && !_saving ? _save : null,
                   tooltip: t('Enregistrer', 'Save'),
                   icon: LucideIcons.save,
                   busy: _saving,

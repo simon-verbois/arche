@@ -26,7 +26,6 @@ import '../cloud/opencloud.dart';
 import '../cloud/storage.dart';
 import '../platform.dart';
 import 'audio.dart';
-import 'nav_bar.dart';
 import 'preferences.dart';
 import 'style.dart';
 import 'text_document.dart';
@@ -40,7 +39,7 @@ part 'readers/pdf.dart';
 part 'readers/text.dart';
 
 const _scaleInertiaMaxExcursion = 0.05;
-const _readerToolbarHeight = 66.0;
+const _readerToolbarHeight = 56.0;
 
 class ReaderPage extends StatefulWidget {
   const ReaderPage({
@@ -129,10 +128,7 @@ class _ReaderPageState extends State<ReaderPage>
 
   EdgeInsets get _scrollPadding =>
       _readingInsets +
-      const EdgeInsets.only(
-        top: _readerToolbarHeight,
-        bottom: kBarControlSize + 32,
-      );
+      const EdgeInsets.only(top: _readerToolbarHeight, bottom: 16);
 
   /// A double tap on a picture zooms in where the finger is; the next one
   /// brings it back to the whole picture.
@@ -519,7 +515,7 @@ class _ReaderPageState extends State<ReaderPage>
     final p = Palette.of(context);
     final size = _file.size;
     return AppBar(
-      backgroundColor: p.surface,
+      backgroundColor: p.bg,
       toolbarHeight: _readerToolbarHeight,
       leadingWidth: 48,
       titleSpacing: 0,
@@ -532,6 +528,22 @@ class _ReaderPageState extends State<ReaderPage>
           onPressed: () => Navigator.of(context).pop(),
         ),
       ),
+      actions: [
+        IconButton(
+          tooltip: t('Actions', 'Actions'),
+          icon: const Icon(LucideIcons.ellipsisVertical),
+          onPressed: () async {
+            final entries = await _menu();
+            if (!mounted ||
+                !_chrome.value ||
+                ModalRoute.of(context)?.isCurrent != true) {
+              return;
+            }
+            final action = await actionSheet(context, _file.name, entries);
+            if (mounted && action != null) await action();
+          },
+        ),
+      ],
       title: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -542,7 +554,7 @@ class _ReaderPageState extends State<ReaderPage>
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
           ),
-          if (size != null)
+          if (size != null && !_isVideo)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(
@@ -637,7 +649,6 @@ class _ReaderPageState extends State<ReaderPage>
   Widget build(BuildContext context) {
     final mediaPlayer = _isAudio || _isVideo;
     final toolbar = _toolbar();
-    final padding = MediaQuery.viewPaddingOf(context);
     return Scaffold(
       // A keyboard in a reader tool must keep the document geometry stable.
       resizeToAvoidBottomInset: false,
@@ -672,29 +683,6 @@ class _ReaderPageState extends State<ReaderPage>
               right: 0,
               child: _ReaderOverlay(visible: _chrome, child: toolbar),
             ),
-          Positioned(
-            right: 16 + padding.right,
-            bottom: 16 + padding.bottom,
-            child: _ReaderOverlay(
-              visible: _chrome,
-              child: Builder(
-                builder: (anchor) => OverlayButton(
-                  tooltip: t('Actions', 'Actions'),
-                  icon: LucideIcons.ellipsis,
-                  onPressed: () async {
-                    final entries = await _menu();
-                    if (!anchor.mounted ||
-                        !_chrome.value ||
-                        ModalRoute.of(anchor)?.isCurrent != true) {
-                      return;
-                    }
-                    final action = await floatingActions(anchor, entries);
-                    if (mounted && action != null) await action();
-                  },
-                ),
-              ),
-            ),
-          ),
         ],
       ),
     );

@@ -7,4 +7,7 @@
     <string name="notification_sync">Sincronización en segundo plano</string>
     <string name="documents_offline">Mostrando contenido guardado sin conexión</string>
     <string name="documents_uploading">Subiendo archivos</string>
+    <string name="scan_retake_page">Volver a capturar la página</string>
+    <string name="scan_finish">Finalizar escaneo</string>
+    <string name="scan_add_page">Escanear otra página</string>
 </resources>

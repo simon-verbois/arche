@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [2026.51.9] - 2026-12-20
+
+### Added
+
+- Scan one or more pages into a PDF and upload it to the current folder. On Android, Arche detects the page edges on the device and lets you adjust the crop before saving.
+- Import an entire folder, take a photo, or create a text or Markdown document from the Add menu.
+- View pending uploads in their destination folder and open a newly created folder from the confirmation.
+
+### Changed
+
+- Files, Spaces, Shares, and Favorites use a fixed bottom bar, with Tasks accessible from the header. Search opens on its own screen.
+- Start multiple selection by holding a file or folder. The header shows the count, Select all, and the available actions.
+- File actions open from the bottom with a preview and file details. Grid previews sit above their names, and the video reader shows progress while preparing the video.
+- The updated light and dark themes extend to account screens, the destination picker, the trash, settings, and readers.
+
 ## [2026.51.8] - 2026-12-17
 
 ### Changed

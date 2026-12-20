@@ -121,7 +121,29 @@ class _VideoReaderState extends State<_VideoReader> {
         );
       }
       if (snapshot.connectionState != ConnectionState.done) {
-        return const Center(child: CircularProgressIndicator());
+        return Stack(
+          alignment: Alignment.center,
+          children: [
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: LinearProgressIndicator(
+                minHeight: 2,
+                semanticsLabel: tr(
+                  context,
+                  'Chargement de la vidéo',
+                  'Loading video',
+                ),
+              ),
+            ),
+            Icon(
+              Icons.video_file_rounded,
+              size: 96,
+              color: Palette.of(context).muted,
+            ),
+          ],
+        );
       }
       final controller = _player!;
       return Column(

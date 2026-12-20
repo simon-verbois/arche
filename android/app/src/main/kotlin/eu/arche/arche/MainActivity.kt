@@ -29,6 +29,7 @@ class MainActivity : AudioServiceFragmentActivity() {
     }
 
     companion object {
+        private const val SCAN_DOCUMENT_REQUEST = 73
         private const val MAX_INCOMING_FILES = 50
         private const val MAX_INCOMING_FILE_BYTES = 2L * 1024 * 1024 * 1024
         private const val MAX_INCOMING_TOTAL_BYTES = 2L * 1024 * 1024 * 1024
@@ -40,8 +41,96 @@ class MainActivity : AudioServiceFragmentActivity() {
     private var pendingShare: Intent? = null
     private var pendingUpdate = false
     private var pendingDownload: PendingDownload? = null
+    private var pendingScan: MethodChannel.Result? = null
     private val downloads = mutableMapOf<Int, DownloadTarget>()
     private var nextDownloadId = 1
+
+    private fun scanDocument(result: MethodChannel.Result) {
+        check(pendingScan == null)
+        // The local scanner works even when Play Services cannot load its scanner.
+        val intent = Intent(this, DocumentScanActivity::class.java)
+        pendingScan = result
+        try {
+            startActivityForResult(intent, SCAN_DOCUMENT_REQUEST)
+        } catch (error: Exception) {
+            pendingScan = null
+            throw error
+        }
+    }
+
+    private fun finishDocumentScan(resultCode: Int, data: Intent?) {
+        val result = pendingScan ?: return
+        pendingScan = null
+        val error = data?.getStringExtra(DocumentScanActivity.ERROR)
+        if (error != null) {
+            result.error("scan", error, null)
+        } else {
+            result.success(data?.getStringExtra(DocumentScanActivity.PDF_PATH))
+        }
+    }
+
+    private fun stageImportDirectory(tree: Uri, result: MethodChannel.Result) {
+        worker.execute {
+            var staging: File? = null
+            try {
+                val root = DocumentsContract.getTreeDocumentId(tree)
+                val document = DocumentsContract.buildDocumentUriUsingTree(tree, root)
+                val rootName = contentResolver.query(
+                    document,
+                    arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                    null, null, null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                } ?: throw IOException("Folder name unavailable")
+                val temporary = File(cacheDir, "folder-import-${java.util.UUID.randomUUID()}")
+                if (!temporary.mkdir()) throw IOException("Could not stage folder")
+                staging = temporary
+                val directory = importChild(temporary, rootName)
+                copyImportTree(tree, root, directory, mutableSetOf())
+                runOnUiThread { result.success(directory.path) }
+            } catch (error: Exception) {
+                staging?.deleteRecursively()
+                runOnUiThread { result.error("folderImport", error.localizedMessage, null) }
+            }
+        }
+    }
+
+    private fun importChild(parent: File, name: String): File {
+        if (name.isBlank() || name == "." || name == ".." ||
+            name.any { it == '/' || it == '\\' || it.code < 32 }) {
+            throw IOException("Invalid document name")
+        }
+        return File(parent, name)
+    }
+
+    private fun copyImportTree(tree: Uri, id: String, directory: File, ancestors: MutableSet<String>) {
+        if (!ancestors.add(id) || !directory.mkdir()) throw IOException("Could not stage folder")
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
+        val columns = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        val entries = contentResolver.query(children, columns, null, null, null)?.use { cursor ->
+            buildList<Triple<String, String, String>> {
+                while (cursor.moveToNext()) {
+                    add(Triple(cursor.getString(0), cursor.getString(1), cursor.getString(2)))
+                }
+            }
+        } ?: throw IOException("Could not read folder")
+        for ((childId, name, mime) in entries) {
+            val child = importChild(directory, name)
+            if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                copyImportTree(tree, childId, child, ancestors)
+            } else {
+                if (!child.createNewFile()) throw IOException("Duplicate document name")
+                val uri = DocumentsContract.buildDocumentUriUsingTree(tree, childId)
+                val source = contentResolver.openInputStream(uri) ?: throw IOException("Could not read document")
+                source.use { input -> child.outputStream().use { input.copyTo(it) } }
+            }
+        }
+        ancestors.remove(id)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         configureNotifications(this)
@@ -87,6 +176,11 @@ class MainActivity : AudioServiceFragmentActivity() {
                     }
                     "hasIncoming" -> result.success(pendingShare != null)
                     "incoming" -> readShare(result)
+                    "scanDocument" -> scanDocument(result)
+                    "stageImportDirectory" -> stageImportDirectory(
+                        Uri.parse(requireNotNull(call.argument<String>("uri"))),
+                        result
+                    )
                     "scheduleTransferRecovery" -> {
                         TransferRecoveryJob.schedule(
                             this,
@@ -374,6 +468,10 @@ class MainActivity : AudioServiceFragmentActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == SCAN_DOCUMENT_REQUEST) {
+            finishDocumentScan(resultCode, data)
+            return
+        }
         if (requestCode == 72) {
             val pending = pendingDownload ?: return
             pendingDownload = null

@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:collection/collection.dart' show compareNatural;
 import 'package:dio/dio.dart';
+import 'package:cunning_document_scanner/cunning_document_scanner.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter/foundation.dart' show SynchronousFuture, listEquals;
@@ -19,7 +20,6 @@ import '../cloud/session.dart';
 import '../cloud/storage.dart';
 import '../platform.dart';
 import "audio.dart";
-import 'nav_bar.dart';
 import 'updates.dart';
 import 'preferences.dart';
 import 'preview_cache.dart';
@@ -107,6 +107,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Future<Uint8List>? _avatar;
 
   String t(String fr, String en) => tr(context, fr, en);
+  String _withName(String fr, String en, String name) =>
+      t(fr, en).replaceFirst('{name}', name);
+
   Account? get _account => widget.sessions.current;
   OpenCloud? get _cloud => _store?.cloud;
   Preferences get _prefs => widget.preferences;
@@ -368,12 +371,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             item.status == TransferStatus.done,
       )) {
         if (!_finishedUploads.add(item.id) || folder == null) continue;
-        final parent = item.uri.replace(
-          pathSegments: item.uri.pathSegments.take(
-            item.uri.pathSegments.length - 1,
-          ),
-        );
-        refresh |= OpenCloud.pathKey(parent) == OpenCloud.pathKey(folder);
+        refresh |= _belongsToFolder(item, folder);
       }
       if (refresh) {
         scheduleMicrotask(() {
@@ -619,6 +617,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       return;
     }
     if (_store == null) return;
+    if (tab != TabPage.transfers) _beforeTasks = null;
     if (_scroll.hasClients) _scroll.jumpTo(0);
     ++_revision;
     setState(() {
@@ -681,6 +680,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         _selection = false;
         _selected.clear();
       });
+    } else if (_tab == TabPage.transfers) {
+      await _closeTasks();
     } else if (_stack.length > 1) {
       setState(_stack.removeLast);
       await _loadFolder();
@@ -776,6 +777,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         _tab == TabPage.favorites;
     return browsing && folder != null && folder.isNotEmpty
         ? folder
+        : _tab == TabPage.files
+        ? t('Mes fichiers', 'My files')
         : _tabName(_tab);
   }
 
@@ -968,62 +971,22 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     );
   }
 
-  bool get _oneUi => _prefs.value('navigation', 'oneui') == 'oneui';
-
-  /// One UI layout with the page actions next to the bar (default) rather than
-  /// floating above a full-width bar.
-  bool get _inlineActions =>
-      _oneUi && _prefs.value('navigationActions', 'inline') == 'inline';
-
-  Widget _nav() => _oneUi ? _floatingNav() : _materialNav();
-
-  Widget _floatingNav() {
-    final tabs = [
-      for (final tab in TabPage.values.where(
-        (tab) => tab != TabPage.spaces || _spacesTab,
-      ))
-        tab,
-    ];
-    return PillNavBar(
-      tabs: [for (final tab in tabs) NavTab(_tabIcon(tab), _tabName(tab))],
-      selected: tabs.indexOf(_tab),
-      onSelected: (index) => unawaited(_switch(tabs[index])),
-      actions: _inlineActions ? _fab(inline: true) : null,
-      // Search + gap (12) + add: the width the files page uses.
-      actionsWidth: _inlineActions ? kBarControlSize * 2 + 12 : 0,
-    );
-  }
-
-  Widget _materialNav() {
+  Widget _nav() {
     final p = Palette.of(context);
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: p.surface.withValues(alpha: .92),
-            border: Border(
-              top: BorderSide(color: p.line.withValues(alpha: .75)),
-            ),
-          ),
-          child: SafeArea(
-            top: false,
-            child: SizedBox(
-              height: 76,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    for (final tab in TabPage.values.where(
-                      (tab) => tab != TabPage.spaces || _spacesTab,
-                    ))
-                      Expanded(child: _navButton(tab)),
-                  ],
-                ),
-              ),
-            ),
-          ),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: p.bg,
+        border: Border(top: BorderSide(color: p.line)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Row(
+          children: [
+            for (final tab in TabPage.values)
+              if (tab != TabPage.transfers &&
+                  (tab != TabPage.spaces || _spacesTab))
+                Expanded(child: _navButton(tab)),
+          ],
         ),
       ),
     );
@@ -1044,55 +1007,44 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           onTap: () => unawaited(_switch(tab)),
           borderRadius: BorderRadius.circular(14),
           hoverColor: Colors.transparent,
-          child: SizedBox(
-            height: 54,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  AnimatedOpacity(
-                    duration: duration,
-                    opacity: active ? 1 : 0,
-                    child: AnimatedSlide(
-                      duration: duration,
-                      offset: active ? Offset.zero : const Offset(0, .66),
-                      child: AnimatedContainer(
-                        duration: duration,
-                        width: 18,
-                        height: 3,
-                        decoration: BoxDecoration(
-                          color: active ? p.accent : Colors.transparent,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                      ),
-                    ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedContainer(
+                  duration: duration,
+                  constraints: const BoxConstraints(
+                    minWidth: 56,
+                    minHeight: 30,
                   ),
-                  const SizedBox(height: 6),
-                  TweenAnimationBuilder<Color?>(
-                    duration: duration,
-                    tween: ColorTween(end: active ? p.accent : p.muted),
-                    builder: (context, color, _) =>
-                        Icon(_tabIcon(tab), size: 20, color: color),
+                  decoration: BoxDecoration(
+                    color: active ? p.soft : Colors.transparent,
+                    borderRadius: BorderRadius.circular(20),
                   ),
-                  const SizedBox(height: 4),
-                  AnimatedDefaultTextStyle(
-                    duration: duration,
-                    style: TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 11,
-                      height: 1,
-                      fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                      color: active ? p.accent : p.muted,
-                    ),
-                    child: Text(
-                      _tabName(tab),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                  child: Icon(
+                    _tabIcon(tab),
+                    size: 20,
+                    color: active ? p.accent : p.muted,
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(height: 4),
+                AnimatedDefaultTextStyle(
+                  duration: duration,
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 11,
+                    height: 1,
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                    color: active ? p.accent : p.muted,
+                  ),
+                  child: Text(
+                    _tabName(tab),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -1100,68 +1052,229 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     );
   }
 
-  Widget _toolbar() {
+  bool get _browsingFiles =>
+      _tab == TabPage.files ||
+      _tab == TabPage.spaces ||
+      _tab == TabPage.favorites;
+
+  Widget _header() {
     final p = Palette.of(context);
-    Widget? controls;
-    if ((_tab == TabPage.files || _tab == TabPage.spaces) && _folder != null) {
-      controls = Row(
-        mainAxisSize: MainAxisSize.min,
+    final visible = _selection ? _visibleFiles() : const <CloudFile>[];
+    final allSelected =
+        visible.isNotEmpty &&
+        visible.every((file) => _selected.contains(file.key));
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Row(
         children: [
-          SizedBox(
-            width: 30,
-            child: Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: !_selection
-                  ? null
-                  : FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        '${_selected.length}',
-                        style: TextStyle(color: p.muted, fontSize: 12),
-                      ),
-                    ),
+          if (_inside || _selection || _tab == TabPage.transfers)
+            IconButton(
+              tooltip: _selection ? t('Fermer', 'Close') : t('Retour', 'Back'),
+              icon: Icon(_selection ? LucideIcons.x : LucideIcons.arrowLeft),
+              onPressed: () => unawaited(_back()),
+            )
+          else
+            _avatarButton(),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _selection
+                  ? _withName(
+                      _selected.length == 1
+                          ? '{name} sélectionné'
+                          : '{name} sélectionnés',
+                      '{name} selected',
+                      '${_selected.length}',
+                    )
+                  : _title(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).appBarTheme.titleTextStyle,
             ),
           ),
-          const SizedBox(width: 5),
-          ToolGroup(
-            children: [
-              ArcheIconButton(
-                icon: LucideIcons.squareCheckBig,
-                tooltip: t('Sélectionner', 'Select'),
-                active: _selection,
-                width: 44,
-                height: 44,
-                iconSize: 18,
-                onPressed: () => setState(() {
-                  _selection = !_selection;
-                  _selected.clear();
-                }),
+          if (_selection) ...[
+            IconButton(
+              tooltip: allSelected
+                  ? t('Tout désélectionner', 'Select none')
+                  : t('Tout sélectionner', 'Select all'),
+              icon: Icon(
+                allSelected ? LucideIcons.listX : LucideIcons.checkCheck,
               ),
-              Builder(
-                builder: (anchor) => ArcheIconButton(
-                  icon: LucideIcons.listFilter,
-                  tooltip: t('Trier', 'Sort'),
-                  width: 44,
-                  height: 44,
-                  iconSize: 18,
-                  onPressed: () => _sort(anchor),
+              onPressed: visible.isEmpty
+                  ? null
+                  : () => setState(() {
+                      _selected.clear();
+                      if (!allSelected)
+                        _selected.addAll(visible.map((file) => file.key));
+                    }),
+            ),
+            IconButton(
+              tooltip: t('Actions sur la sélection', 'Actions on selection'),
+              icon: const Icon(LucideIcons.ellipsisVertical),
+              onPressed: _selected.isEmpty ? null : _bulk,
+            ),
+          ] else ...[
+            if (_tab == TabPage.transfers)
+              IconButton(
+                tooltip: t(
+                  'Effacer les tâches terminées',
+                  'Clear completed tasks',
+                ),
+                icon: const Icon(LucideIcons.trash2),
+                onPressed:
+                    _store?.transfers.any((item) => item.finished) == true
+                    ? () => _guard(() => _store!.clearCompleted())
+                    : null,
+              ),
+            if (_tab != TabPage.transfers && _store != null)
+              ListenableBuilder(
+                listenable: _store!,
+                builder: (_, _) => IconButton(
+                  tooltip: _tabName(TabPage.transfers),
+                  icon: Badge(
+                    isLabelVisible: _store?.hasActiveTransfers == true,
+                    backgroundColor: p.accent,
+                    child: const Icon(LucideIcons.arrowDownUp),
+                  ),
+                  onPressed: _openTasks,
                 ),
               ),
-              ArcheIconButton(
-                icon: _grid ? LucideIcons.list : LucideIcons.layoutGrid,
-                tooltip: _grid
-                    ? t('Passer en liste', 'Switch to list')
-                    : t('Passer en grille', 'Switch to grid'),
-                width: 44,
-                height: 44,
-                iconSize: 18,
-                onPressed: () => _prefs.put('layout', _grid ? 'list' : 'grid'),
+            if (_browsingFiles && _store != null)
+              IconButton(
+                tooltip: t('Rechercher', 'Search'),
+                icon: const Icon(LucideIcons.search),
+                onPressed: _search,
               ),
-            ],
+            if (_folder != null && _browsingFiles)
+              IconButton(
+                tooltip: t('Ajouter', 'Add'),
+                icon: const Icon(LucideIcons.plus),
+                onPressed: _canAdd ? _add : null,
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  ({
+    TabPage tab,
+    Space? space,
+    List<(Uri, String)> trail,
+    Account? account,
+    int favorites,
+    int shares,
+    double offset,
+  })?
+  _beforeTasks;
+
+  void _openTasks() {
+    _beforeTasks = (
+      tab: _tab,
+      space: _space,
+      trail: [..._stack],
+      account: _account,
+      favorites: _favoriteFilter,
+      shares: _shareFilter,
+      offset: _scroll.hasClients ? _scroll.offset : 0,
+    );
+    unawaited(_switch(TabPage.transfers));
+  }
+
+  Future<void> _closeTasks() async {
+    final previous = _beforeTasks;
+    _beforeTasks = null;
+    if (previous == null || previous.account != _account) {
+      await _switch(TabPage.files);
+      return;
+    }
+    setState(() {
+      _tab = previous.tab;
+      _space = previous.space;
+      _stack
+        ..clear()
+        ..addAll(previous.trail);
+      _favoriteFilter = previous.favorites;
+      _shareFilter = previous.shares;
+    });
+    final folder = _folder;
+    if (folder != null) {
+      await _loadFolder();
+    } else if (_tab == TabPage.favorites) {
+      await _loadFavorites();
+    }
+    if (!mounted || _tab != previous.tab || _folder != folder) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          _scroll.hasClients &&
+          _tab == previous.tab &&
+          _folder == folder) {
+        _scroll.jumpTo(
+          previous.offset.clamp(0, _scroll.position.maxScrollExtent),
+        );
+      }
+    });
+  }
+
+  Widget _toolbar() {
+    final p = Palette.of(context);
+    if (_browsingFiles && _folder != null) {
+      final order = switch (_prefs.value('sort', 'name')) {
+        'date' => t('Dernière modification', 'Last modified'),
+        'size' => t('Taille', 'Size'),
+        'type' => t('Type', 'Type'),
+        _ => t('Nom', 'Name'),
+      };
+      return Row(
+        children: [
+          Expanded(
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Tooltip(
+                message: t('Trier', 'Sort'),
+                child: Builder(
+                  builder: (anchor) => TextButton(
+                    style: TextButton.styleFrom(foregroundColor: p.muted),
+                    onPressed: () => _sort(anchor),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            order,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Icon(
+                          _prefs.enabled('descending')
+                              ? LucideIcons.arrowDown
+                              : LucideIcons.arrowUp,
+                          size: 14,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: _grid
+                ? t('Passer en liste', 'Switch to list')
+                : t('Passer en grille', 'Switch to grid'),
+            icon: Icon(
+              _grid ? LucideIcons.list : LucideIcons.layoutGrid,
+              size: 18,
+            ),
+            onPressed: () => _prefs.put('layout', _grid ? 'list' : 'grid'),
           ),
         ],
       );
-    } else if (_tab == TabPage.shares) {
+    }
+    Widget? controls;
+    if (_tab == TabPage.shares) {
       controls = PageFilters(
         title: _title(),
         options: [
@@ -1198,15 +1311,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         }),
       );
     }
-    return PageHead(
-      _title(),
-      controls: controls,
-      onBack: _inside ? () => unawaited(_back()) : null,
-    );
+    return controls ?? const SizedBox.shrink();
   }
 
   /// Preview of an image or document, when thumbnails are enabled.
-  Widget? _thumbnail(CloudFile file) {
+  Widget? _thumbnail(CloudFile file, {bool grid = false}) {
     final store = _store;
     if (!file.preview ||
         file.folder ||
@@ -1229,7 +1338,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       builder: (context, snapshot) => snapshot.hasData
           ? Image.memory(
               snapshot.data!,
-              fit: BoxFit.cover,
+              fit: grid ? BoxFit.contain : BoxFit.cover,
               errorBuilder: (_, _, _) => const SizedBox.shrink(),
             )
           : const SizedBox.shrink(),
@@ -1245,7 +1354,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final store = _store;
     final selected = _selected.contains(file.key) && !search;
     final showCheckbox = _selection && !search;
-    final image = _thumbnail(file);
+    final image = _thumbnail(file, grid: grid);
     final more = Builder(
       builder: (anchor) => ArcheIconButton(
         tooltip: t('Actions pour ${file.name}', 'Actions for ${file.name}'),
@@ -1261,6 +1370,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       file: file,
       store: store,
       grid: grid,
+      selected: selected,
       image: image,
       location: search ? _locationLabel(file.uri, _spaces) : null,
       trailing: showCheckbox
@@ -1271,16 +1381,18 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           : more,
       onTap: open ?? () => _selection ? _toggleSelected(file) : _open(file),
       // A long press starts selection. The more button opens a file's actions.
-      onLongPress: () {
-        if (_selection) return _toggleSelected(file);
-        unawaited(HapticFeedback.selectionClick());
-        setState(() {
-          _selection = true;
-          _selected
-            ..clear()
-            ..add(file.key);
-        });
-      },
+      onLongPress: search
+          ? null
+          : () {
+              if (_selection) return _toggleSelected(file);
+              unawaited(HapticFeedback.selectionClick());
+              setState(() {
+                _selection = true;
+                _selected
+                  ..clear()
+                  ..add(file.key);
+              });
+            },
     );
   }
 
@@ -1318,18 +1430,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   List<Widget> _fileSlivers() {
     final files = _visibleFiles();
     final waitingForListing = _loading && _listing == null;
-    final p = Palette.of(context);
     final readme = _readmeOf(files);
-    final hasHeader = readme != null && _store != null;
+    final store = _store;
+    final folder = _folder;
     return [
-      if (readme != null && hasHeader)
+      if (store != null && folder != null) _folderUploads(store, folder),
+      if (readme != null && store != null)
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.only(bottom: 17),
             child: ReadmeCard(
               key: ValueKey(readme.key),
               file: readme,
-              storage: _store!,
+              storage: store,
               openLink: (file) => _open(file),
               externalImages: _prefs.enabled('externalImages'),
               interactive: !_selection,
@@ -1338,52 +1451,37 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ),
       if (waitingForListing)
         const SliverToBoxAdapter(child: LinearProgressIndicator(minHeight: 2)),
-      if (files.isEmpty &&
-          !waitingForListing &&
-          (_error == null || _listing != null))
-        SliverToBoxAdapter(
-          child: EmptyNotice(
-            t('Aucun fichier à afficher.', 'No files to display.'),
-            icon: LucideIcons.folder,
+      if (files.isEmpty && !waitingForListing && _error == null)
+        if (folder != null && _listing != null)
+          SliverFillRemaining(hasScrollBody: false, child: _emptyFolder())
+        else
+          SliverToBoxAdapter(
+            child: EmptyNotice(
+              t('Aucun fichier à afficher.', 'No files to display.'),
+              icon: LucideIcons.folder,
+            ),
           ),
-        ),
       if (files.isNotEmpty && _grid)
         SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: 10),
           sliver: SliverGrid.builder(
             // As many columns as fit: two on a phone, more on a tablet.
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+            gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
               maxCrossAxisExtent: 200,
-              mainAxisExtent: 134,
+              mainAxisExtent: 105 + MediaQuery.textScalerOf(context).scale(20),
               mainAxisSpacing: 10,
               crossAxisSpacing: 10,
             ),
             itemCount: files.length,
-            itemBuilder: (context, index) =>
-                Panel(radius: 14, child: _entry(files[index], grid: true)),
+            itemBuilder: (context, index) => _entry(files[index], grid: true),
           ),
         )
       else if (files.isNotEmpty)
         SliverList.builder(
           itemCount: files.length,
-          itemBuilder: (context, index) {
-            // The fixed divider under the toolbar already acts as the top
-            // border, unless a README sits above.
-            final first = index == 0 && hasHeader;
-            final side = BorderSide(color: p.line);
-            return Container(
-              decoration: BoxDecoration(
-                color: p.surface,
-                border: Border(
-                  top: first ? side : BorderSide.none,
-                  bottom: side,
-                ),
-              ),
-              child: _entry(files[index], grid: false),
-            );
-          },
+          itemBuilder: (context, index) => _entry(files[index], grid: false),
         ),
-      if (_tab != TabPage.favorites && _listing != null)
+      if (files.isNotEmpty && _tab != TabPage.favorites && _listing != null)
         SliverToBoxAdapter(
           child: _count(
             t('${files.length} élément(s)', '${files.length} item(s)'),
@@ -1391,6 +1489,131 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ),
     ];
   }
+
+  Widget _emptyFolder() {
+    final p = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+      child: Column(
+        children: [
+          const Spacer(),
+          ExcludeSemantics(
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Transform.rotate(
+                  angle: .16,
+                  child: Icon(LucideIcons.files, size: 108, color: p.soft),
+                ),
+                Icon(LucideIcons.cloud, size: 38, color: p.accent),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          Text(
+            t('Ce dossier est vide', 'This folder is empty'),
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          if (_canAdd) ...[
+            const SizedBox(height: 8),
+            Text(
+              t(
+                'Importez un fichier ou créez un dossier.',
+                'Upload a file or create a folder.',
+              ),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: p.muted),
+            ),
+          ],
+          const Spacer(),
+          if (_canAdd)
+            FilledButton(
+              style: sheetPrimaryStyle(context),
+              onPressed: _add,
+              child: Text(t('Importer', 'Upload')),
+            ),
+        ],
+      ),
+    );
+  }
+
+  bool _belongsToFolder(Transfer item, Uri folder) {
+    return OpenCloud.pathKey(_transferFolder(item)) ==
+        OpenCloud.pathKey(folder);
+  }
+
+  Widget _folderUploads(AccountStorage store, Uri folder) => ListenableBuilder(
+    listenable: store,
+    builder: (context, _) {
+      final items = store.transfers
+          .where(
+            (item) =>
+                item.kind == TransferKind.upload &&
+                !item.finished &&
+                _belongsToFolder(item, folder),
+          )
+          .toList();
+      if (items.isEmpty) {
+        return const SliverToBoxAdapter(child: SizedBox.shrink());
+      }
+      final p = Palette.of(context);
+      return SliverMainAxisGroup(
+        slivers: [
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
+              child: Text(
+                t('Imports', 'Uploads'),
+                style: TextStyle(color: p.muted),
+              ),
+            ),
+          ),
+          SliverList.builder(
+            itemCount: items.length,
+            itemBuilder: (anchor, index) {
+              final item = items[index];
+              return ListTile(
+                key: ValueKey(item.id),
+                leading: Icon(LucideIcons.fileUp, color: p.accent),
+                title: Text(
+                  item.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(_transferStatus(item.status)),
+                    if (item.status == TransferStatus.failed &&
+                        item.error != null)
+                      Text(
+                        _message(item.error!),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    if (item.status == TransferStatus.running)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: LinearProgressIndicator(value: item.progress),
+                      ),
+                  ],
+                ),
+                onTap: () => _transferMenu(anchor, TransferBatch([item])),
+                trailing: IconButton(
+                  tooltip: t('Annuler le transfert', 'Cancel transfer'),
+                  icon: const Icon(LucideIcons.x),
+                  onPressed: () => _guard(
+                    () => store.setStatus(item, TransferStatus.canceled),
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      );
+    },
+  );
 
   Widget _count(String label) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
@@ -1450,46 +1673,37 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Widget _spaceList() => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      if (_projects.isNotEmpty)
-        Panel(
-          child: Column(
-            children: [
-              for (var index = 0; index < _projects.length; index++)
-                _spaceRow(_projects[index], index < _projects.length - 1),
-            ],
-          ),
-        ),
+      for (final project in _projects) _spaceRow(project),
       _count(amount(context, _projects.length, 'espace', 'space')),
     ],
   );
 
-  Widget _spaceRow(Space space, bool divider) {
+  Widget _spaceRow(Space space) {
     final p = Palette.of(context);
-    return Container(
-      decoration: BoxDecoration(
-        border: divider ? Border(bottom: BorderSide(color: p.line)) : null,
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+      leading: _spaceIcon(space),
+      title: Text(
+        space.name,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
       ),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-        leading: _spaceIcon(space),
-        title: Text(
-          space.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-        ),
-        subtitle: space.description.isEmpty
-            ? null
-            : Text(
-                space.description,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: p.muted, fontSize: 11.5),
-              ),
-        trailing: Icon(LucideIcons.chevronRight, size: 21, color: p.muted),
-        onTap: () => space.disabled ? _spaceMenu(space) : _selectSpace(space),
-        onLongPress: () => _spaceMenu(space),
+      subtitle: space.description.isEmpty
+          ? null
+          : Text(
+              space.description,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: p.muted, fontSize: 11.5),
+            ),
+      trailing: IconButton(
+        tooltip: t('Actions', 'Actions'),
+        icon: const Icon(LucideIcons.ellipsisVertical),
+        onPressed: () => _spaceMenu(space),
       ),
+      onTap: () => space.disabled ? _spaceMenu(space) : _selectSpace(space),
+      onLongPress: () => _spaceMenu(space),
     );
   }
 
@@ -1613,10 +1827,24 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     );
   }
 
+  Uri _transferFolder(Transfer item) => item.uri.replace(
+    pathSegments: item.uri.pathSegments.take(item.uri.pathSegments.length - 1),
+  );
+
   Future<void> _transferMenu(BuildContext anchor, TransferBatch batch) async {
     final store = _store!;
     final single = batch.single;
+    final destination = single?.kind == TransferKind.upload
+        ? _transferFolder(single!)
+        : null;
+    final space = destination == null ? null : _spaceFor(destination, _spaces);
     final action = await anchoredActions(anchor, [
+      if (space != null && !space.disabled)
+        SheetAction(
+          'folder',
+          LucideIcons.folderOpen,
+          t('Ouvrir le dossier', 'Open folder'),
+        ),
       if (batch.status == TransferStatus.running ||
           batch.status == TransferStatus.waiting)
         SheetAction('pause', LucideIcons.pause, t('Mettre en pause', 'Pause')),
@@ -1657,6 +1885,16 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (action == null || !mounted || !identical(store, _store)) return;
     await _guard(() async {
       switch (action) {
+        case 'folder':
+          _beforeTasks = null;
+          _jumpTo(
+            space!.type == 'project' && _spacesTab
+                ? TabPage.spaces
+                : TabPage.files,
+            space,
+            destination!,
+          );
+          await _loadFolder();
         case 'pause':
           for (final item in batch.items.where(
             (item) =>
@@ -1697,19 +1935,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     });
   }
 
-  bool _hasItems(List<TransferBatch> transfers) {
-    if (_folder != null || _tab == TabPage.favorites) {
-      return _visibleFiles().isNotEmpty;
-    }
-    return switch (_tab) {
-      TabPage.spaces => _projects.isNotEmpty,
-      TabPage.transfers => transfers.isNotEmpty,
-      _ => false,
-    };
-  }
-
-  Widget _body(List<TransferBatch> transfers, double bottomClearance) {
-    final p = Palette.of(context);
+  Widget _body(List<TransferBatch> transfers) {
     final cloud = _cloud;
     final store = _store;
     final canRefresh =
@@ -1776,28 +2002,23 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   errorText: _message,
                   filter: _shareFilter,
                   showHidden: _prefs.enabled('hidden'),
-                  showTopBorder: !_grid,
                 )
               else if (_tab == TabPage.transfers) ...[
                 if (transfers.isEmpty)
-                  SliverToBoxAdapter(
-                    child: EmptyNotice(t('Aucune tâche.', 'No tasks.')),
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: EmptyNotice(
+                      t('Aucune tâche.', 'No tasks.'),
+                      icon: LucideIcons.arrowDownUp,
+                    ),
                   )
                 else
                   SliverList.builder(
                     itemCount: transfers.length.clamp(0, _transferLimit),
-                    itemBuilder: (context, index) => Material(
-                      color: p.surface,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          border: Border(bottom: BorderSide(color: p.line)),
-                        ),
-                        child: ListenableBuilder(
-                          listenable: store!,
-                          builder: (anchor, _) =>
-                              _transferRow(anchor, transfers[index]),
-                        ),
-                      ),
+                    itemBuilder: (context, index) => ListenableBuilder(
+                      listenable: store!,
+                      builder: (anchor, _) =>
+                          _transferRow(anchor, transfers[index]),
                     ),
                   ),
                 if (transfers.length > _transferLimit)
@@ -1812,95 +2033,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     ),
                   ),
               ],
-              SliverToBoxAdapter(child: SizedBox(height: bottomClearance)),
             ],
           ),
         ),
       ),
-    );
-  }
-
-  /// Search and add buttons (or the task cleanup button). In the One UI
-  /// layout they sit inline next to the navigation bar instead of floating.
-  Widget? _fab({bool inline = false}) {
-    final p = Palette.of(context);
-    if (_store == null) return null;
-    if (_tab == TabPage.transfers) return _cleanupButton(inline: inline);
-    if (_tab != TabPage.files && _tab != TabPage.spaces) return null;
-    final actions = Row(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Tooltip(
-          message: t('Rechercher', 'Search'),
-          child: GlassSurface(
-            color: p.bg,
-            shape: CircleBorder(side: BorderSide(color: p.line)),
-            child: InkWell(
-              onTap: _search,
-              customBorder: const CircleBorder(),
-              child: SizedBox(
-                width: kBarControlSize,
-                height: kBarControlSize,
-                child: Icon(LucideIcons.search, size: 22, color: p.accent),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 12),
-        if (_folder != null)
-          Builder(
-            builder: (anchor) => OverlayButton(
-              tooltip: t('Ajouter', 'Add'),
-              icon: LucideIcons.plus,
-              onPressed: _canAdd ? () => _add(anchor) : null,
-            ),
-          )
-        else
-          const SizedBox(width: kBarControlSize),
-      ],
-    );
-    if (inline) return actions;
-    final bulk = _bulkButton();
-    return Padding(
-      padding: const EdgeInsets.only(right: 4),
-      child: Transform.translate(
-        offset: const Offset(0, 3),
-        child: bulk == null
-            ? actions
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [bulk, const SizedBox(height: 12), actions],
-              ),
-      ),
-    );
-  }
-
-  /// Temporary button shown above the page actions while items are selected;
-  /// it opens the list of actions for the selection.
-  Widget? _bulkButton() {
-    if (!_selection || _selected.isEmpty || _store == null) return null;
-    return Builder(
-      builder: (anchor) => OverlayButton(
-        tooltip: t('Actions sur la sélection', 'Actions on selection'),
-        icon: LucideIcons.ellipsis,
-        onPressed: () => unawaited(_bulk(anchor)),
-      ),
-    );
-  }
-
-  Widget? _cleanupButton({bool inline = false}) {
-    if (_store?.transfers.any((item) => item.finished) != true) return null;
-    final button = OverlayButton(
-      tooltip: t('Effacer les tâches terminées', 'Clear completed tasks'),
-      icon: LucideIcons.trash2,
-      onPressed: () => _guard(() => _store!.clearCompleted()),
-    );
-    if (inline) return button;
-    return Padding(
-      padding: const EdgeInsets.only(right: 4),
-      child: Transform.translate(offset: const Offset(0, 3), child: button),
     );
   }
 
@@ -1917,91 +2053,34 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         }),
       );
     }
-    final p = Palette.of(context);
     final transfers = _tab == TabPage.transfers
         ? _filteredTransfers
         : const <TransferBatch>[];
-    final floatingAction = _inlineActions ? _bulkButton() : _fab();
-    final floatingActionClearance = _inlineActions || floatingAction == null
-        ? 0.0
-        : kFloatingActionButtonMargin + kBarControlSize;
     return PopScope(
-      canPop: !_selection && !_inside,
+      canPop: !_selection && !_inside && _tab != TabPage.transfers,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_back());
       },
       child: Scaffold(
-        // The home screen has no text field of its own (search and dialogs are
-        // separate routes that handle the keyboard themselves). Resizing the
-        // body for the keyboard only made the list jump, and could stay
-        // stretched when Android reported stale insets after a resume.
         resizeToAvoidBottomInset: false,
-        extendBody: true,
-        bottomNavigationBar: _nav(),
-        floatingActionButton: floatingAction,
+        bottomNavigationBar: Visibility(
+          visible: !_selection,
+          maintainState: true,
+          maintainAnimation: true,
+          maintainSize: true,
+          child: _nav(),
+        ),
         body: SafeArea(
           bottom: false,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(
-                height: 38,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      const Expanded(child: Wordmark(size: 21)),
-                      // Centred above the toolbar's last button (the tool
-                      // group is itself shifted 4.75 px to the right); its right
-                      // edge is 17.5 px from the screen edge, like the wordmark.
-                      Transform.translate(
-                        offset: const Offset(6.75, 0),
-                        child: _avatarButton(),
-                      ),
-                    ],
-                  ),
-                ),
+              _header(),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: _toolbar(),
               ),
-              ColoredBox(
-                color: p.bg,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-                  child: _toolbar(),
-                ),
-              ),
-              // Always visible, unlike the list's own borders which scroll away.
-              // Left out when there is nothing to separate from the toolbar.
-              if (_hasItems(transfers) && !_grid)
-                // With a README on top, the line only fades in once the page
-                // is scrolled, so it doesn't cut the README off at rest.
-                if (_folder != null &&
-                    _store != null &&
-                    _readmeOf(_visibleFiles()) != null)
-                  AnimatedBuilder(
-                    animation: _scroll,
-                    builder: (context, _) => Opacity(
-                      opacity: _scroll.hasClients
-                          ? (_scroll.offset / 40).clamp(0.0, 1.0)
-                          : 0,
-                      child: Divider(height: 1, thickness: 1, color: p.line),
-                    ),
-                  )
-                else
-                  Divider(height: 1, thickness: 1, color: p.line)
-              else
-                const SizedBox(height: 1),
-              Expanded(
-                child: Builder(
-                  // With extendBody, Scaffold reports the navigation bar's
-                  // actual height in the body's bottom padding.
-                  builder: (context) => _body(
-                    transfers,
-                    MediaQuery.paddingOf(context).bottom +
-                        floatingActionClearance,
-                  ),
-                ),
-              ),
+              Expanded(child: _body(transfers)),
             ],
           ),
         ),
@@ -2037,6 +2116,7 @@ class _FileEntry extends StatelessWidget {
     required this.onTap,
     this.store,
     this.grid = false,
+    this.selected = false,
     this.image,
     this.trailing,
     this.onLongPress,
@@ -2046,7 +2126,7 @@ class _FileEntry extends StatelessWidget {
   final CloudFile file;
   final String? location;
   final AccountStorage? store;
-  final bool grid;
+  final bool grid, selected;
   final Widget? image, trailing;
   final VoidCallback? onTap, onLongPress;
 
@@ -2054,7 +2134,7 @@ class _FileEntry extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     String t(String fr, String en) => tr(context, fr, en);
-    final meta = fileMeta(context, file);
+    final meta = grid ? '' : fileMeta(context, file, showModifiedLabel: true);
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -2067,7 +2147,7 @@ class _FileEntry extends StatelessWidget {
                 maxLines: grid ? 1 : 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  fontSize: 13,
+                  fontSize: 14,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -2112,7 +2192,7 @@ class _FileEntry extends StatelessWidget {
             child: LiveDate(
               date: file.modified,
               builder: (context) => Text(
-                fileMeta(context, file, compact: grid),
+                fileMeta(context, file, showModifiedLabel: true),
                 overflow: TextOverflow.ellipsis,
                 maxLines: 1,
                 style: TextStyle(fontSize: 11.5, color: p.muted),
@@ -2125,54 +2205,62 @@ class _FileEntry extends StatelessWidget {
       file,
       image: image,
       expand: grid,
+      previewHeight: 92,
       favorite: store?.isFavorite(file) == true,
     );
     return _FileEntrySurface(
       key: ValueKey(file.key),
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        hoverColor: Colors.transparent,
-        child: Padding(
-          padding: grid
-              ? const EdgeInsets.all(13)
-              // The right inset is 2.25 px wider so the actions column sits
-              // 17.5 px from the edge, like the wordmark on the left.
-              : const EdgeInsets.fromLTRB(10, 11, 12.25, 11),
-          child: grid
-              ? Stack(
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+      selected: selected,
+      child: Semantics(
+        selected: selected ? true : null,
+        child: InkWell(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          hoverColor: Colors.transparent,
+          child: Padding(
+            padding: grid
+                ? const EdgeInsets.all(2)
+                : const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            child: grid
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Stack(
+                        children: [
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              border: Border.all(color: p.line),
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            position: DecorationPosition.foreground,
+                            child: icon,
+                          ),
+                          if (trailing != null)
+                            PositionedDirectional(
+                              top: 0,
+                              end: 0,
+                              child: trailing!,
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      content,
+                    ],
+                  )
+                : ConstrainedBox(
+                    // As tall as the actions button: the rows keep their height when the
+                    // selection starts and its checkbox replaces that button.
+                    constraints: const BoxConstraints(minHeight: 44),
+                    child: Row(
                       children: [
                         icon,
-                        const SizedBox(height: 8),
-                        Padding(
-                          padding: const EdgeInsets.only(right: 35),
-                          child: content,
-                        ),
+                        const SizedBox(width: 12),
+                        Expanded(child: content),
+                        ?trailing,
                       ],
                     ),
-                    Positioned(
-                      right: -5,
-                      bottom: -1,
-                      child: trailing ?? const SizedBox.shrink(),
-                    ),
-                  ],
-                )
-              : ConstrainedBox(
-                  // As tall as the actions button: the rows keep their height when the
-                  // selection starts and its checkbox replaces that button.
-                  constraints: const BoxConstraints(minHeight: 44),
-                  child: Row(
-                    children: [
-                      icon,
-                      const SizedBox(width: 12),
-                      Expanded(child: content),
-                      ?trailing,
-                    ],
                   ),
-                ),
+          ),
         ),
       ),
     );
@@ -2180,9 +2268,14 @@ class _FileEntry extends StatelessWidget {
 }
 
 class _FileEntrySurface extends StatefulWidget {
-  const _FileEntrySurface({required super.key, required this.child});
+  const _FileEntrySurface({
+    required super.key,
+    required this.child,
+    required this.selected,
+  });
 
   final Widget child;
+  final bool selected;
 
   @override
   State<_FileEntrySurface> createState() => _FileEntrySurfaceState();
@@ -2207,7 +2300,11 @@ class _FileEntrySurfaceState extends State<_FileEntrySurface> {
         }
       },
       child: Material(
-        color: _mouseHover ? p.soft : p.surface,
+        color: widget.selected
+            ? Color.alphaBlend(p.accent.withValues(alpha: .13), p.bg)
+            : _mouseHover
+            ? p.soft
+            : p.bg,
         child: widget.child,
       ),
     );

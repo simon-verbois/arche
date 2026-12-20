@@ -141,10 +141,11 @@ class SettingsPage extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 8, left: 3),
                 child: Text(
                   title,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+                  style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
-              Panel(radius: 14, child: Column(children: children)),
+              const Divider(height: 1),
+              Column(children: children),
             ],
           ),
         );
@@ -219,22 +220,6 @@ class SettingsPage extends StatelessWidget {
                       'light': t('Clair', 'Light'),
                       'dark': t('Sombre', 'Dark'),
                     }),
-                    choose(
-                      'navigation',
-                      t('Barre de navigation', 'Navigation bar'),
-                      {'material': 'Material', 'oneui': 'One UI'},
-                      fallback: 'oneui',
-                    ),
-                    if (preferences.value('navigation', 'oneui') == 'oneui')
-                      choose(
-                        'navigationActions',
-                        t('Boutons d’action', 'Action buttons'),
-                        {
-                          'inline': t('À côté de la barre', 'Next to the bar'),
-                          'above': t('Au-dessus de la barre', 'Above the bar'),
-                        },
-                        fallback: 'inline',
-                      ),
                     choose('language', t('Langue', 'Language'), {
                       'system': t('Système', 'System'),
                       for (final code in appLocales.map(

@@ -7,4 +7,7 @@
     <string name="notification_sync">Sincronização em segundo plano</string>
     <string name="documents_offline">Conteúdo guardado apresentado offline</string>
     <string name="documents_uploading">A enviar ficheiros</string>
+    <string name="scan_retake_page">Voltar a fotografar a página</string>
+    <string name="scan_finish">Concluir a digitalização</string>
+    <string name="scan_add_page">Digitalizar outra página</string>
 </resources>
