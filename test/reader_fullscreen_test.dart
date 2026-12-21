@@ -260,6 +260,80 @@ void main() {
     });
   }
 
+  testWidgets('the first and last pages are not hidden by the bars', (
+    tester,
+  ) async {
+    const systemBars = FakeViewPadding(top: 26, bottom: 24);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.padding = tester.view.viewPadding = systemBars;
+    addTearDown(tester.view.reset);
+    final directory = Directory.systemTemp.createTempSync('arche-pdf-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      pathProvider,
+      (_) async => directory.path,
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(pathProvider, null));
+    final pdf = File('${directory.path}/sample.pdf')
+      ..writeAsStringSync(
+        _testPdf(pages: const [Size(595, 842), Size(595, 842), Size(595, 842)]),
+      );
+    final storage = _ImageStorage(pdf);
+    addTearDown(storage.dispose);
+    SharedPreferences.setMockInitialValues({});
+    final preferences = Preferences(await SharedPreferences.getInstance());
+    addTearDown(preferences.dispose);
+    final viewer = find.byType(PdfViewer);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReaderPage(
+            file: CloudFile(
+              uri: Uri.file(pdf.path),
+              name: 'sample.pdf',
+              folder: false,
+            ),
+            storage: storage,
+            preferences: preferences,
+            siblings: const [],
+            share: (_) async {},
+            open: (_) async {},
+          ),
+        ),
+      );
+      for (var attempt = 0; attempt < 100; attempt++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        if (viewer.evaluate().isNotEmpty &&
+            tester.widget<PdfViewer>(viewer).controller!.isReady) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await tester.pump(const Duration(milliseconds: 200));
+    });
+    final controller = tester.widget<PdfViewer>(viewer).controller!;
+    expect(controller.isReady, isTrue);
+    final pages = controller.layout.pageLayouts;
+    // The toolbar covers the top of the screen (status bar and 56 dp bar) and
+    // the navigation bar the bottom.
+    const top = 26 + 56.0;
+    final bottom = tester.getRect(viewer).bottom - 24;
+    final first = controller.documentToGlobal(pages.first.topLeft)!;
+    expect(first.dy, greaterThanOrEqualTo(top));
+
+    // Scroll to the very end of the document.
+    for (var i = 0; i < 4; i++) {
+      await tester.drag(viewer, const Offset(0, -700));
+      await tester.pump(const Duration(seconds: 2));
+    }
+    final last = controller.documentToGlobal(pages.last.bottomLeft)!;
+    expect(last.dy, lessThanOrEqualTo(bottom));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('office preview only downloads the original on request', (
     tester,
   ) async {

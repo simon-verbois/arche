@@ -108,8 +108,12 @@ class _PdfReader extends StatefulWidget {
     required this.preferences,
     required this.positionKey,
     required this.remember,
+    required this.padding,
   });
   final File file;
+
+  /// What the toolbar and the system bars cover around the viewer.
+  final EdgeInsets padding;
   final Preferences preferences;
   final String positionKey;
   final bool remember;
@@ -209,6 +213,7 @@ class _PdfReaderState extends State<_PdfReader> {
     onViewerReady: (document, controller) {
       _baseZoom = controller.currentZoom;
       if (mounted) setState(() => _total = document.pages.length);
+      unawaited(_showPage(_page));
     },
     onPageChanged: (page) {
       if (page == null || page == _page) return;
@@ -221,9 +226,10 @@ class _PdfReaderState extends State<_PdfReader> {
     },
   );
 
-  /// Keeps the document inside the view like pdfrx does, but centred on the
-  /// axis where it is smaller than the view (zoomed out), so it never sticks to
-  /// a side.
+  /// Keeps the document inside the view like pdfrx does, with room above the
+  /// first page and below the last one for the toolbar and the system bars, and
+  /// centred in the free space on the axis where it is smaller than that (zoomed
+  /// out), so it never sticks to a side.
   Matrix4 _normalize(
     Matrix4 matrix,
     Size view,
@@ -232,16 +238,54 @@ class _PdfReaderState extends State<_PdfReader> {
   ) {
     final zoom = math.max(matrix.zoom, controller?.minScale ?? 0);
     final position = matrix.calcPosition(view);
-    double axis(double at, double document, double extent) {
+    double axis(
+      double at,
+      double document,
+      double extent,
+      double before,
+      double after,
+    ) {
       final half = extent / 2 / zoom;
-      return document <= half * 2
-          ? document / 2
-          : at.clamp(half, document - half);
+      final low = half - before / zoom;
+      final high = document - half + after / zoom;
+      return low >= high ? (low + high) / 2 : at.clamp(low, high);
     }
 
-    final x = axis(position.dx, layout.documentSize.width, view.width);
-    final y = axis(position.dy, layout.documentSize.height, view.height);
+    // The search bar already sits below the toolbar.
+    final top = _topInset;
+    final x = axis(position.dx, layout.documentSize.width, view.width, 0, 0);
+    final y = axis(
+      position.dy,
+      layout.documentSize.height,
+      view.height,
+      top,
+      widget.padding.bottom,
+    );
     return controller!.calcMatrixFor(Offset(x, y), zoom: zoom, viewSize: view);
+  }
+
+  double get _topInset => _searching ? 0.0 : widget.padding.top;
+
+  /// Scrolls to the top of [page], just below the toolbar: pdfrx puts it at the
+  /// very top of the view, under the toolbar.
+  Future<void> _showPage(int page, {Duration duration = Duration.zero}) async {
+    if (!_controller.isReady) return;
+    final layouts = _controller.layout.pageLayouts;
+    if (page < 1 || page > layouts.length) return;
+    final view = _controller.viewSize;
+    final zoom = _controller.currentZoom;
+    final matrix = _controller.calcMatrixFor(
+      Offset(
+        _controller.visibleRect.center.dx,
+        layouts[page - 1].top - _topInset / zoom + view.height / 2 / zoom,
+      ),
+      zoom: zoom,
+      viewSize: view,
+    );
+    await _controller.goTo(
+      _normalize(matrix, view, _controller.layout, _controller),
+      duration: duration,
+    );
   }
 
   /// pdfrx renders every page at 200 dpi (2.8×) in one pass, far beyond what a
@@ -289,7 +333,10 @@ class _PdfReaderState extends State<_PdfReader> {
       },
     );
     if (value != null && mounted) {
-      await _controller.goToPage(pageNumber: int.parse(value));
+      await _showPage(
+        int.parse(value),
+        duration: const Duration(milliseconds: 200),
+      );
     }
   }
 

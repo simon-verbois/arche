@@ -478,6 +478,7 @@ class _ReaderPageState extends State<ReaderPage>
         preferences: widget.preferences,
         positionKey: _positionKey,
         remember: _remember,
+        padding: _scrollPadding,
       ),
       'markdown' || 'text' => _TextReader(
         key: _textKey,

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [2026.52.5] - 2026-12-21
+
+### Fixed
+
+- The first page of a PDF is no longer cut off by the toolbar when the document opens, and the last page is no longer cut off by the navigation bar at the end: the document leaves room for them, also when jumping to a page.
+
 ## [2026.52.4] - 2026-12-21
 
 ### Changed
