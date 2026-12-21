@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [2026.52.6] - 2026-12-21
+
+### Fixed
+
+- File and folder rows show how long ago an item changed again ("Modified: 27 min ago", "yesterday", "4 d ago") for the last week, instead of only the date, and the text keeps counting while the list is open.
+
 ## [2026.52.5] - 2026-12-21
 
 ### Fixed

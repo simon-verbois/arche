@@ -2724,11 +2724,15 @@ class _FileEntry extends StatelessWidget {
         if (meta.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 2),
-            child: Text(
-              fileMeta(context, file, showModifiedLabel: true),
-              overflow: TextOverflow.ellipsis,
-              maxLines: 1,
-              style: TextStyle(fontSize: 12.5, color: p.muted),
+            // Keeps "27 min ago" counting while the list stays open.
+            child: LiveDate(
+              date: file.modified,
+              builder: (context) => Text(
+                fileMeta(context, file, showModifiedLabel: true),
+                overflow: TextOverflow.ellipsis,
+                maxLines: 1,
+                style: TextStyle(fontSize: 12.5, color: p.muted),
+              ),
             ),
           ),
       ],

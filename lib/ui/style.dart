@@ -404,6 +404,24 @@ class _LiveDateState extends State<LiveDate> {
   Widget build(BuildContext context) => widget.builder(context);
 }
 
+/// The date a file changed for its row: "27 min ago", "Yesterday"… for the
+/// last week, then the short date.
+String modifiedLabel(BuildContext context, DateTime modified, {DateTime? now}) {
+  final current = now ?? DateTime.now();
+  final recent =
+      relativeDateRefresh(modified, now: current) != null &&
+      current.difference(modified.toLocal()) > const Duration(minutes: -5);
+  if (!recent) return shortDateLabel(context, modified);
+  final label = relativeDateLabel(
+    context,
+    modified,
+    now: current,
+    compact: true,
+  );
+  // It follows "Modified: ", so it reads as a phrase, not a sentence.
+  return label.isEmpty ? label : label[0].toLowerCase() + label.substring(1);
+}
+
 String fileMeta(
   BuildContext context,
   CloudFile file, {
@@ -418,7 +436,7 @@ String fileMeta(
             context,
             'Modification : {date}',
             'Modified: {date}',
-          ).replaceFirst('{date}', shortDateLabel(context, modified))
+          ).replaceFirst('{date}', modifiedLabel(context, modified))
         : relativeDateLabel(context, modified),
 ].join(showModifiedLabel ? ', ' : ' · ');
 

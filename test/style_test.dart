@@ -275,6 +275,14 @@ void main() {
     expect(label(const Duration(days: 4)), 'Il y a 4 j');
     expect(label(const Duration(days: 20)), '27 nov.');
     expect(label(const Duration(days: 400)), '12 nov. 2025');
+    String modified(Duration age) =>
+        modifiedLabel(context, now.subtract(age), now: now);
+    expect(modified(const Duration(seconds: 20)), 'à l’instant');
+    expect(modified(const Duration(minutes: 27)), 'il y a 27 min');
+    expect(modified(const Duration(hours: 30)), 'hier');
+    expect(modified(const Duration(days: 4)), 'il y a 4 j');
+    expect(modified(const Duration(days: 20)), '27 nov.');
+    expect(modified(const Duration(days: 400)), '12 nov. 2025');
     expect(
       dateTimeLabel(context, DateTime(2026, 12, 17, 9, 5)),
       '17 déc. 2026, 09:05',
