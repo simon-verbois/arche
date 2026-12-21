@@ -265,14 +265,16 @@ class _ActivityPageState extends State<ActivityPage> {
             itemCount: items.length,
             itemBuilder: (context, index) {
               final item = items[index];
-              final initial = (item.user ?? '?').characters.first.toUpperCase();
+              final user = item.user;
               return ListTile(
                 leading: CircleAvatar(
                   backgroundColor: p.surface,
                   foregroundColor: p.accent,
-                  child: Text(initial),
+                  child: user == null
+                      ? const Icon(LucideIcons.activity, size: 20)
+                      : Text(user.characters.first.toUpperCase()),
                 ),
-                title: Text(item.text),
+                title: Text(item.textFor(tr(context, 'Quelqu’un', 'Someone'))),
                 subtitle: item.time == null
                     ? null
                     : Padding(

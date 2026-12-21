@@ -1,5 +1,12 @@
 part of '../reader.dart';
 
+double? _initialZoom(
+  PdfDocument document,
+  PdfViewerController controller,
+  double fitZoom,
+  double coverZoom,
+) => fitZoom;
+
 /// How far a double tap zooms in.
 const _doubleTapZoomScale = 2.5;
 
@@ -129,9 +136,15 @@ class _PdfReaderState extends State<_PdfReader> {
     backgroundColor: const Color(0xffe9edeb),
     scaleInertiaMaxExcursion: _scaleInertiaMaxExcursion,
     underflowAnchor: PdfPageAnchor.center,
-    // Every page as wide as the screen: a landscape page must not make the
+    // Every page fitted to the screen: a landscape page must not make the
     // document wider than the portrait pages around it.
-    layoutStrategy: const SequentialPagesLayout(fitMode: PdfFitMode.fill),
+    layoutStrategy: const SequentialPagesLayout(fitMode: PdfFitMode.fit),
+    sizeDelegateProvider: const PdfViewerSizeDelegateProviderLegacy(
+      // Open on the first page fitted to the screen. The default covers the
+      // screen with the whole document, which zooms a short document (one page,
+      // a landscape page) in until it overflows the width.
+      calculateInitialZoom: _initialZoom,
+    ),
     textSelectionParams: const PdfTextSelectionParams(),
     pagePaintCallbacks: [_search.pageTextMatchPaintCallback],
     pageOverlaysBuilder: (context, _, page) => [

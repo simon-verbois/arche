@@ -29,15 +29,35 @@ class Activity {
   final Json variables;
 
   /// The message with its `{placeholders}` replaced by the names they stand for.
-  String get text => message.replaceAllMapped(RegExp(r'\{(\w+)\}'), (match) {
-    final value = variables[match[1]];
-    if (value is Json) {
-      return (value['displayName'] ?? value['name'] ?? match[0]).toString();
-    }
-    return match[0]!;
-  });
+  String get text => textFor('{user}');
 
-  String? get user => (variables['user'] as Json?)?['displayName'] as String?;
+  /// Like [text], with [unknownUser] standing in for who did it when the server
+  /// does not name them (a user that was deleted, or that it cannot look up).
+  String textFor(String unknownUser) =>
+      message.replaceAllMapped(RegExp(r'\{(\w+)\}'), (match) {
+        final name = _name(variables[match[1]]);
+        if (name != null) return name;
+        return match[1] == 'user' ? unknownUser : match[0]!;
+      });
+
+  /// Who did it, when the server says.
+  String? get user => _name(variables['user']);
+
+  static String? _name(Object? value) {
+    if (value is String) return value.isEmpty ? null : value;
+    if (value is Json) {
+      for (final key in const [
+        'displayName',
+        'displayname',
+        'name',
+        'username',
+      ]) {
+        final name = value[key];
+        if (name is String && name.isNotEmpty) return name;
+      }
+    }
+    return null;
+  }
 }
 
 /// A button a notification offers (accept or decline a federated share, …).

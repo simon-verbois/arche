@@ -1142,88 +1142,82 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (used == null) return const SizedBox.shrink();
     final limit = total != null && total > 0 ? total : null;
     final share = limit == null ? null : (used / limit).clamp(0.0, 1.0);
+    // A nearly full quota turns the card's cloud and bar red.
+    final color = share != null && share >= .9 ? p.danger : p.accent;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _drawerRule(),
         _drawerSection(t('Espace de stockage', 'Storage')),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 20, 0),
-          child: Row(
-            children: [
-              Icon(LucideIcons.cloud, size: 24, color: p.muted),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  t('Espace total utilisé', 'Total space used'),
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              if (share != null)
-                Text(
-                  '${(share * 100).round()} %',
-                  style: const TextStyle(fontSize: 15),
-                ),
-            ],
-          ),
-        ),
-        if (share != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 20, 0),
-            child: SizedBox(
-              height: 8,
-              child: LayoutBuilder(
-                builder: (context, box) => Stack(
-                  clipBehavior: Clip.none,
+          padding: const EdgeInsets.fromLTRB(9, 6, 9, 12),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            decoration: BoxDecoration(
+              color: p.chip,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Container(
-                      decoration: BoxDecoration(
-                        color: p.chip,
-                        borderRadius: BorderRadius.circular(4),
+                    Icon(LucideIcons.cloud, size: 24, color: color),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            units(context, used),
+                            style: const TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w700,
+                              height: 1.2,
+                            ),
+                          ),
+                          Text(
+                            (limit == null
+                                    ? t('utilisé', 'used')
+                                    : t(
+                                        'utilisé sur {limit}',
+                                        'used of {limit}',
+                                      ))
+                                .replaceAll(
+                                  '{limit}',
+                                  limit == null ? '' : units(context, limit),
+                                ),
+                            style: TextStyle(color: p.muted, fontSize: 13),
+                          ),
+                        ],
                       ),
                     ),
-                    Container(
-                      width: math.max(8, box.maxWidth * share),
-                      decoration: BoxDecoration(
-                        color: p.accent,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                    ),
-                    PositionedDirectional(
-                      end: 1,
-                      top: 1,
-                      child: Container(
-                        width: 6,
-                        height: 6,
-                        decoration: BoxDecoration(
-                          color: p.accent,
-                          shape: BoxShape.circle,
+                    if (share != null)
+                      Text(
+                        '${(share * 100).round()} %',
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                    ),
                   ],
                 ),
-              ),
+                if (share != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: share,
+                        minHeight: 8,
+                        color: color,
+                        backgroundColor: p.drawer,
+                      ),
+                    ),
+                  ),
+              ],
             ),
-          ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 20, 0),
-          child: Text(
-            (limit == null
-                    ? t('Utilisé : {used}', 'Used: {used}')
-                    : t(
-                        'Utilisé : {used} sur {limit}',
-                        'Used: {used} of {limit}',
-                      ))
-                .replaceAll('{used}', units(context, used))
-                .replaceAll(
-                  '{limit}',
-                  limit == null ? '' : units(context, limit),
-                ),
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
           ),
         ),
       ],

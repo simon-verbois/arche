@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [2026.52.4] - 2026-12-21
+
+### Changed
+
+- The storage block of the side menu is now a single card: the amount used in large type with "used" or "used of …", plus the percentage and a bar when the account has a quota (red when nearly full). The redundant title and the empty space for an unlimited account are gone.
+
+### Fixed
+
+- A PDF made of a single page, or of landscape pages, no longer opens zoomed in beyond the screen width: the first page opens fitted to the screen.
+- In a file's Activity, an entry the server does not attribute to anyone no longer shows a raw `{user}` and a "?" avatar: it reads "Someone" with a neutral icon.
+
 ## [2026.52.3] - 2026-12-21
 
 ### Added

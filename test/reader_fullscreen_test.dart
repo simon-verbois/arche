@@ -72,12 +72,13 @@ class _OfficeStorage extends AccountStorage {
   }
 }
 
-String _testPdf() {
+String _testPdf({List<Size> pages = const [Size(600, 800)]}) {
   const drawing = '0.1 0.4 0.8 rg 120 400 360 8 re f\n';
   final objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R >>',
+    '<< /Type /Pages /Kids [${[for (var i = 0; i < pages.length; i++) '${3 + i} 0 R'].join(' ')}] /Count ${pages.length} >>',
+    for (var i = 0; i < pages.length; i++)
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pages[i].width.toInt()} ${pages[i].height.toInt()}] /Contents ${3 + pages.length} 0 R >>',
     '<< /Length ${drawing.length} >>\nstream\n${drawing}endstream',
   ];
   var source = '%PDF-1.4\n';
@@ -88,9 +89,9 @@ String _testPdf() {
   }
   final xref = source.length;
   return '$source'
-      'xref\n0 5\n0000000000 65535 f \n'
+      'xref\n0 ${objects.length + 1}\n0000000000 65535 f \n'
       '${offsets.map((offset) => '${offset.toString().padLeft(10, '0')} 00000 n \n').join()}'
-      'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n';
+      'trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n';
 }
 
 void main() {
@@ -187,6 +188,77 @@ void main() {
     expect(storage.requested, ['sample.pdf']);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  for (final (name, pages) in [
+    ('a single portrait page', const [Size(595, 842)]),
+    ('a single landscape page', const [Size(842, 595)]),
+    (
+      'a landscape page among portrait pages',
+      const [Size(595, 842), Size(842, 595), Size(595, 842)],
+    ),
+  ]) {
+    testWidgets('$name opens as wide as the screen', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.reset);
+      final directory = Directory.systemTemp.createTempSync('arche-pdf-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        pathProvider,
+        (_) async => directory.path,
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(pathProvider, null));
+      final pdf = File('${directory.path}/sample.pdf')
+        ..writeAsStringSync(_testPdf(pages: pages));
+      final storage = _ImageStorage(pdf);
+      addTearDown(storage.dispose);
+      SharedPreferences.setMockInitialValues({});
+      final preferences = Preferences(await SharedPreferences.getInstance());
+      addTearDown(preferences.dispose);
+      final viewer = find.byType(PdfViewer);
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ReaderPage(
+              file: CloudFile(
+                uri: Uri.file(pdf.path),
+                name: 'sample.pdf',
+                folder: false,
+              ),
+              storage: storage,
+              preferences: preferences,
+              siblings: const [],
+              share: (_) async {},
+              open: (_) async {},
+            ),
+          ),
+        );
+        for (var attempt = 0; attempt < 100; attempt++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          if (viewer.evaluate().isNotEmpty &&
+              tester.widget<PdfViewer>(viewer).controller!.isReady) {
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        await tester.pump(const Duration(milliseconds: 200));
+      });
+      final controller = tester.widget<PdfViewer>(viewer).controller!;
+      expect(controller.isReady, isTrue);
+      final width = tester.getRect(viewer).width;
+      for (final rect in controller.layout.pageLayouts) {
+        // Fitted to the width of the screen (up to its small margin), never
+        // wider: the picture of a page cropped on both sides is the bug.
+        expect(
+          rect.width * controller.currentZoom,
+          inInclusiveRange(width - 24, width),
+        );
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets('office preview only downloads the original on request', (
     tester,

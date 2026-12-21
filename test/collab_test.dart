@@ -84,6 +84,22 @@ void main() {
     expect(activity.time, DateTime.utc(2026, 12, 1, 10));
   });
 
+  test('an activity the server does not attribute names no one', () {
+    final activity = Activity.fromJson({
+      'id': '2',
+      'template': {
+        'message': '{user} added {resource} to {folder}',
+        'variables': {
+          'user': {'id': 'gone'},
+          'resource': {'name': 'ID.pdf'},
+          'folder': {'name': 'Papers'},
+        },
+      },
+    });
+    expect(activity.user, isNull);
+    expect(activity.textFor('Someone'), 'Someone added ID.pdf to Papers');
+  });
+
   test('a search summary loses its markup', () {
     expect(
       cleanSummary('…the <c0>budget</c0>\n  report…'),

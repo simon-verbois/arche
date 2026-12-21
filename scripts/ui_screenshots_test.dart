@@ -85,6 +85,8 @@ var _sharedWithMe = <Map<String, dynamic>>[];
 var _capabilityData = <String, dynamic>{};
 var _permissionList = <String>[];
 var _spaceList = <Map<String, dynamic>>[];
+// The personal space's quota; a missing total means unlimited.
+var _quota = <String, dynamic>{'used': 4864000000, 'total': 16106127360};
 final _calls = <String>[];
 // The open live-event connections of the app.
 final _liveEvents = <HttpResponse>[];
@@ -396,11 +398,7 @@ Future<void> _serve(HttpRequest request) async {
       response.write(
         jsonEncode({
           'value': [
-            {
-              'id': 'personal',
-              'driveType': 'personal',
-              'quota': {'used': 4864000000, 'total': 16106127360},
-            },
+            {'id': 'personal', 'driveType': 'personal', 'quota': _quota},
             ..._spaceList,
           ],
         }),
@@ -1468,6 +1466,40 @@ void main() {
         }
       },
     );
+  }
+
+  for (final (name, quota) in [
+    ('unlimited', <String, dynamic>{'used': 22340000000}),
+    ('quota', <String, dynamic>{'used': 4864000000, 'total': 16106127360}),
+    ('full', <String, dynamic>{'used': 15400000000, 'total': 16106127360}),
+  ]) {
+    for (final dark in [false, true]) {
+      testWidgets(
+        'storage card in the drawer: $name (${dark ? 'dark' : 'light'})',
+        (tester) async {
+          _delay = Duration.zero;
+          _quota = quota;
+          dispatcher.platformBrightnessTestValue = dark
+              ? Brightness.dark
+              : Brightness.light;
+          final (preferences, sessions, server) = await setup(
+            tester,
+            const Size(377, 769),
+          );
+          try {
+            await launch(tester, preferences, sessions, server);
+            await tester.tap(find.byTooltip('Menu'));
+            await tester.pumpAndSettle();
+            await _settle(tester);
+            await _capture('storage-$name-${dark ? 'dark' : 'light'}');
+          } finally {
+            _quota = {'used': 4864000000, 'total': 16106127360};
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.runAsync(() => server.close(force: true));
+          }
+        },
+      );
+    }
   }
 
   for (final dark in [false, true]) {
@@ -2657,6 +2689,23 @@ void main() {
             'user': {'id': 'u2', 'displayName': 'Simon Verbois'},
             'resource': {'id': 'r1', 'name': 'Garden plan.pdf'},
             'sharee': {'id': 'u3', 'displayName': 'Bob Stone'},
+          },
+        },
+      },
+      {
+        // The server could not look the user up: no name in the variables.
+        'id': 'a3',
+        'times': {
+          'recordedTime': now
+              .subtract(const Duration(days: 40))
+              .toIso8601String(),
+        },
+        'template': {
+          'message': '{user} added {resource} to {folder}',
+          'variables': {
+            'user': {'id': 'gone'},
+            'resource': {'id': 'r1', 'name': 'Garden plan.pdf'},
+            'folder': {'id': 'f1', 'name': 'Documents'},
           },
         },
       },
