@@ -14,24 +14,24 @@ extension _FileActions on _HomeState {
         SheetAction(
           'files',
           LucideIcons.fileUp,
-          t('Importer des fichiers', 'Import files'),
+          t('Importer un fichier', 'Import files'),
         ),
         SheetAction(
           'directory',
           LucideIcons.folderUp,
           t('Importer un dossier', 'Import a folder'),
         ),
+        if (mobile)
+          SheetAction(
+            'camera',
+            LucideIcons.camera,
+            t('Prendre une nouvelle photo', 'Take a photo'),
+          ),
         SheetAction(
           'photos',
           LucideIcons.images,
           t('Choisir des photos ou vidéos', 'Choose photos or videos'),
         ),
-        if (mobile)
-          SheetAction(
-            'camera',
-            LucideIcons.camera,
-            t('Prendre une photo', 'Take a photo'),
-          ),
         SheetAction(
           'folder',
           LucideIcons.folderPlus,
@@ -50,12 +50,25 @@ extension _FileActions on _HomeState {
           ),
       ],
     );
-    if (action == null ||
-        !mounted ||
-        !identical(store, _store) ||
-        _folder != folder) {
-      return;
-    }
+    if (action == null) return;
+    await _performAdd(action, folder, store, folderName);
+  }
+
+  /// Creates a folder in the current one, without the Add menu.
+  Future<void> _newFolder() {
+    final folder = _folder;
+    final store = _store;
+    if (folder == null || store == null || !_canAdd) return Future.value();
+    return _performAdd('folder', folder, store, _title());
+  }
+
+  Future<void> _performAdd(
+    String action,
+    Uri folder,
+    AccountStorage store,
+    String folderName,
+  ) async {
+    if (!mounted || !identical(store, _store) || _folder != folder) return;
     await _guard(() async {
       switch (action) {
         case 'folder':
@@ -414,7 +427,6 @@ extension _FileActions on _HomeState {
       file.name,
       (sheetContext) => Column(
         children: [
-          const SheetDivider(),
           for (final item in [
             if (file.folder || file.downloadable)
               SheetAction(
@@ -425,7 +437,7 @@ extension _FileActions on _HomeState {
                 store.available(file)
                     ? t('Disponible hors ligne', 'Available offline')
                     : t(
-                        'Rendre accessible hors ligne',
+                        'Rendre disponible hors ligne',
                         'Make available offline',
                       ),
               ),
@@ -456,7 +468,9 @@ extension _FileActions on _HomeState {
             SheetAction(
               'info',
               LucideIcons.info,
-              t('Informations sur le fichier', 'File information'),
+              file.folder
+                  ? t('Informations sur le dossier', 'Folder information')
+                  : t('Informations sur le fichier', 'File information'),
             ),
             SheetAction(
               'more',
@@ -479,36 +493,47 @@ extension _FileActions on _HomeState {
             ),
         ],
       ),
-      header: Row(
-        children: [
-          TypeIcon(file, image: _thumbnail(file)),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  file.name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                if (file.size != null || file.modified != null)
-                  Text(
-                    [
-                      if (file.size case final size?) units(context, size),
-                      if (file.modified case final modified?)
-                        dateLabel(context, modified),
-                    ].join(' | '),
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Palette.of(context).muted,
+      header: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        child: SizedBox(
+          height: 62,
+          child: Row(
+            children: [
+              TypeIcon(file, image: _thumbnail(file), size: 36),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      file.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ),
-              ],
-            ),
+                    if (file.size != null || file.modified != null)
+                      Text(
+                        [
+                          if (!file.folder && file.size != null)
+                            units(context, file.size!),
+                          if (file.modified case final modified?)
+                            shortDateLabel(context, modified),
+                        ].join(' | '),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Palette.of(context).muted,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
     if (!mounted || !identical(store, _store) || action == null) return;
@@ -1020,8 +1045,8 @@ extension _FileActions on _HomeState {
         errorText: _message,
         title: title,
         confirmLabel: confirmLabel,
-        sort: _prefs.value('sort', 'name'),
-        descending: _prefs.enabled('descending'),
+        sort: _prefs.value('sort', 'date'),
+        descending: _prefs.enabled('descending', fallback: true),
       ),
     ),
   );
@@ -1166,8 +1191,8 @@ extension _FileActions on _HomeState {
   }
 
   Future<void> _sort(BuildContext anchor) async {
-    final current = _prefs.value('sort', 'name');
-    final descending = _prefs.enabled('descending');
+    final current = _prefs.value('sort', 'date');
+    final descending = _prefs.enabled('descending', fallback: true);
     final choice = await _chooseFileOrder(anchor, current, descending);
     if (!mounted || choice == null) return;
     final (order, down) = _nextOrder(current, descending, choice);
@@ -1222,33 +1247,66 @@ Future<String?> _chooseFileOrder(
     'size': t('Taille', 'Size'),
     'type': t('Type de fichier', 'File type'),
   };
-  final p = Palette.of(anchor);
-  return anchoredActions(
+  return archeSheet<String>(
     anchor,
-    [
-      for (final entry in values.entries)
-        SheetAction(entry.key, switch (entry.key) {
-          'name' => LucideIcons.arrowDownAZ,
-          'date' => LucideIcons.calendar,
-          'size' => LucideIcons.hardDrive,
-          _ => LucideIcons.file,
-        }, entry.value),
-    ],
-    header: Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
-      child: Text(
-        t('Trier par', 'Sort by'),
-        style: TextStyle(color: p.muted, fontSize: 13),
-      ),
+    t('Trier par', 'Sort by'),
+    (sheetContext) => Column(
+      children: [
+        for (final entry in values.entries)
+          _SortRow(
+            label: entry.value,
+            // The arrow of the active criterion sits in the icon column.
+            arrow: entry.key != order
+                ? null
+                : descending
+                ? LucideIcons.arrowDown
+                : LucideIcons.arrowUp,
+            onTap: () => Navigator.pop(sheetContext, entry.key),
+          ),
+      ],
     ),
-    trailing: (value) => value == order
-        ? Icon(
-            descending ? LucideIcons.arrowDown : LucideIcons.arrowUp,
-            size: 18,
-            color: p.accent,
-          )
-        : null,
   );
+}
+
+class _SortRow extends StatelessWidget {
+  const _SortRow({
+    required this.label,
+    required this.arrow,
+    required this.onTap,
+  });
+  final String label;
+  final IconData? arrow;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          width: double.infinity,
+          constraints: const BoxConstraints(minHeight: 57),
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Row(
+            children: [
+              SizedBox.square(
+                dimension: 24,
+                child: arrow == null
+                    ? null
+                    : Icon(arrow, size: 24, color: p.ink),
+              ),
+              const SizedBox(width: 23),
+              Expanded(
+                child: Text(label, style: const TextStyle(fontSize: 16)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 Future<(CloudFile, List<CloudFile>)?> _searchFiles(

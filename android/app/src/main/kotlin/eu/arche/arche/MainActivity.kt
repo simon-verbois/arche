@@ -302,6 +302,9 @@ class MainActivity : AudioServiceFragmentActivity() {
                         val label = call.argument<String>("label")
                         if (label == null) stopService(service) else {
                             service.putExtra("label", label)
+                            call.argument<String>("title")?.let { service.putExtra("title", it) }
+                            service.putExtra("progress", call.argument<Int>("progress") ?: -1)
+                            service.putExtra("update", call.argument<Boolean>("update") == true)
                             androidx.core.content.ContextCompat.startForegroundService(this, service)
                         }
                         result.success(null)

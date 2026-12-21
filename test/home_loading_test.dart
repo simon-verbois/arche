@@ -71,7 +71,7 @@ void main() {
             : TargetPlatform.android;
         addTearDown(() => debugDefaultTargetPlatformOverride = null);
         tester.view.devicePixelRatio = 1;
-        tester.view.physicalSize = const Size(390, 844);
+        tester.view.physicalSize = const Size(390, 940);
         tester.view.padding = tester.view.viewPadding = const FakeViewPadding(
           top: 24,
           bottom: 20,
@@ -235,9 +235,7 @@ void main() {
               final cached = find.text(
                 empty ? 'This folder is empty' : 'cached.txt',
               );
-              final count = find.text(empty ? '0 item(s)' : '1 item(s)');
               await _pumpUntil(tester, cached);
-              expect(count, empty ? findsNothing : findsOneWidget);
               expect(find.text('.hidden.txt'), findsNothing);
 
               allowDrives.complete();
@@ -251,12 +249,9 @@ void main() {
               }
               expect(rootRequests, 1);
               expect(cached, findsOneWidget);
-              expect(count, empty ? findsNothing : findsOneWidget);
 
               allowFolder.complete();
               await _pumpUntil(tester, find.text('file 8.txt'));
-              final total = find.text('8 item(s)');
-              expect(total, findsOneWidget);
               expect(cached, findsNothing);
               final index = File('$accountPath/index.json');
               for (
@@ -308,7 +303,7 @@ void main() {
               expect(find.byType(RefreshProgressIndicator), findsNothing);
 
               // The same listing needs to scroll when the available height shrinks.
-              tester.view.physicalSize = const Size(390, 270);
+              tester.view.physicalSize = const Size(390, 340);
               await tester.pump();
               expect(position.maxScrollExtent, greaterThan(0));
               await tester.dragFrom(dragStart, const Offset(0, -180));
@@ -317,7 +312,7 @@ void main() {
               position.jumpTo(position.maxScrollExtent);
               await tester.pumpAndSettle();
               expect(
-                tester.getBottomLeft(total).dy,
+                tester.getBottomLeft(find.text('file 8.txt')).dy,
                 lessThan(
                   tester
                       .getTopLeft(
@@ -332,7 +327,7 @@ void main() {
               );
 
               if (empty) {
-                tester.view.physicalSize = const Size(390, 844);
+                tester.view.physicalSize = const Size(390, 940);
                 await tester.pumpAndSettle();
                 await tester.tap(find.byTooltip('Add'));
                 await tester.pumpAndSettle();

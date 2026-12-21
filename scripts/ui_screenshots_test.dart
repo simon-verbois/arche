@@ -327,7 +327,16 @@ Future<void> _serve(HttpRequest request) async {
       );
     case '/graph/v1.0/me/drives':
       response.headers.contentType = ContentType.json;
-      response.write('{"value":[{"id":"personal","driveType":"personal"}]}');
+      response.write(
+        '{"value":[{"id":"personal","driveType":"personal",'
+        '"quota":{"used":4864000000,"total":16106127360}}]}',
+      );
+    case '/graph/v1.0beta1/me/drive/sharedWithMe':
+    case '/graph/v1.0beta1/me/drive/sharedByMe':
+    case '/graph/v1beta1/me/drive/sharedWithMe':
+    case '/graph/v1beta1/me/drive/sharedByMe':
+      response.headers.contentType = ContentType.json;
+      response.write('{"value":[]}');
     case '/graph/v1.0/me/photo/\$value':
       response.headers.contentType = ContentType('image', 'png');
       response.add(File('assets/brand/app-icon.png').readAsBytesSync());
@@ -480,6 +489,22 @@ void main() {
     ]) {
       final loader = FontLoader(family)..addFont(rootBundle.load(asset));
       await loader.load();
+    }
+    // The phone's own typeface on Android is Roboto, which the Flutter SDK ships.
+    final sdk = Platform.environment['FLUTTER_ROOT'];
+    if (sdk != null) {
+      final fonts = '$sdk/bin/cache/artifacts/material_fonts';
+      final roboto = FontLoader('Roboto');
+      for (final weight in ['Light', 'Regular', 'Medium', 'Bold']) {
+        final file = File('$fonts/Roboto-$weight.ttf');
+        if (file.existsSync()) {
+          roboto.addFont(
+            Future.value(ByteData.sublistView(file.readAsBytesSync())),
+          );
+        }
+      }
+      await roboto.load();
+      appFont = 'Roboto';
     }
     // Android's monospace font stands in as Noto Sans Mono, when installed.
     final mono = File('/usr/share/fonts/google-noto-vf/NotoSansMono[wght].ttf');
@@ -963,7 +988,7 @@ void main() {
       await launch(tester, preferences, sessions, server);
       await _settle(tester, 800);
       await _capture('long-names-list');
-      expect(find.textContaining('27 min ago'), findsOneWidget);
+      expect(find.textContaining('Modified:'), findsWidgets);
       await preferences.put('layout', 'grid');
       await _settle(tester, 400);
       await _capture('long-names-grid');
@@ -1078,7 +1103,13 @@ void main() {
       );
       try {
         await preferences.put('layout', layout);
-        await launch(tester, preferences, sessions, server);
+        await launch(
+          tester,
+          preferences,
+          sessions,
+          server,
+          ready: find.text('Documents'),
+        );
         await tester.tap(find.text('Documents'));
         await tester.runAsync(() => _waitFor(tester, find.text('Taxes')));
         await _settle(tester);
@@ -1357,7 +1388,7 @@ void main() {
           // Close the window, then open Settings from the accounts drawer.
           await tester.tap(find.byTooltip('Close'));
           await tester.pumpAndSettle();
-          await tester.tap(find.byTooltip('Accounts'));
+          await tester.tap(find.byTooltip('Menu'));
           await tester.pumpAndSettle();
           await tester.tap(find.text('Settings'));
           await tester.pumpAndSettle();
@@ -1398,7 +1429,8 @@ void main() {
     );
     try {
       await launch(tester, preferences, sessions, server);
-      await access(tester, server, () => tester.tap(find.byTooltip('Tasks')));
+      await access(tester, server, () => tester.tap(find.byTooltip('Menu')));
+      await access(tester, server, () => tester.tap(find.text('Tasks')));
       await access(tester, server, () => tester.tap(find.text('Notes.txt')));
       expect(
         find.widgetWithText(PopupMenuItem<String>, 'Resume'),
@@ -1891,7 +1923,7 @@ void main() {
       final name = dark ? 'dark' : 'light';
       final (preferences, sessions, server) = await setup(
         tester,
-        const Size(377, 769),
+        const Size(377, 940),
       );
       Future<void> step(Future<void> Function() body) =>
           access(tester, server, body);
@@ -1904,15 +1936,14 @@ void main() {
         await launch(tester, preferences, sessions, server);
 
         await step(() => tester.tap(find.byTooltip('Sort')));
+        await tester.pumpAndSettle();
         await step(() => tester.tap(find.text('Size')));
+        await tester.pumpAndSettle();
         expect(preferences.value('sort', 'name'), 'size');
         await step(() => tester.tap(find.byTooltip('Sort')));
+        await tester.pumpAndSettle();
         await step(() => tester.tap(find.text('Name')));
-        await step(() => tester.longPress(find.text('Garden plan.pdf')));
-        await step(() => tester.tap(find.byTooltip('Actions on selection')));
-        expect(find.widgetWithText(ActionRow, 'Export'), findsOneWidget);
-        await step(() => tester.tapAt(const Offset(20, 40)));
-        await step(() => tester.tap(find.byTooltip('Close')));
+        await tester.pumpAndSettle();
         await step(() => tester.tap(find.byTooltip('Add')));
         expect(find.widgetWithText(ActionRow, 'Import files'), findsOneWidget);
         await _capture('home-add-sheet-$name');
@@ -1931,7 +1962,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 400));
         await _capture('readers-2-markdown-menu-$name');
         // A tap anywhere else (here on the bar) folds it back.
-        await tester.tap(find.byTooltip('Close'));
+        await _systemBack(tester);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 80));
         await _capture('readers-2b-menu-closing-$name');
@@ -1951,7 +1982,7 @@ void main() {
         await _capture('readers-pdf-menu-$name');
         await step(() => tester.tap(find.text('Find in file')));
         expect(find.byType(TextField), findsOneWidget);
-        await step(() => tester.tap(find.byTooltip('Close')));
+        await step(() => _systemBack(tester));
 
         await step(() => tester.tapAt(const Offset(188, 400)));
         await step(() => _pumpReal(tester, 400));
@@ -2016,7 +2047,7 @@ void main() {
         }
         await step(() => tester.tapAt(const Offset(188, 400)));
         await step(() => _pumpReal(tester, 400));
-        await step(() => tester.tap(find.byTooltip('Back')));
+        await step(() => _systemBack(tester));
 
         // Text reader, then the editor.
         await step(() => tester.tap(find.text('Shopping list.txt')));
@@ -2205,6 +2236,161 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
+
+  // Same screens as the reference video (Proton Drive, dark, French), on the
+  // same 1080x2340 surface, to compare frame by frame.
+  testWidgets('video parity: reference screens', (tester) async {
+    _delay = Duration.zero;
+    dispatcher.platformBrightnessTestValue = Brightness.dark;
+    final saved = _names;
+    _names = const [('Dossier 3', true), ('Testu', true), ('Test', true)];
+    _ages = {
+      for (final name in ['Dossier 3', 'Testu', 'Test'])
+        name: const Duration(days: 1),
+    };
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(393, 851),
+    );
+    try {
+      tester.view.devicePixelRatio = 2.75;
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.padding = const FakeViewPadding(top: 100, bottom: 64);
+      tester.view.viewPadding = const FakeViewPadding(top: 100, bottom: 64);
+      await preferences.put('language', 'fr');
+      await launch(
+        tester,
+        preferences,
+        sessions,
+        server,
+        ready: find.text('Dossier 3'),
+      );
+      await _capture('video-01-home');
+      await tester.tap(find.byTooltip('Menu'));
+      await tester.pumpAndSettle();
+      await _capture('video-02-drawer');
+      await tester.tapAt(const Offset(1000 / 2.75, 600));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Ajouter'));
+      await tester.pumpAndSettle();
+      await _capture('video-03-add');
+      await _systemBack(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Actions pour Dossier 3'));
+      await tester.pumpAndSettle();
+      await _capture('video-04-item-menu');
+      await _systemBack(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Trier'));
+      await tester.pumpAndSettle();
+      await _capture('video-05-sort');
+      await _systemBack(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Passer en grille'));
+      await tester.pumpAndSettle();
+      await _capture('video-06-grid');
+      await tester.tap(find.byTooltip('Passer en liste'));
+      await tester.pumpAndSettle();
+      // Trash, from the menu.
+      _trashed = '/dav/spaces/personal/file_00000000b383792ad.png';
+      await tester.tap(find.byTooltip('Menu'));
+      await tester.pumpAndSettle();
+      await access(tester, server, () => tester.tap(find.text('Corbeille')));
+      await tester.pumpAndSettle();
+      await _capture('video-07-trash');
+      await _systemBack(tester);
+      await tester.pumpAndSettle();
+      // Settings.
+      await tester.tap(find.byTooltip('Menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Paramètres'));
+      await tester.pumpAndSettle();
+      await _capture('video-08-settings');
+      await _systemBack(tester);
+      await tester.pumpAndSettle();
+      // Available offline.
+      await tester.tap(find.byTooltip('Menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Disponible hors ligne'));
+      await _settle(tester, 600);
+      await _capture('video-09-offline');
+      await _systemBack(tester);
+      await _settle(tester, 600);
+      // Moving a folder to the trash shows the message with its undo.
+      await tester.tap(find.byTooltip('Actions pour Dossier 3'));
+      await tester.pumpAndSettle();
+      await access(
+        tester,
+        server,
+        () => _pickMenuAction(tester, 'Déplacer vers la corbeille'),
+      );
+      await tester.pumpAndSettle();
+      await _capture('video-10-toast');
+      await tester.pump(const Duration(seconds: 5));
+      // Shared.
+      await tester.tap(find.text('Partagé'));
+      await _settle(tester, 800);
+      await _capture('video-11-shared-with-me');
+      await tester.tap(find.text('Partagé par moi'));
+      await _settle(tester, 800);
+      await _capture('video-12-shared-by-me');
+    } finally {
+      _names = saved;
+      _ages = {};
+      _trashed = null;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
+
+  testWidgets('video parity: light theme', (tester) async {
+    _delay = Duration.zero;
+    dispatcher.platformBrightnessTestValue = Brightness.light;
+    final saved = _names;
+    _names = const [
+      ('Dossier 3', true),
+      ('Testu', true),
+      ('Report.pdf', false),
+    ];
+    _ages = {
+      for (final n in ['Dossier 3', 'Testu', 'Report.pdf'])
+        n: const Duration(days: 1),
+    };
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(393, 851),
+    );
+    try {
+      tester.view.devicePixelRatio = 2.75;
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.padding = const FakeViewPadding(top: 100, bottom: 64);
+      tester.view.viewPadding = const FakeViewPadding(top: 100, bottom: 64);
+      await preferences.put('language', 'fr');
+      await launch(
+        tester,
+        preferences,
+        sessions,
+        server,
+        ready: find.text('Dossier 3'),
+      );
+      await _capture('light-1-home');
+      await tester.tap(find.byTooltip('Menu'));
+      await tester.pumpAndSettle();
+      await _capture('light-2-drawer');
+      await tester.tapAt(const Offset(1000 / 2.75, 600));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Actions pour Report.pdf'));
+      await tester.pumpAndSettle();
+      await _capture('light-3-item-menu');
+    } finally {
+      _names = saved;
+      _ages = {};
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
       await tester.runAsync(() => server.close(force: true));
     }
   });

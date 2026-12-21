@@ -858,14 +858,21 @@ class _TrashPageState extends State<TrashPage> {
         ),
         actions: [
           if (loaded.isNotEmpty)
-            IconButton(
-              tooltip: everything
-                  ? t('Tout désélectionner', 'Select none')
-                  : t('Tout sélectionner', 'Select all'),
-              icon: Icon(
-                everything ? LucideIcons.squareCheckBig : LucideIcons.square,
-              ),
-              onPressed: busy ? null : _toggleAll,
+            PopupMenuButton<String>(
+              tooltip: t('Plus d’actions', 'More actions'),
+              enabled: !busy,
+              icon: const Icon(LucideIcons.ellipsisVertical),
+              onSelected: (_) => _toggleAll(),
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'all',
+                  child: Text(
+                    everything
+                        ? t('Tout désélectionner', 'Select none')
+                        : t('Tout sélectionner', 'Select all'),
+                  ),
+                ),
+              ],
             ),
         ],
       ),
@@ -902,25 +909,22 @@ class _TrashPageState extends State<TrashPage> {
       body: Column(
         children: [
           if (widget.spaces.length > 1)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: ChipStrip(
-                [
-                  for (final entry in widget.spaces)
-                    entry.type == 'personal'
-                        ? t('Mes fichiers', 'My files')
-                        : entry.name,
-                ],
-                index,
-                (next) {
-                  if (busy || index == next) return;
-                  setState(() {
-                    index = next;
-                    selected.clear();
-                    files = _load();
-                  });
-                },
-              ),
+            UnderlineTabs(
+              labels: [
+                for (final entry in widget.spaces)
+                  entry.type == 'personal'
+                      ? t('Mes fichiers', 'My files')
+                      : entry.name,
+              ],
+              index: index,
+              onSelect: (next) {
+                if (busy || index == next) return;
+                setState(() {
+                  index = next;
+                  selected.clear();
+                  files = _load();
+                });
+              },
             ),
           Expanded(
             child: FutureBuilder(
@@ -949,9 +953,24 @@ class _TrashPageState extends State<TrashPage> {
                           final file = items[index];
                           return CheckboxListTile(
                             value: selected.contains(file.key),
-                            title: Text(file.name),
-                            secondary: TypeIcon(file),
-                            subtitle: Text(fileMeta(context, file)),
+                            controlAffinity: ListTileControlAffinity.trailing,
+                            contentPadding: const EdgeInsetsDirectional.only(
+                              start: 19,
+                              end: 9,
+                            ),
+                            minTileHeight: 78,
+                            horizontalTitleGap: 19,
+                            title: Text(
+                              file.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 14.5),
+                            ),
+                            secondary: TypeIcon(file, size: 48),
+                            subtitle: Text(
+                              fileMeta(context, file, showModifiedLabel: true),
+                              style: TextStyle(fontSize: 12.5, color: p.muted),
+                            ),
                             onChanged: busy
                                 ? null
                                 : (value) => setState(() {

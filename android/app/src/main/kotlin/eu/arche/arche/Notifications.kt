@@ -52,16 +52,21 @@ private fun openApp(context: Context, update: Boolean = false): PendingIntent = 
     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 )
 
-internal fun syncNotification(context: Context, label: String?): Notification =
+/**
+ * The notification the foreground service has to show. While an update downloads it is the
+ * only one: it carries the release name and the progress ([progress] is a percentage, or
+ * negative while unknown), so the download is not announced twice.
+ */
+internal fun syncNotification(context: Context, label: String?, title: String? = null, progress: Int = -1, update: Boolean = false): Notification =
     notificationBuilder(context, SYNC_CHANNEL)
         .setSmallIcon(android.R.drawable.stat_sys_download)
-        .setContentTitle(context.getString(R.string.app_name))
+        .setContentTitle(title ?: context.getString(R.string.app_name))
         .setContentText(label)
-        .setContentIntent(openApp(context))
+        .setContentIntent(openApp(context, update))
         .setOngoing(true)
         .setOnlyAlertOnce(true)
         .setVisibility(Notification.VISIBILITY_SECRET)
-        .setProgress(0, 0, true)
+        .setProgress(100, progress.coerceIn(0, 100), progress < 0)
         .build()
 
 private fun transferIcon(inProgress: Boolean, completed: Boolean): Int = when {

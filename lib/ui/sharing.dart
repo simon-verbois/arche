@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../cloud/opencloud.dart';
 import '../cloud/session.dart';
+import 'illustrations.dart';
 import 'style.dart';
 import 'toast.dart';
 
@@ -245,8 +246,26 @@ class _SharesPanelState extends State<SharesPanel> {
           return true;
         }).toList();
         if (items.isEmpty) {
-          return SliverToBoxAdapter(
-            child: EmptyNotice(t('Aucun partage.', 'No shares.')),
+          return SliverFillRemaining(
+            hasScrollBody: false,
+            child: IllustratedEmpty(
+              illustration: widget.filter == 2
+                  ? Illustration.sharedByMe
+                  : Illustration.sharedWithMe,
+              title: t(
+                'Rien n’a été partagé pour le moment.',
+                'Nothing has been shared yet.',
+              ),
+              message: widget.filter == 2
+                  ? t(
+                      'Partagez vos fichiers et dossiers en toute sécurité.',
+                      'Share your files and folders securely.',
+                    )
+                  : t(
+                      'Les dossiers et fichiers partagés avec vous s’afficheront ici.',
+                      'Folders and files shared with you will appear here.',
+                    ),
+            ),
           );
         }
         return SliverList.builder(

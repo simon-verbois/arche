@@ -319,7 +319,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsOneWidget);
       expect(find.text('Rotation'), findsOneWidget);
-      await tester.tap(find.byTooltip('Fermer'));
+      // The sheet closes with the system back gesture.
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsNothing);
 

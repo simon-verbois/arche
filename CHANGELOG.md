@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [2026.52.1] - 2026-12-21
+
+### Changed
+
+- The interface follows the reference app: violet accent and deep gray-violet dark theme, orange folders, a side menu (account, My files, Trash, Available offline, Tasks, Settings, storage used) opened from the menu button, a bottom bar with labels, and a "Last modified" sort row with a grid/list switch. Search, New folder and Add sit in the header.
+- Lists use roomier rows, dates read "Modification : 20 déc.", sizes show two decimals, and folders no longer show an item count. Without a saved choice, files are sorted by last modification, newest first.
+- Menus (Add, file actions, Sort by) are flat bottom sheets without a handle or close button; messages appear at the bottom, in green, with Undo. Shares has two tabs (Shared with me, Shared by me), Trash and Settings use the same section style, and empty pages show an illustration.
+- On Android the app uses the phone's own typeface (Roboto) instead of Inter.
+- While an update downloads, a single notification shows the release name and the download progress.
+
 ## [2026.51.10] - 2026-12-20
 
 ### Changed

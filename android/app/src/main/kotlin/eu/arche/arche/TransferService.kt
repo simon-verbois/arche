@@ -10,7 +10,13 @@ class TransferService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val notification = syncNotification(this, intent?.getStringExtra("label"))
+        val notification = syncNotification(
+            this,
+            intent?.getStringExtra("label"),
+            intent?.getStringExtra("title"),
+            intent?.getIntExtra("progress", -1) ?: -1,
+            intent?.getBooleanExtra("update", false) ?: false,
+        )
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(61, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {

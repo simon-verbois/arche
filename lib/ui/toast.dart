@@ -4,11 +4,14 @@ import 'package:flutter/material.dart';
 
 import 'style.dart';
 
-/// Short messages shown at the top of the screen, over the app bar area, so
-/// they never cover the navigation bar or the content being used. Up to
-/// [maxToasts] are stacked (the oldest leaves when a new one arrives); each
-/// one disappears by itself or when swiped up.
+/// Short messages shown at the bottom of the screen, just above the navigation
+/// bar, as green banners with an optional action. Up to [maxToasts] are stacked
+/// (the oldest leaves when a new one arrives); each one disappears by itself or
+/// when swiped down.
 const int maxToasts = 3;
+
+/// Height of the navigation bar the messages stay above, and the gap to it.
+const double toastLift = 72 + 14;
 
 class ToastHandle {
   ToastHandle._(this._toasts, this.id);
@@ -84,7 +87,7 @@ class Toasts extends ChangeNotifier {
   }
 }
 
-/// Shows a short message at the top of the screen.
+/// Shows a short message at the bottom of the screen.
 ToastHandle showToast(
   String message, {
   bool busy = false,
@@ -142,7 +145,8 @@ class _ToastHostState extends State<ToastHost> with WidgetsBindingObserver {
           return Positioned(
             left: 16,
             right: 16,
-            top: MediaQuery.paddingOf(context).top + 8,
+            // Clears the navigation bar of the main screen.
+            bottom: MediaQuery.paddingOf(context).bottom + toastLift,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -162,6 +166,8 @@ class _ToastHostState extends State<ToastHost> with WidgetsBindingObserver {
   );
 }
 
+const _toastInk = Color(0xff1b1a23);
+
 class _ToastTile extends StatelessWidget {
   const _ToastTile({
     super.key,
@@ -180,7 +186,7 @@ class _ToastTile extends StatelessWidget {
     final action = toast.action;
     return Dismissible(
       key: ValueKey('toast-${toast.id}'),
-      direction: DismissDirection.up,
+      direction: DismissDirection.down,
       onDismissed: (_) => dismiss(),
       child: TweenAnimationBuilder<double>(
         tween: Tween(begin: animate ? 0 : 1, end: 1),
@@ -189,19 +195,25 @@ class _ToastTile extends StatelessWidget {
         builder: (context, value, child) => Opacity(
           opacity: value,
           child: Transform.translate(
-            offset: Offset(0, (1 - value) * -12),
+            offset: Offset(0, (1 - value) * 12),
             child: child,
           ),
         ),
         child: Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Material(
-            color: p.ink,
-            elevation: 2,
-            shadowColor: const Color(0x2017231f),
-            borderRadius: BorderRadius.circular(12),
+            color: p.positive,
+            elevation: 0,
+            shadowColor: Colors.transparent,
+            surfaceTintColor: Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                action == null ? 14 : 8,
+                action == null ? 16 : 8,
+                action == null ? 14 : 8,
+              ),
               child: Row(
                 children: [
                   if (toast.busy) ...[
@@ -210,36 +222,32 @@ class _ToastTile extends StatelessWidget {
                       height: 18,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: p.surface,
+                        color: _toastInk,
                       ),
                     ),
                     const SizedBox(width: 12),
                   ],
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          toast.message,
-                          style: TextStyle(color: p.surface, fontSize: 13),
-                        ),
-                        if (action != null)
-                          Align(
-                            alignment: AlignmentDirectional.centerEnd,
-                            child: TextButton(
-                              style: TextButton.styleFrom(
-                                foregroundColor: p.surface,
-                              ),
-                              onPressed: () {
-                                dismiss();
-                                action.$2();
-                              },
-                              child: Text(action.$1),
-                            ),
-                          ),
-                      ],
+                    child: Text(
+                      toast.message,
+                      style: const TextStyle(color: _toastInk, fontSize: 15),
                     ),
                   ),
+                  if (action != null)
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: _toastInk,
+                        textStyle: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      onPressed: () {
+                        dismiss();
+                        action.$2();
+                      },
+                      child: Text(action.$1),
+                    ),
                 ],
               ),
             ),

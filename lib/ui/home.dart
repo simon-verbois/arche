@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -24,6 +25,7 @@ import 'updates.dart';
 import 'preferences.dart';
 import 'preview_cache.dart';
 import 'reader.dart';
+import 'illustrations.dart';
 import 'sharing.dart';
 import 'style.dart';
 import 'text_editor.dart';
@@ -62,7 +64,9 @@ List<CloudFile> _orderFiles(
     };
     if (sorted != 0) return minus * sorted;
     final named = compareNatural(a.lower, b.lower);
-    return minus * (named != 0 ? named : a.file.name.compareTo(b.file.name));
+    // Ties keep the names in alphabetical order, whatever the direction.
+    final tie = named != 0 ? named : a.file.name.compareTo(b.file.name);
+    return order == 'name' ? minus * tie : tie;
   });
   return [for (final entry in entries) entry.file];
 }
@@ -97,7 +101,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   (Uri, FolderListing)? _displayedFolder;
   AccountStorage? _store;
   Space? _space;
-  bool _transferService = false;
+  String _serviceShown = '';
   bool _pickingPhotos = false;
   Future<void>? _photoRecovery;
   bool _loading = false, _online = false, _selection = false;
@@ -128,6 +132,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       (_stack.isNotEmpty && _tab == TabPage.favorites) ||
       (_tab == TabPage.spaces && _space != null && _projects.length > 1);
   bool get _canAdd => _listing?.folder.allows('K') == true;
+
+  /// The "Available offline" page of the menu: the favorites tab filtered on
+  /// what is stored on the phone, without the bottom bar.
+  bool get _offlineView => _tab == TabPage.favorites && _favoriteFilter == 1;
+  final _scaffold = GlobalKey<ScaffoldState>();
 
   @override
   void initState() {
@@ -166,14 +175,20 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   UpdateStage _updateStage = UpdateStage.idle;
   int _updatePercent = -2;
 
-  /// Mirrors the update download in a notification of its own (channel
-  /// "Updates"), so it can be followed, and found again, with Arche in the
-  /// background. Progress moves in steps of 5 % to spare the notification.
+  /// Mirrors the update download in a notification, so it can be followed, and
+  /// found again, with Arche in the background. While downloading, the
+  /// notification is the one of the foreground service (see [_syncService]):
+  /// a second one would only repeat it. When the download ends, a notification
+  /// of its own (channel "Updates") says what happened. Progress moves in steps
+  /// of 5 % to spare the notification.
   void _updateNotice() {
     if (!Platform.isAndroid) return;
     final stage = _updates.stage;
     final before = _updateStage;
     _updateStage = stage;
+    if (stage == UpdateStage.downloading && before != stage) {
+      _updatePercent = -2;
+    }
     _syncService();
     final release = _updates.release;
     if (release == null) return;
@@ -193,15 +208,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       final progress = _updates.progress;
       final percent = progress == null ? -1 : (progress * 100).floor() ~/ 5 * 5;
       if (before != UpdateStage.downloading) {
-        _updatePercent = -2;
         unawaited(Phone.requestNotifications().catchError((Object _) {}));
       }
       if (percent == _updatePercent) return;
       _updatePercent = percent;
-      post(
-        t('Téléchargement de la mise à jour', 'Downloading the update'),
-        progress: percent,
-      );
+      _syncService();
     } else if (before == UpdateStage.downloading) {
       if (_updates.downloaded) {
         // In the foreground the installer is already on screen.
@@ -397,11 +408,22 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             (item) => item.status == TransferStatus.running,
           ),
         );
-    if (_transferService == active) return;
-    _transferService = active;
+    final shown = !active
+        ? ''
+        : updating
+        ? 'update $_updatePercent'
+        : 'tasks';
+    if (_serviceShown == shown) return;
+    _serviceShown = shown;
+    final release = _updates.release;
     unawaited(
       Phone.channel
           .invokeMethod<void>('transferService', {
+            if (updating && release != null) ...{
+              'title': 'Arche ${release.version}',
+              'progress': _updatePercent < 0 ? -1 : _updatePercent,
+              'update': true,
+            },
             'label': !active
                 ? null
                 : updating
@@ -412,7 +434,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 : t('Tâches en cours', 'Tasks in progress'),
           })
           .catchError((Object _) {
-            _transferService = false;
+            _serviceShown = '';
           }),
     );
   }
@@ -629,7 +651,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       _selection = false;
       _selected.clear();
       _favoriteFilter = 0;
-      _shareFilter = 0;
+      // "Shared with me" first, as in the reference app.
+      _shareFilter = tab == TabPage.shares ? 1 : 0;
       _transferFilter = 0;
       _transferLimit = 50;
       if (tab == TabPage.files && _personal != null) {
@@ -687,6 +710,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       await _loadFolder();
     } else if (_inside) {
       await _switch(_tab);
+    } else if (_offlineView) {
+      await _switch(TabPage.files);
     }
   }
 
@@ -755,15 +780,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   String _tabName(TabPage tab) => switch (tab) {
     TabPage.files => t('Fichiers', 'Files'),
     TabPage.spaces => t('Espaces', 'Spaces'),
-    TabPage.shares => t('Partages', 'Shares'),
+    TabPage.shares => t('Partagé', 'Shares'),
     TabPage.favorites => t('Favoris', 'Favorites'),
     TabPage.transfers => t('Tâches', 'Tasks'),
   };
 
   IconData _tabIcon(TabPage tab) => switch (tab) {
     TabPage.files => LucideIcons.folder,
-    TabPage.spaces => LucideIcons.users,
-    TabPage.shares => LucideIcons.share2,
+    TabPage.spaces => LucideIcons.layers,
+    TabPage.shares => LucideIcons.users,
     TabPage.favorites => LucideIcons.star,
     TabPage.transfers => LucideIcons.arrowDownUp,
   };
@@ -777,6 +802,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         _tab == TabPage.favorites;
     return browsing && folder != null && folder.isNotEmpty
         ? folder
+        : _offlineView
+        ? t('Disponible hors ligne', 'Available offline')
         : _tab == TabPage.files
         ? t('Mes fichiers', 'My files')
         : _tabName(_tab);
@@ -862,8 +889,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
     final key = (
       _files,
-      _prefs.value('sort', 'name'),
-      _prefs.enabled('descending'),
+      _prefs.value('sort', 'date'),
+      _prefs.enabled('descending', fallback: true),
       _prefs.enabled('hidden'),
     );
     if (key != _visibleKey) {
@@ -882,92 +909,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         : store?.favorites.values ?? const <CloudFile>[];
     return _orderFiles(
       visibleCloudFiles(values, _prefs.enabled('hidden')),
-      _prefs.value('sort', 'name'),
-      _prefs.enabled('descending'),
-    );
-  }
-
-  Widget _avatarButton() {
-    final p = Palette.of(context);
-    final words = (_account?.name ?? '')
-        .trim()
-        .split(RegExp(r'\s+'))
-        .where((name) => name.isNotEmpty);
-    return Semantics(
-      value: _account == null
-          ? null
-          : (_online
-                ? t('Connecté', 'Connected')
-                : t('Hors connexion', 'Offline')),
-      child: IconButton(
-        tooltip: t('Comptes', 'Accounts'),
-        onPressed: _accounts,
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints.tightFor(width: 44, height: 38),
-        icon: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            AvatarRing(
-              child: CircleAvatar(
-                radius: 16,
-                backgroundColor: Palette.of(context).soft,
-                foregroundColor: Palette.of(context).accent,
-                child: FutureBuilder<Uint8List>(
-                  future: _avatar,
-                  builder: (context, snapshot) {
-                    if (snapshot.hasData) {
-                      return ClipOval(
-                        child: Image.memory(
-                          snapshot.data!,
-                          height: 32,
-                          width: 32,
-                          // The photo can be much larger than its 32 px slot.
-                          cacheWidth:
-                              (32 * MediaQuery.devicePixelRatioOf(context))
-                                  .round(),
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) =>
-                              const Icon(LucideIcons.user, size: 18),
-                        ),
-                      );
-                    }
-                    return words.isEmpty
-                        ? const Icon(LucideIcons.user, size: 19)
-                        : Text(
-                            words
-                                .take(2)
-                                .map(
-                                  (word) => word.characters.first.toUpperCase(),
-                                )
-                                .join(),
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          );
-                  },
-                ),
-              ),
-            ),
-            if (_account != null)
-              // Sits on the circle at about 50° below the horizontal, flush
-              // with its right edge so it stays aligned with the controls.
-              Positioned(
-                bottom: -2.5,
-                right: 0,
-                child: Container(
-                  width: 11,
-                  height: 11,
-                  decoration: BoxDecoration(
-                    border: Border.all(color: p.bg, width: 2),
-                    shape: BoxShape.circle,
-                    color: _online ? p.lime : p.muted,
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
+      _prefs.value('sort', 'date'),
+      _prefs.enabled('descending', fallback: true),
     );
   }
 
@@ -980,13 +923,16 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       ),
       child: SafeArea(
         top: false,
-        child: Row(
-          children: [
-            for (final tab in TabPage.values)
-              if (tab != TabPage.transfers &&
-                  (tab != TabPage.spaces || _spacesTab))
-                Expanded(child: _navButton(tab)),
-          ],
+        child: Padding(
+          padding: const EdgeInsets.only(top: 12, bottom: 9),
+          child: Row(
+            children: [
+              for (final tab in TabPage.values)
+                if (tab != TabPage.transfers &&
+                    (tab != TabPage.spaces || _spacesTab))
+                  Expanded(child: _navButton(tab)),
+            ],
+          ),
         ),
       ),
     );
@@ -994,58 +940,406 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   Widget _navButton(TabPage tab) {
     final p = Palette.of(context);
-    final active = _tab == tab;
+    final active = _tab == tab && !_offlineView;
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
-        : const Duration(milliseconds: 160);
+        : const Duration(milliseconds: 200);
     return Semantics(
       selected: active,
       button: true,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: () => unawaited(_switch(tab)),
-          borderRadius: BorderRadius.circular(14),
-          hoverColor: Colors.transparent,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AnimatedContainer(
-                  duration: duration,
-                  constraints: const BoxConstraints(
-                    minWidth: 56,
-                    minHeight: 30,
-                  ),
-                  decoration: BoxDecoration(
-                    color: active ? p.soft : Colors.transparent,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Icon(
-                    _tabIcon(tab),
-                    size: 20,
-                    color: active ? p.accent : p.muted,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                AnimatedDefaultTextStyle(
-                  duration: duration,
-                  style: TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 11,
-                    height: 1,
-                    fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                    color: active ? p.accent : p.muted,
-                  ),
-                  child: Text(
-                    _tabName(tab),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
+      child: InkResponse(
+        onTap: () => unawaited(_switch(tab)),
+        highlightShape: BoxShape.rectangle,
+        borderRadius: BorderRadius.circular(16),
+        containedInkWell: true,
+        hoverColor: Colors.transparent,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AnimatedContainer(
+              duration: duration,
+              curve: Curves.easeOut,
+              width: 73,
+              height: 32,
+              decoration: BoxDecoration(
+                color: active ? p.soft : Colors.transparent,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Icon(
+                _tabIcon(tab),
+                size: 24,
+                color: active ? p.accent : p.muted,
+              ),
             ),
+            const SizedBox(height: 4),
+            AnimatedDefaultTextStyle(
+              duration: duration,
+              style: TextStyle(
+                fontFamily: appFont,
+                fontSize: 12,
+                height: 16 / 12,
+                fontWeight: FontWeight.w500,
+                color: active ? p.accent : p.muted,
+              ),
+              child: Text(
+                _tabName(tab),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _drawerAvatar() {
+    final p = Palette.of(context);
+    final words = (_account?.name ?? '')
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((name) => name.isNotEmpty);
+    return Container(
+      width: 40,
+      height: 40,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: p.accent,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      alignment: Alignment.center,
+      child: FutureBuilder<Uint8List>(
+        future: _avatar,
+        builder: (context, snapshot) {
+          if (snapshot.hasData) {
+            return Image.memory(
+              snapshot.data!,
+              width: 40,
+              height: 40,
+              cacheWidth: (40 * MediaQuery.devicePixelRatioOf(context)).round(),
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+            );
+          }
+          return Text(
+            words.isEmpty ? '?' : words.first.characters.first.toUpperCase(),
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 20,
+              fontWeight: FontWeight.w500,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _drawerItem(
+    IconData icon,
+    String label,
+    VoidCallback onTap, {
+    Widget? badge,
+  }) {
+    final p = Palette.of(context);
+    return InkWell(
+      onTap: () {
+        Navigator.of(context).pop();
+        onTap();
+      },
+      child: SizedBox(
+        height: 49,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            children: [
+              Icon(icon, size: 24, color: p.muted),
+              const SizedBox(width: 17),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 16),
+                ),
+              ),
+              ?badge,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _drawerSection(String label) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 18, 16, 4),
+    child: Text(
+      label,
+      style: TextStyle(color: Palette.of(context).muted, fontSize: 14),
+    ),
+  );
+
+  Widget _drawerRule() => Divider(
+    height: 1,
+    thickness: 1,
+    color: Palette.of(context).line.withValues(alpha: .9),
+  );
+
+  Widget _storageMeter() {
+    final p = Palette.of(context);
+    final quota = _personal?.quota ?? const {};
+    final used = (quota['used'] as num?)?.toInt();
+    final total = (quota['total'] as num?)?.toInt();
+    if (used == null) return const SizedBox.shrink();
+    final limit = total != null && total > 0 ? total : null;
+    final share = limit == null ? null : (used / limit).clamp(0.0, 1.0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _drawerRule(),
+        _drawerSection(t('Espace de stockage', 'Storage')),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 20, 0),
+          child: Row(
+            children: [
+              Icon(LucideIcons.cloud, size: 24, color: p.muted),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  t('Espace total utilisé', 'Total space used'),
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (share != null)
+                Text(
+                  '${(share * 100).round()} %',
+                  style: const TextStyle(fontSize: 15),
+                ),
+            ],
+          ),
+        ),
+        if (share != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 20, 0),
+            child: SizedBox(
+              height: 8,
+              child: LayoutBuilder(
+                builder: (context, box) => Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      decoration: BoxDecoration(
+                        color: p.chip,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                    Container(
+                      width: math.max(8, box.maxWidth * share),
+                      decoration: BoxDecoration(
+                        color: p.accent,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                    PositionedDirectional(
+                      end: 1,
+                      top: 1,
+                      child: Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: p.accent,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 20, 0),
+          child: Text(
+            limit == null
+                ? t(
+                    'Utilisé : ${units(context, used)}',
+                    'Used: ${units(context, used)}',
+                  )
+                : t(
+                    'Utilisé : ${units(context, used)} sur ${units(context, limit)}',
+                    'Used: ${units(context, used)} of ${units(context, limit)}',
+                  ),
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _drawer() {
+    final p = Palette.of(context);
+    final width = math.min(MediaQuery.sizeOf(context).width * .855, 360.0);
+    final account = _account;
+    return Drawer(
+      width: width,
+      backgroundColor: p.drawer,
+      surfaceTintColor: Colors.transparent,
+      shape: const RoundedRectangleBorder(),
+      child: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(9, 8, 9, 0),
+              child: Material(
+                color: p.chip,
+                borderRadius: BorderRadius.circular(12),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    unawaited(_accounts());
+                  },
+                  child: Semantics(
+                    value: account == null
+                        ? null
+                        : (_online
+                              ? t('Connecté', 'Connected')
+                              : t('Hors connexion', 'Offline')),
+                    child: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Row(
+                        children: [
+                          _drawerAvatar(),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  account?.name ?? '',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                                Text(
+                                  account?.server.host ?? '',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    color: p.dark
+                                        ? const Color(0xffe1ddec)
+                                        : p.muted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Expanded(
+              child: ListView(
+                padding: EdgeInsets.zero,
+                children: [
+                  _drawerItem(
+                    LucideIcons.hardDrive,
+                    t('Mes fichiers', 'My files'),
+                    () => unawaited(_switch(TabPage.files)),
+                  ),
+                  if (_cloud != null)
+                    _drawerItem(
+                      LucideIcons.trash2,
+                      t('Corbeille', 'Trash'),
+                      () => unawaited(_openTrash()),
+                    ),
+                  _drawerItem(
+                    LucideIcons.arrowDownToLine,
+                    t('Disponible hors ligne', 'Available offline'),
+                    () => unawaited(_openOffline()),
+                  ),
+                  if (_store != null)
+                    ListenableBuilder(
+                      listenable: _store!,
+                      builder: (_, _) => _drawerItem(
+                        LucideIcons.arrowDownUp,
+                        _tabName(TabPage.transfers),
+                        _openTasks,
+                        badge: _store?.hasActiveTransfers == true
+                            ? Container(
+                                width: 9,
+                                height: 9,
+                                decoration: BoxDecoration(
+                                  color: p.accent,
+                                  shape: BoxShape.circle,
+                                ),
+                              )
+                            : null,
+                      ),
+                    ),
+                  const SizedBox(height: 8),
+                  _drawerRule(),
+                  _drawerSection(t('Plus', 'More')),
+                  _drawerItem(
+                    LucideIcons.settings,
+                    t('Paramètres', 'Settings'),
+                    () => unawaited(_settings()),
+                  ),
+                  _drawerItem(
+                    LucideIcons.logOut,
+                    t('Se déconnecter', 'Sign out'),
+                    () => unawaited(_guard(_removeAccount)),
+                  ),
+                  const SizedBox(height: 8),
+                  _storageMeter(),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: FutureBuilder<String>(
+                future: _updates.currentVersion(),
+                builder: (context, snapshot) => Text(
+                  'Arche ${snapshot.data ?? ''}'.trim(),
+                  style: const TextStyle(
+                    color: Color(0xff777583),
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openOffline() async {
+    await _switch(TabPage.favorites);
+    if (mounted) setState(() => _favoriteFilter = 1);
+  }
+
+  Future<void> _openTrash() async {
+    final cloud = _cloud;
+    if (cloud == null) return;
+    await _guard(
+      () => Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => TrashPage(
+            cloud: cloud,
+            spaces: [_personal, ..._projects].whereType<Space>().toList(),
+            errorText: _message,
           ),
         ),
       ),
@@ -1063,96 +1357,131 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final allSelected =
         visible.isNotEmpty &&
         visible.every((file) => _selected.contains(file.key));
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: Row(
-        children: [
-          if (_inside || _selection || _tab == TabPage.transfers)
-            IconButton(
-              tooltip: _selection ? t('Fermer', 'Close') : t('Retour', 'Back'),
-              icon: Icon(_selection ? LucideIcons.x : LucideIcons.arrowLeft),
-              onPressed: () => unawaited(_back()),
-            )
-          else
-            _avatarButton(),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              _selection
-                  ? _withName(
-                      _selected.length == 1
-                          ? '{name} sélectionné'
-                          : '{name} sélectionnés',
-                      '{name} selected',
-                      '${_selected.length}',
-                    )
-                  : _title(),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).appBarTheme.titleTextStyle,
-            ),
-          ),
-          if (_selection) ...[
-            IconButton(
-              tooltip: allSelected
-                  ? t('Tout désélectionner', 'Select none')
-                  : t('Tout sélectionner', 'Select all'),
-              icon: Icon(
-                allSelected ? LucideIcons.listX : LucideIcons.checkCheck,
-              ),
-              onPressed: visible.isEmpty
-                  ? null
-                  : () => setState(() {
-                      _selected.clear();
-                      if (!allSelected)
-                        _selected.addAll(visible.map((file) => file.key));
-                    }),
-            ),
-            IconButton(
-              tooltip: t('Actions sur la sélection', 'Actions on selection'),
-              icon: const Icon(LucideIcons.ellipsisVertical),
-              onPressed: _selected.isEmpty ? null : _bulk,
-            ),
-          ] else ...[
-            if (_tab == TabPage.transfers)
+    final page = _inside || _selection || _tab == TabPage.transfers;
+    return SizedBox(
+      height: 56,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Row(
+          children: [
+            if (page || _offlineView)
               IconButton(
-                tooltip: t(
-                  'Effacer les tâches terminées',
-                  'Clear completed tasks',
-                ),
-                icon: const Icon(LucideIcons.trash2),
-                onPressed:
-                    _store?.transfers.any((item) => item.finished) == true
-                    ? () => _guard(() => _store!.clearCompleted())
-                    : null,
-              ),
-            if (_tab != TabPage.transfers && _store != null)
-              ListenableBuilder(
-                listenable: _store!,
-                builder: (_, _) => IconButton(
-                  tooltip: _tabName(TabPage.transfers),
-                  icon: Badge(
-                    isLabelVisible: _store?.hasActiveTransfers == true,
-                    backgroundColor: p.accent,
-                    child: const Icon(LucideIcons.arrowDownUp),
+                tooltip: _selection
+                    ? t('Fermer', 'Close')
+                    : t('Retour', 'Back'),
+                icon: Icon(_selection ? LucideIcons.x : LucideIcons.arrowLeft),
+                onPressed: () => unawaited(_back()),
+              )
+            else
+              Builder(
+                builder: (context) => ListenableBuilder(
+                  listenable: _store ?? Listenable.merge(const []),
+                  builder: (context, _) => IconButton(
+                    tooltip: t('Menu', 'Menu'),
+                    icon: Badge(
+                      isLabelVisible: _store?.hasActiveTransfers == true,
+                      smallSize: 9,
+                      backgroundColor: p.accent,
+                      child: const Icon(LucideIcons.menu),
+                    ),
+                    onPressed: () => Scaffold.of(context).openDrawer(),
                   ),
-                  onPressed: _openTasks,
                 ),
               ),
-            if (_browsingFiles && _store != null)
-              IconButton(
-                tooltip: t('Rechercher', 'Search'),
-                icon: const Icon(LucideIcons.search),
-                onPressed: _search,
+            const SizedBox(width: 4),
+            Expanded(
+              child: Text(
+                _selection
+                    ? _withName(
+                        _selected.length == 1
+                            ? '{name} sélectionné'
+                            : '{name} sélectionnés',
+                        '{name} selected',
+                        '${_selected.length}',
+                      )
+                    : _title(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).appBarTheme.titleTextStyle,
               ),
-            if (_folder != null && _browsingFiles)
+            ),
+            if (_selection) ...[
               IconButton(
-                tooltip: t('Ajouter', 'Add'),
-                icon: const Icon(LucideIcons.plus),
-                onPressed: _canAdd ? _add : null,
+                tooltip: allSelected
+                    ? t('Tout désélectionner', 'Select none')
+                    : t('Tout sélectionner', 'Select all'),
+                icon: Icon(
+                  allSelected ? LucideIcons.listX : LucideIcons.checkCheck,
+                ),
+                onPressed: visible.isEmpty
+                    ? null
+                    : () => setState(() {
+                        _selected.clear();
+                        if (!allSelected) {
+                          _selected.addAll(visible.map((file) => file.key));
+                        }
+                      }),
               ),
+              IconButton(
+                tooltip: t('Actions sur la sélection', 'Actions on selection'),
+                icon: const Icon(LucideIcons.ellipsisVertical),
+                onPressed: _selected.isEmpty ? null : _bulk,
+              ),
+            ] else ...[
+              if (_tab == TabPage.transfers)
+                IconButton(
+                  tooltip: t(
+                    'Effacer les tâches terminées',
+                    'Clear completed tasks',
+                  ),
+                  icon: const Icon(LucideIcons.trash2),
+                  onPressed:
+                      _store?.transfers.any((item) => item.finished) == true
+                      ? () => _guard(() => _store!.clearCompleted())
+                      : null,
+                ),
+              // Unfinished transfers stay one tap away in every folder.
+              if (_tab != TabPage.transfers &&
+                  _store != null &&
+                  !_offlineView &&
+                  _inside)
+                ListenableBuilder(
+                  listenable: _store!,
+                  builder: (_, _) =>
+                      _store?.transfers.any((item) => !item.finished) == true
+                      ? IconButton(
+                          tooltip: _tabName(TabPage.transfers),
+                          icon: Badge(
+                            isLabelVisible: _store?.hasActiveTransfers == true,
+                            backgroundColor: p.accent,
+                            smallSize: 9,
+                            child: const Icon(LucideIcons.arrowDownUp),
+                          ),
+                          onPressed: _openTasks,
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              if (_browsingFiles && _store != null && !_offlineView)
+                IconButton(
+                  tooltip: t('Rechercher', 'Search'),
+                  icon: const Icon(LucideIcons.search),
+                  onPressed: _search,
+                ),
+              if (_folder != null && _browsingFiles && !_offlineView) ...[
+                IconButton(
+                  tooltip: t('Nouveau dossier', 'New folder'),
+                  icon: const Icon(Icons.create_new_folder, size: 26),
+                  onPressed: _canAdd ? _newFolder : null,
+                ),
+                IconButton(
+                  tooltip: t('Ajouter', 'Add'),
+                  icon: const Icon(LucideIcons.plus, size: 28),
+                  onPressed: _canAdd ? _add : null,
+                ),
+              ],
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -1218,83 +1547,92 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   Widget _toolbar() {
     final p = Palette.of(context);
-    if (_browsingFiles && _folder != null) {
-      final order = switch (_prefs.value('sort', 'name')) {
+    if (_browsingFiles &&
+        (_folder != null ||
+            (_tab == TabPage.favorites && _visibleFiles().isNotEmpty))) {
+      final order = switch (_prefs.value('sort', 'date')) {
         'date' => t('Dernière modification', 'Last modified'),
         'size' => t('Taille', 'Size'),
         'type' => t('Type de fichier', 'File type'),
         _ => t('Nom', 'Name'),
       };
-      return Row(
-        children: [
-          Expanded(
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Tooltip(
-                message: t('Trier', 'Sort'),
-                child: Builder(
-                  builder: (anchor) => TextButton(
-                    style: TextButton.styleFrom(foregroundColor: p.muted),
-                    onPressed: () => _sort(anchor),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            order,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+      return SizedBox(
+        height: 53,
+        child: Padding(
+          padding: const EdgeInsets.only(top: 19),
+          child: Row(
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Tooltip(
+                    message: t('Trier', 'Sort'),
+                    child: Builder(
+                      builder: (anchor) => InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => _sort(anchor),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(17, 4, 8, 4),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  order,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: p.muted,
+                                    fontSize: 14.5,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Icon(
+                                _prefs.enabled('descending', fallback: true)
+                                    ? LucideIcons.arrowDown
+                                    : LucideIcons.arrowUp,
+                                size: 18,
+                                color: p.muted,
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        Icon(
-                          _prefs.enabled('descending')
-                              ? LucideIcons.arrowDown
-                              : LucideIcons.arrowUp,
-                          size: 14,
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
+              IconButton(
+                tooltip: _grid
+                    ? t('Passer en liste', 'Switch to list')
+                    : t('Passer en grille', 'Switch to grid'),
+                constraints: const BoxConstraints.tightFor(
+                  width: 48,
+                  height: 34,
+                ),
+                padding: EdgeInsets.zero,
+                icon: Icon(
+                  _grid ? LucideIcons.list : LucideIcons.layoutGrid,
+                  size: 19,
+                ),
+                onPressed: () => _prefs.put('layout', _grid ? 'list' : 'grid'),
+              ),
+              const SizedBox(width: 9),
+            ],
           ),
-          IconButton(
-            tooltip: _grid
-                ? t('Passer en liste', 'Switch to list')
-                : t('Passer en grille', 'Switch to grid'),
-            icon: Icon(
-              _grid ? LucideIcons.list : LucideIcons.layoutGrid,
-              size: 18,
-            ),
-            onPressed: () => _prefs.put('layout', _grid ? 'list' : 'grid'),
-          ),
-        ],
+        ),
       );
     }
     Widget? controls;
     if (_tab == TabPage.shares) {
-      controls = PageFilters(
-        title: _title(),
-        options: [
-          (LucideIcons.list, t('Tous', 'All')),
-          (LucideIcons.arrowDownLeft, t('Reçus', 'Received')),
-          (LucideIcons.arrowUpRight, t('Envoyés', 'Sent')),
-          (LucideIcons.link, t('Liens', 'Links')),
+      controls = UnderlineTabs(
+        labels: [
+          t('Partagé avec moi', 'Shared with me'),
+          t('Partagé par moi', 'Shared by me'),
         ],
-        selected: _shareFilter,
-        onSelect: (index) => setState(() => _shareFilter = index),
-      );
-    } else if (_tab == TabPage.favorites && _folder == null) {
-      controls = PageFilters(
-        title: _title(),
-        options: [
-          (LucideIcons.list, t('Tous', 'All')),
-          (LucideIcons.cloudDownload, t('Hors ligne', 'Offline')),
-        ],
-        selected: _favoriteFilter,
-        onSelect: (index) => setState(() => _favoriteFilter = index),
+        index: _shareFilter == 2 ? 1 : 0,
+        onSelect: (index) => setState(() => _shareFilter = index + 1),
       );
     } else if (_tab == TabPage.transfers) {
       controls = PageFilters(
@@ -1360,10 +1698,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         tooltip: t('Actions pour ${file.name}', 'Actions for ${file.name}'),
         onPressed: () => _fileMenu(anchor, file),
         icon: LucideIcons.ellipsisVertical,
-        width: 44,
-        height: 44,
-        iconSize: 19,
-        radius: 9,
+        width: 48,
+        height: 48,
+        iconSize: 20,
+        radius: 24,
       ),
     );
     return _FileEntry(
@@ -1375,7 +1713,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       location: search ? _locationLabel(file.uri, _spaces) : null,
       trailing: showCheckbox
           ? SizedBox.square(
-              dimension: 44,
+              dimension: 48,
               child: Center(child: SelectionCheck(selected)),
             )
           : more,
@@ -1454,6 +1792,21 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       if (files.isEmpty && !waitingForListing && _error == null)
         if (folder != null && _listing != null)
           SliverFillRemaining(hasScrollBody: false, child: _emptyFolder())
+        else if (_offlineView)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: IllustratedEmpty(
+              illustration: Illustration.offline,
+              title: t(
+                'Rien n’est disponible hors ligne',
+                'Nothing is available offline',
+              ),
+              message: t(
+                'Rendez les fichiers importants toujours disponibles, même quand vous n’avez pas de connexion internet.',
+                'Keep important files always available, even when you have no internet connection.',
+              ),
+            ),
+          )
         else
           SliverToBoxAdapter(
             child: EmptyNotice(
@@ -1468,9 +1821,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             // As many columns as fit: two on a phone, more on a tablet.
             gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
               maxCrossAxisExtent: 200,
-              mainAxisExtent: 105 + MediaQuery.textScalerOf(context).scale(20),
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
+              mainAxisExtent: 108 + MediaQuery.textScalerOf(context).scale(24),
+              mainAxisSpacing: 16,
+              crossAxisSpacing: 14,
             ),
             itemCount: files.length,
             itemBuilder: (context, index) => _entry(files[index], grid: true),
@@ -1480,12 +1833,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         SliverList.builder(
           itemCount: files.length,
           itemBuilder: (context, index) => _entry(files[index], grid: false),
-        ),
-      if (files.isNotEmpty && _tab != TabPage.favorites && _listing != null)
-        SliverToBoxAdapter(
-          child: _count(
-            t('${files.length} élément(s)', '${files.length} item(s)'),
-          ),
         ),
     ];
   }
@@ -2076,14 +2423,23 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ? _filteredTransfers
         : const <TransferBatch>[];
     return PopScope(
-      canPop: !_selection && !_inside && _tab != TabPage.transfers,
+      canPop:
+          !_selection && !_inside && !_offlineView && _tab != TabPage.transfers,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_back());
       },
       child: Scaffold(
+        key: _scaffold,
         resizeToAvoidBottomInset: false,
+        drawer: _drawer(),
+        drawerEnableOpenDragGesture:
+            !_selection &&
+            !_inside &&
+            !_offlineView &&
+            _tab != TabPage.transfers,
+        drawerScrimColor: const Color(0x99000000),
         bottomNavigationBar: Visibility(
-          visible: !_selection,
+          visible: !_selection && !_offlineView,
           maintainState: true,
           maintainAnimation: true,
           maintainSize: true,
@@ -2171,9 +2527,10 @@ class _FileEntry extends StatelessWidget {
                 file.name,
                 maxLines: grid ? 1 : 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
+                style: TextStyle(
+                  fontSize: grid ? 13 : 14.5,
+                  fontWeight: FontWeight.w400,
+                  height: 1.25,
                 ),
               ),
             ),
@@ -2208,7 +2565,7 @@ class _FileEntry extends StatelessWidget {
               location!,
               overflow: TextOverflow.ellipsis,
               maxLines: 1,
-              style: TextStyle(fontSize: 11.5, color: p.accent),
+              style: TextStyle(fontSize: 13, color: p.accent),
             ),
           ),
         if (status != null)
@@ -2218,20 +2575,17 @@ class _FileEntry extends StatelessWidget {
               status!,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11.5, color: p.muted),
+              style: TextStyle(fontSize: 12.5, color: p.muted),
             ),
           ),
         if (meta.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: LiveDate(
-              date: file.modified,
-              builder: (context) => Text(
-                fileMeta(context, file, showModifiedLabel: true),
-                overflow: TextOverflow.ellipsis,
-                maxLines: 1,
-                style: TextStyle(fontSize: 11.5, color: p.muted),
-              ),
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              fileMeta(context, file, showModifiedLabel: true),
+              overflow: TextOverflow.ellipsis,
+              maxLines: 1,
+              style: TextStyle(fontSize: 12.5, color: p.muted),
             ),
           ),
       ],
@@ -2240,7 +2594,8 @@ class _FileEntry extends StatelessWidget {
       file,
       image: image,
       expand: grid,
-      previewHeight: 92,
+      size: 48,
+      previewHeight: 104,
       favorite: store?.isFavorite(file) == true,
     );
     return _FileEntrySurface(
@@ -2255,7 +2610,7 @@ class _FileEntry extends StatelessWidget {
           child: Padding(
             padding: grid
                 ? const EdgeInsets.all(2)
-                : const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                : const EdgeInsetsDirectional.fromSTEB(19, 8, 9, 8),
             child: grid
                 ? Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2265,7 +2620,7 @@ class _FileEntry extends StatelessWidget {
                           DecoratedBox(
                             decoration: BoxDecoration(
                               border: Border.all(color: p.line),
-                              borderRadius: BorderRadius.circular(9),
+                              borderRadius: BorderRadius.circular(12),
                             ),
                             position: DecorationPosition.foreground,
                             child: icon,
@@ -2285,11 +2640,11 @@ class _FileEntry extends StatelessWidget {
                 : ConstrainedBox(
                     // As tall as the actions button: the rows keep their height when the
                     // selection starts and its checkbox replaces that button.
-                    constraints: const BoxConstraints(minHeight: 44),
+                    constraints: const BoxConstraints(minHeight: 62),
                     child: Row(
                       children: [
                         icon,
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 19),
                         Expanded(child: content),
                         ?trailing,
                       ],

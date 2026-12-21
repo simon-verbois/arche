@@ -133,18 +133,21 @@ class SettingsPage extends StatelessWidget {
       listenable: preferences,
       builder: (context, _) {
         Widget group(String title, List<Widget> children) => Padding(
-          padding: const EdgeInsets.only(bottom: 18),
+          padding: const EdgeInsets.only(bottom: 14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
-                padding: const EdgeInsets.only(bottom: 8, left: 3),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
                 child: Text(
                   title,
-                  style: Theme.of(context).textTheme.titleMedium,
+                  style: TextStyle(
+                    color: Palette.of(context).accent,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
-              const Divider(height: 1),
               Column(children: children),
             ],
           ),
@@ -162,8 +165,15 @@ class SettingsPage extends StatelessWidget {
           return Builder(
             builder: (anchor) => ListTile(
               title: Text(name),
-              subtitle: Text(options[selected] ?? selected),
-              trailing: const Icon(LucideIcons.chevronRight, size: 18),
+              subtitle: Text(
+                options[selected] ?? selected,
+                style: TextStyle(
+                  color: Palette.of(context).dark
+                      ? const Color(0xff8d8b99)
+                      : Palette.of(context).muted,
+                  fontSize: 14,
+                ),
+              ),
               onTap: () async {
                 final actions = [
                   for (final option in options.entries)
@@ -212,7 +222,7 @@ class SettingsPage extends StatelessWidget {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 680),
               child: ListView(
-                padding: const EdgeInsets.all(19),
+                padding: const EdgeInsets.symmetric(vertical: 12),
                 children: [
                   group(t('Apparence', 'Appearance'), [
                     choose('theme', t('Thème', 'Theme'), {
@@ -244,10 +254,11 @@ class SettingsPage extends StatelessWidget {
                       'date': t('Date', 'Date'),
                       'size': t('Taille', 'Size'),
                       'type': t('Type', 'Type'),
-                    }),
+                    }, fallback: 'date'),
                     toggle(
                       'descending',
                       t('Ordre décroissant', 'Descending order'),
+                      fallback: true,
                     ),
                     toggle(
                       'thumbnails',

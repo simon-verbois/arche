@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui' show SemanticsRole;
 
@@ -9,6 +10,10 @@ import '../cloud/opencloud.dart';
 import 'localizations.dart';
 
 part 'overlay_menu.dart';
+
+/// The typeface of the app: the phone's own (Roboto on Android, like the app
+/// Arche mirrors), the bundled Inter elsewhere.
+String? appFont = Platform.isAndroid ? null : 'Inter';
 
 String tr(BuildContext context, String fr, String en) {
   final code = Localizations.localeOf(context).languageCode;
@@ -26,14 +31,26 @@ class Palette {
   final bool dark;
   static Palette of(BuildContext context) =>
       Palette(Theme.of(context).brightness == Brightness.dark);
-  Color get bg => dark ? const Color(0xff141922) : const Color(0xfff7f9fa);
-  Color get surface => dark ? const Color(0xff1e2631) : Colors.white;
-  Color get ink => dark ? const Color(0xfff3f4f6) : const Color(0xff0e1d33);
-  Color get muted => dark ? const Color(0xffacb1b9) : const Color(0xff5a6b84);
-  Color get line => dark ? const Color(0xff333d4b) : const Color(0xffdde6f3);
-  Color get accent => dark ? const Color(0xff79d4dc) : const Color(0xff0a7a93);
-  Color get onAccent => dark ? const Color(0xff102636) : Colors.white;
-  Color get soft => dark ? const Color(0xff263c49) : const Color(0xffd7f1f7);
+  // Colors follow the reference app: a deep violet-gray, a violet accent and
+  // orange folders.
+  Color get bg => dark ? const Color(0xff1b1a23) : Colors.white;
+  Color get surface => dark ? const Color(0xff25232e) : const Color(0xfff6f5f9);
+  Color get ink => dark ? Colors.white : const Color(0xff0c0c14);
+  Color get muted => dark ? const Color(0xffb3b1bd) : const Color(0xff635f6e);
+  Color get line => dark ? const Color(0xff393841) : const Color(0xffe3e1ea);
+  Color get accent => const Color(0xff6c48fe);
+  Color get onAccent => Colors.white;
+  Color get soft => dark ? const Color(0xff2c2a39) : const Color(0xffe9e4ff);
+
+  /// Side drawer, darker than the page.
+  Color get drawer => dark ? const Color(0xff0c0b14) : Colors.white;
+
+  /// Chips and tracks: account card of the drawer, storage bar.
+  Color get chip => dark ? const Color(0xff3a3647) : const Color(0xffe9e7f0);
+
+  /// Confirmation message at the bottom of the screen.
+  Color get positive => const Color(0xff5bbda0);
+  Color get folder => const Color(0xfff4a425);
 
   /// The logo gradient, for the main actions, with the logo's navy on top.
   LinearGradient get brandGradient => const LinearGradient(
@@ -42,7 +59,7 @@ class Palette {
     colors: [_brandCyan, Color(0xff7be495)],
   );
   Color get onBrand => const Color(0xff0b1b33);
-  Color get lime => dark ? const Color(0xff89c7af) : const Color(0xff1b9a5a);
+  Color get lime => dark ? const Color(0xff7ad3b0) : const Color(0xff1b9a5a);
   Color get danger => dark ? const Color(0xffffa8ae) : const Color(0xffb3261e);
 
   ThemeData theme() {
@@ -63,7 +80,7 @@ class Palette {
     return ThemeData(
       colorScheme: scheme,
       useMaterial3: true,
-      fontFamily: 'Inter',
+      fontFamily: appFont,
       scaffoldBackgroundColor: bg,
       dividerColor: line,
       splashColor: soft.withValues(alpha: .45),
@@ -77,17 +94,16 @@ class Palette {
         centerTitle: false,
         titleTextStyle: TextStyle(
           color: ink,
-          fontFamily: 'Inter',
+          fontFamily: appFont,
           fontSize: 17,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -.4,
+          fontWeight: FontWeight.w500,
         ),
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         titleTextStyle: TextStyle(
-          fontFamily: 'Inter',
+          fontFamily: appFont,
           color: ink,
           fontSize: 19,
           fontWeight: FontWeight.w700,
@@ -103,7 +119,7 @@ class Palette {
         ),
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: surface,
+        backgroundColor: bg,
         surfaceTintColor: Colors.transparent,
         dragHandleColor: line,
         modalElevation: 12,
@@ -133,19 +149,31 @@ class Palette {
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: ink,
+        elevation: 0,
+        backgroundColor: positive,
         contentTextStyle: TextStyle(
-          fontFamily: 'Inter',
-          color: surface,
-          fontSize: 13,
+          fontFamily: appFont,
+          color: const Color(0xff1b1a23),
+          fontSize: 15,
         ),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        actionTextColor: const Color(0xff1b1a23),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
       listTileTheme: ListTileThemeData(
         iconColor: muted,
         textColor: ink,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-        minTileHeight: 65,
+        titleTextStyle: TextStyle(
+          fontFamily: appFont,
+          color: ink,
+          fontSize: 16,
+        ),
+        subtitleTextStyle: TextStyle(
+          fontFamily: appFont,
+          color: dark ? const Color(0xff8d8b99) : muted,
+          fontSize: 14,
+        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+        minTileHeight: 64,
       ),
       progressIndicatorTheme: ProgressIndicatorThemeData(
         color: accent,
@@ -195,7 +223,13 @@ String units(BuildContext context, int bytes) {
     unit++;
   }
   final code = Localizations.localeOf(context).languageCode;
-  final value = size.toStringAsFixed(unit == 0 || size >= 10 ? 0 : 1);
+  // Up to two decimals, without trailing zeros: "2,15 Mo", "827,82 Ko", "15 Go".
+  final value = unit == 0
+      ? size.toStringAsFixed(0)
+      : size
+            .toStringAsFixed(2)
+            .replaceFirst(RegExp(r'0+$'), '')
+            .replaceFirst(RegExp(r'\.$'), '');
   return '${code == 'en' ? value : value.replaceAll('.', ',')} ${code == 'fr' ? labels[unit] : english[unit]}';
 }
 
@@ -233,6 +267,21 @@ String dateLabel(BuildContext context, DateTime date) {
   }
   final label = '${local.day} ${_frMonths[local.month - 1]}';
   return local.year == today.year ? label : '$label ${local.year}';
+}
+
+/// A plain calendar date, without "Today" or "Yesterday": "20 déc.", with the
+/// year when it is not the current one.
+String shortDateLabel(BuildContext context, DateTime date) {
+  final local = date.toLocal();
+  final thisYear = local.year == DateTime.now().year;
+  if (Localizations.localeOf(context).languageCode != 'fr') {
+    final dates = MaterialLocalizations.of(context);
+    return thisYear
+        ? dates.formatShortMonthDay(local)
+        : dates.formatShortDate(local);
+  }
+  final label = '${local.day} ${_frMonths[local.month - 1]}';
+  return thisYear ? label : '$label ${local.year}';
 }
 
 String _clock(BuildContext context, DateTime local) =>
@@ -360,7 +409,7 @@ String fileMeta(
   CloudFile file, {
   bool showModifiedLabel = false,
 }) => [
-  if (file.folder && file.count != null)
+  if (file.folder && file.count != null && !showModifiedLabel)
     amount(context, file.count!, 'élément', 'item'),
   if (!file.folder && file.size != null) units(context, file.size!),
   if (file.modified case final modified?)
@@ -369,7 +418,7 @@ String fileMeta(
             context,
             'Modification : {date}',
             'Modified: {date}',
-          ).replaceFirst('{date}', relativeDateLabel(context, modified))
+          ).replaceFirst('{date}', shortDateLabel(context, modified))
         : relativeDateLabel(context, modified),
 ].join(showModifiedLabel ? ', ' : ' · ');
 
@@ -447,12 +496,24 @@ class TypeIcon extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final type = file.contentType;
+    if (file.folder) {
+      final glyph = FolderGlyph(
+        width: expand ? 44 : size * 44 / 48,
+        color: p.folder,
+      );
+      final tile = SizedBox(
+        width: expand ? double.infinity : size,
+        height: expand ? previewHeight : size,
+        child: Align(
+          alignment: expand
+              ? Alignment.center
+              : AlignmentDirectional.centerStart,
+          child: glyph,
+        ),
+      );
+      return favorite ? _favoriteBadge(context, tile) : tile;
+    }
     final (icon, bg, ink) = switch ((file.folder, file.extension)) {
-      (true, _) => (
-        Icons.folder_rounded,
-        expand ? p.soft : Colors.transparent,
-        p.dark ? const Color(0xfff0bd73) : const Color(0xff996319),
-      ),
       (_, 'pdf') => (
         LucideIcons.fileText,
         const Color(0xfffae4e2),
@@ -519,7 +580,11 @@ class TypeIcon extends StatelessWidget {
         ],
       ),
     );
-    if (!favorite) return tile;
+    return favorite ? _favoriteBadge(context, tile) : tile;
+  }
+
+  Widget _favoriteBadge(BuildContext context, Widget tile) {
+    final p = Palette.of(context);
     return Stack(
       clipBehavior: Clip.none,
       children: [
@@ -553,6 +618,44 @@ class TypeIcon extends StatelessWidget {
       ],
     );
   }
+}
+
+/// The orange folder of the reference app: a rounded body with a tab.
+class FolderGlyph extends StatelessWidget {
+  const FolderGlyph({super.key, required this.width, required this.color});
+  final double width;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    size: Size(width, width * 36 / 44),
+    painter: _FolderPainter(color),
+  );
+}
+
+class _FolderPainter extends CustomPainter {
+  _FolderPainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final unit = size.width / 44;
+    RRect box(double l, double t, double r, double b, double radius) =>
+        RRect.fromLTRBR(
+          l * unit,
+          t * unit,
+          r * unit,
+          b * unit,
+          Radius.circular(radius * unit),
+        );
+    final path = Path()
+      ..addRRect(box(0, 0, 19, 14, 3.5))
+      ..addRRect(box(0, 4, 44, 36, 4));
+    canvas.drawPath(path, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_FolderPainter old) => old.color != color;
 }
 
 /// A hairline ring drawn over a round profile picture, so a light photo keeps
@@ -667,7 +770,7 @@ class ArcheIconButton extends StatelessWidget {
                   ? p.muted.withValues(alpha: .45)
                   : active
                   ? p.accent
-                  : p.muted,
+                  : p.ink,
             ),
           ),
         ),
@@ -836,7 +939,7 @@ class ChipStrip extends StatelessWidget {
                 child: AnimatedDefaultTextStyle(
                   duration: duration,
                   style: TextStyle(
-                    fontFamily: 'Inter',
+                    fontFamily: appFont,
                     fontSize: fontSize,
                     fontWeight: FontWeight.w600,
                     color: active ? p.accent : p.ink,
@@ -962,21 +1065,26 @@ class ArcheSwitch extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
         child: AnimatedContainer(
           duration: duration,
-          width: 39,
-          height: 23,
-          padding: const EdgeInsets.all(3),
+          width: 52,
+          height: 32,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
           decoration: BoxDecoration(
-            color: value ? p.accent : p.line,
-            borderRadius: BorderRadius.circular(20),
+            color: value ? p.accent : Colors.transparent,
+            border: Border.all(
+              color: value ? p.accent : const Color(0xff8d8b99),
+              width: 2,
+            ),
+            borderRadius: BorderRadius.circular(16),
           ),
           child: AnimatedAlign(
             duration: duration,
             alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-            child: Container(
-              width: 17,
-              height: 17,
-              decoration: const BoxDecoration(
-                color: Colors.white,
+            child: AnimatedContainer(
+              duration: duration,
+              width: value ? 22 : 16,
+              height: value ? 22 : 16,
+              decoration: BoxDecoration(
+                color: value ? Colors.white : const Color(0xff8d8b99),
                 shape: BoxShape.circle,
               ),
             ),
@@ -1015,73 +1123,62 @@ Future<T?> archeSheet<T>(
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
-    // The sheet may reach the very top of the screen; the handle keeps clear of
-    // the status bar by itself (see _SheetFrame).
     useSafeArea: false,
-    // The surface (color, shadow, rounded top) is drawn by _SheetFrame, which
-    // squares the corners once the sheet fills the screen.
+    // The surface (color, rounded top) is drawn by _SheetFrame, which squares
+    // the corners once the sheet fills the screen.
     backgroundColor: Colors.transparent,
     barrierColor: const Color(0x99000000),
     elevation: 0,
     builder: (context) => _SheetFrame(
-      surface: p.surface,
+      surface: p.bg,
       line: p.line,
       statusBar: statusBar,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
+      header:
           header ??
-              Padding(
-                padding: const EdgeInsets.only(bottom: 14),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -.4,
-                        ),
-                      ),
-                    ),
-                    ArcheIconButton(
-                      icon: LucideIcons.x,
-                      tooltip: tr(context, 'Fermer', 'Close'),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 0, 18, 0),
+            child: SizedBox(
+              height: 68,
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
-          body(context),
-        ],
-      ),
+            ),
+          ),
+      child: body(context),
     ),
   );
 }
 
 /// The sheet grows with its content up to the full screen height, and only then
-/// scrolls. The handle stays outside the scrolling part so it never moves and
-/// can always be dragged down to close the sheet. Once the sheet reaches the
-/// top of the screen the handle is moved below the status bar.
+/// scrolls. The title stays outside the scrolling part, above a full-width
+/// rule. Once the sheet reaches the top of the screen it sits below the status
+/// bar and its corners are squared.
 class _SheetFrame extends StatefulWidget {
   const _SheetFrame({
     required this.surface,
     required this.line,
     required this.statusBar,
+    required this.header,
     required this.child,
   });
   final Color surface, line;
   final double statusBar;
-  final Widget child;
+  final Widget header, child;
   @override
   State<_SheetFrame> createState() => _SheetFrameState();
 }
 
 class _SheetFrameState extends State<_SheetFrame> {
-  static const _handle = 10.0 + 4 + 15, _bottom = 22.0;
+  static const _head = 69.0, _bottom = 8.0;
   final _content = GlobalKey();
   bool _full = false;
 
@@ -1093,7 +1190,7 @@ class _SheetFrameState extends State<_SheetFrame> {
     final total =
         box.size.height +
         _bottom +
-        _handle +
+        _head +
         media.viewPadding.bottom +
         widget.statusBar;
     final full = total >= media.size.height;
@@ -1108,21 +1205,12 @@ class _SheetFrameState extends State<_SheetFrame> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 35,
-            height: 4,
-            margin: EdgeInsets.only(
-              top: 10 + (_full ? widget.statusBar : 0),
-              bottom: 15,
-            ),
-            decoration: BoxDecoration(
-              color: widget.line,
-              borderRadius: BorderRadius.circular(5),
-            ),
-          ),
+          if (_full) SizedBox(height: widget.statusBar),
+          widget.header,
+          Divider(height: 1, thickness: 1, color: widget.line),
           Flexible(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, _bottom),
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, _bottom),
               child: KeyedSubtree(key: _content, child: widget.child),
             ),
           ),
@@ -1130,12 +1218,11 @@ class _SheetFrameState extends State<_SheetFrame> {
       ),
     );
     return TweenAnimationBuilder<double>(
-      tween: Tween(end: _full ? 0 : 24),
+      tween: Tween(end: _full ? 0 : 16),
       duration: const Duration(milliseconds: 150),
       builder: (context, radius, child) => Material(
         color: widget.surface,
-        elevation: 12,
-        // Same as Flutter's own bottom sheet surface: no shadow, no tint.
+        elevation: 0,
         shadowColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         clipBehavior: Clip.antiAlias,
@@ -1169,14 +1256,17 @@ class ActionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    final color = danger ? p.danger : p.ink;
+    // The reference app keeps every action in the text color, destructive
+    // ones included.
+    final color = p.ink;
     return Material(
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
         child: Container(
           width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 13),
+          constraints: const BoxConstraints(minHeight: 57),
+          padding: const EdgeInsets.symmetric(vertical: 10),
           child: Row(
             crossAxisAlignment: detail == null
                 ? CrossAxisAlignment.center
@@ -1184,20 +1274,20 @@ class ActionRow extends StatelessWidget {
             children: [
               Padding(
                 padding: EdgeInsets.only(top: detail == null ? 0 : 1),
-                child: Icon(icon, size: 21, color: danger ? p.danger : p.muted),
+                child: Icon(icon, size: 24, color: color),
               ),
-              const SizedBox(width: 13),
+              const SizedBox(width: 23),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(label, style: TextStyle(color: color)),
+                    Text(label, style: TextStyle(color: color, fontSize: 16)),
                     if (detail != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
                         child: Text(
                           detail!,
-                          style: TextStyle(color: p.muted, fontSize: 11.5),
+                          style: TextStyle(color: p.muted, fontSize: 12.5),
                         ),
                       ),
                   ],
@@ -1230,10 +1320,7 @@ ButtonStyle sheetPrimaryStyle(BuildContext context) {
     minimumSize: const Size.fromHeight(45),
     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-    textStyle: const TextStyle(
-      fontFamily: 'Inter',
-      fontWeight: FontWeight.w700,
-    ),
+    textStyle: TextStyle(fontFamily: appFont, fontWeight: FontWeight.w500),
   );
 }
 
