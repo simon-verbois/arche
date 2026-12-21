@@ -772,6 +772,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           siblings: siblings ?? _visibleFiles(),
           share: (file) => _runFileAction(store, file, 'share'),
           open: (file) => _open(file),
+          fileMenu: (context, file, actions, onFileChanged) => _fileMenu(
+            context,
+            file,
+            readerActions: actions,
+            onFileChanged: onFileChanged,
+          ),
         ),
       ),
     );

@@ -41,6 +41,13 @@ part 'readers/text.dart';
 const _scaleInertiaMaxExcursion = 0.05;
 const _readerToolbarHeight = 56.0;
 
+typedef ReaderFileMenu = Future<void> Function(
+  BuildContext context,
+  CloudFile file,
+  List<SheetAction<Future<void> Function()>> readerActions,
+  ValueChanged<CloudFile> onFileChanged,
+);
+
 class ReaderPage extends StatefulWidget {
   const ReaderPage({
     super.key,
@@ -50,6 +57,7 @@ class ReaderPage extends StatefulWidget {
     required this.siblings,
     required this.share,
     required this.open,
+    this.fileMenu,
   });
   final CloudFile file;
   final AccountStorage storage;
@@ -57,6 +65,7 @@ class ReaderPage extends StatefulWidget {
   final List<CloudFile> siblings;
   final Future<void> Function(CloudFile) share;
   final Future<void> Function(CloudFile) open;
+  final ReaderFileMenu? fileMenu;
   @override
   State<ReaderPage> createState() => _ReaderPageState();
 }
@@ -312,7 +321,9 @@ class _ReaderPageState extends State<ReaderPage>
     );
   }
 
-  Future<List<SheetAction<Future<void> Function()>>> _menu() async {
+  Future<List<SheetAction<Future<void> Function()>>> _menu({
+    required bool includeShare,
+  }) async {
     final collabora =
         _isOffice && await widget.storage.cloud.hasCollabora(_file);
     if (!mounted) return const [];
@@ -377,7 +388,7 @@ class _ReaderPageState extends State<ReaderPage>
         for (final entry in pdf.tools()) bind(entry, pdf.runTool),
       if (text != null)
         for (final entry in text.tools()) bind(entry, text.runTool),
-      if (file.downloadable)
+      if (includeShare && file.downloadable)
         bind(
           SheetAction('share', LucideIcons.share2, t('Partager', 'Share')),
           (_) => widget.share(file),
@@ -514,6 +525,8 @@ class _ReaderPageState extends State<ReaderPage>
   PreferredSizeWidget _toolbar() {
     final p = Palette.of(context);
     final size = _file.size;
+    final visualReader = _isImage || categoryFor(_file.extension) == 'pdf';
+    final fileMenu = visualReader ? widget.fileMenu : null;
     return AppBar(
       backgroundColor: p.bg,
       toolbarHeight: _readerToolbarHeight,
@@ -529,17 +542,39 @@ class _ReaderPageState extends State<ReaderPage>
         ),
       ),
       actions: [
+        if (visualReader && _file.downloadable)
+          IconButton(
+            tooltip: t('Ouvrir dans…', 'Open in…'),
+            icon: const Icon(LucideIcons.externalLink),
+            onPressed: _openExternally,
+          ),
         IconButton(
           tooltip: t('Actions', 'Actions'),
           icon: const Icon(LucideIcons.ellipsisVertical),
           onPressed: () async {
-            final entries = await _menu();
+            final file = _file;
+            final entries = await _menu(includeShare: fileMenu == null);
             if (!mounted ||
                 !_chrome.value ||
+                _file != file ||
                 ModalRoute.of(context)?.isCurrent != true) {
               return;
             }
-            final action = await actionSheet(context, _file.name, entries);
+            if (fileMenu != null) {
+              var current = file;
+              await fileMenu(context, file, entries, (updated) {
+                if (!mounted || _file != current) return;
+                setState(() {
+                  if (_isImage && _photoIndex >= 0) {
+                    _photos[_photoIndex] = updated;
+                  }
+                  _file = updated;
+                  current = updated;
+                });
+              });
+              return;
+            }
+            final action = await actionSheet(context, file.name, entries);
             if (mounted && action != null) await action();
           },
         ),
@@ -554,7 +589,7 @@ class _ReaderPageState extends State<ReaderPage>
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
           ),
-          if (size != null && !_isVideo)
+          if (size != null && !_isVideo && !visualReader)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(
@@ -565,6 +600,22 @@ class _ReaderPageState extends State<ReaderPage>
         ],
       ),
     );
+  }
+
+  Future<void> _openExternally() async {
+    final file = _file;
+    try {
+      final local = await widget.storage.fileFor(file);
+      if (mounted &&
+          _file == file &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        await Phone.document(local, file.contentType, 'choose');
+      }
+    } catch (_) {
+      if (mounted) {
+        showToast(t('Impossible d’ouvrir le fichier', 'Could not open file'));
+      }
+    }
   }
 
   Widget _documentContent() {

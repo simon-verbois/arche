@@ -390,10 +390,12 @@ extension _FileActions on _HomeState {
     bool popup = true,
     Future<void> Function(String)? save,
     String? Function(String)? validateExtension,
+    int? selectionEnd,
   }) => askText(
     context,
     title,
     initial: initial,
+    selectionEnd: selectionEnd,
     popup: popup,
     save: save,
     errorText: _message,
@@ -414,7 +416,12 @@ extension _FileActions on _HomeState {
         : validateExtension?.call(name),
   );
 
-  Future<void> _fileMenu(BuildContext anchor, CloudFile file) async {
+  Future<void> _fileMenu(
+    BuildContext anchor,
+    CloudFile file, {
+    List<SheetAction<Future<void> Function()>> readerActions = const [],
+    ValueChanged<CloudFile>? onFileChanged,
+  }) async {
     final store = _store;
     if (store == null) return;
     final sourceRoute = ModalRoute.of(anchor);
@@ -472,6 +479,12 @@ extension _FileActions on _HomeState {
                   ? t('Informations sur le dossier', 'Folder information')
                   : t('Informations sur le fichier', 'File information'),
             ),
+            if (readerActions.isNotEmpty)
+              SheetAction(
+                'readerTools',
+                LucideIcons.slidersHorizontal,
+                t('Outils de lecture', 'Reader tools'),
+              ),
             SheetAction(
               'more',
               LucideIcons.ellipsis,
@@ -536,7 +549,20 @@ extension _FileActions on _HomeState {
         ),
       ),
     );
-    if (!mounted || !identical(store, _store) || action == null) return;
+    if (!mounted ||
+        !anchor.mounted ||
+        !identical(store, _store) ||
+        action == null)
+      return;
+    if (action == 'readerTools') {
+      final tool = await actionSheet(
+        anchor,
+        t('Outils de lecture', 'Reader tools'),
+        readerActions,
+      );
+      if (anchor.mounted && tool != null) await tool();
+      return;
+    }
     final choice = action == 'more'
         ? await actionSheet(context, file.name, [
             SheetAction(
@@ -567,7 +593,13 @@ extension _FileActions on _HomeState {
           ])
         : action;
     if (choice != null) {
-      await _runFileAction(store, file, choice, sourceRoute: sourceRoute);
+      await _runFileAction(
+        store,
+        file,
+        choice,
+        sourceRoute: sourceRoute,
+        onFileChanged: onFileChanged,
+      );
     }
   }
 
@@ -576,6 +608,7 @@ extension _FileActions on _HomeState {
     CloudFile file,
     String action, {
     ModalRoute<dynamic>? sourceRoute,
+    ValueChanged<CloudFile>? onFileChanged,
   }) async {
     if (!mounted || !identical(store, _store)) return;
     await _guard(() async {
@@ -625,29 +658,41 @@ extension _FileActions on _HomeState {
         case 'favorite':
           await store.changeFavorite(file);
         case 'rename':
+          final dot = file.name.lastIndexOf('.');
           final name = await _fileName(
             t('Renommer', 'Rename'),
             initial: file.name,
+            selectionEnd: !file.folder && dot > 0 ? dot : file.name.length,
           );
           if (name == null || name == file.name) return;
           final path = file.uri.pathSegments
               .where((part) => part.isNotEmpty)
               .toList();
           path[path.length - 1] = name;
-          await store.cloud.relocate(
-            file.uri,
-            file.uri.replace(pathSegments: path),
-          );
+          final destination = file.uri.replace(pathSegments: path);
+          await store.cloud.relocate(file.uri, destination);
+          onFileChanged?.call(_fileAt(file, destination, name));
           await _refreshAfter(store);
+          if (onFileChanged != null && mounted) {
+            _toast(t('Fichier renommé.', 'File renamed.'));
+          }
         case 'move' || 'copy':
           await _relocate(
             store,
             [file],
             copy: action == 'copy',
             sourceRoute: sourceRoute,
+            onMoved: onFileChanged == null || action == 'copy'
+                ? null
+                : (uri) => onFileChanged(_fileAt(file, uri, file.name)),
           );
         case 'delete':
           await _deleteFiles(store, [file]);
+          if (mounted &&
+              onFileChanged != null &&
+              sourceRoute?.isCurrent == true) {
+            Navigator.of(context).pop();
+          }
         case 'info':
           await _fileInfo(file);
         case 'versions':
@@ -1051,11 +1096,19 @@ extension _FileActions on _HomeState {
     ),
   );
 
+  CloudFile _fileAt(CloudFile file, Uri destination, String name) =>
+      CloudFile.fromJson({
+        ...file.toJson(),
+        'uri': destination.toString(),
+        'name': name,
+      });
+
   Future<void> _relocate(
     AccountStorage store,
     List<CloudFile> files, {
     required bool copy,
     ModalRoute<dynamic>? sourceRoute,
+    ValueChanged<Uri>? onMoved,
   }) async {
     if (files.isEmpty) return;
     final spaces = [_personal, ..._projects].whereType<Space>().toList();
@@ -1078,6 +1131,7 @@ extension _FileActions on _HomeState {
         if (OpenCloud.pathKey(dest) == OpenCloud.pathKey(file.uri)) continue;
         await store.cloud.relocate(file.uri, dest, copy: copy);
         moved.add((file.uri, dest));
+        onMoved?.call(dest);
       }
     } finally {
       await _refreshAfter(store);
@@ -1094,6 +1148,7 @@ extension _FileActions on _HomeState {
         action: _undoAction(store, () async {
           for (final (from, dest) in moved) {
             await store.cloud.relocate(dest, from);
+            onMoved?.call(from);
           }
         }),
       );

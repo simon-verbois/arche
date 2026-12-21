@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [2026.52.2] - 2026-12-21
+
+### Changed
+
+- The PDF and image readers have an Open in button and the same file actions as the file list. Renaming a file updates the title while keeping the reader open.
+- PDFs show a page counter. The reader does less work on offscreen pages and waits for scrolling to settle before sharpening zoomed content.
+- Favorites use an outlined star over the file or folder icon in both list and grid views.
+
 ## [2026.52.1] - 2026-12-21
 
 ### Changed

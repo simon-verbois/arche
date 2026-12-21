@@ -795,21 +795,22 @@ void main() {
         expect(tester.getRect(sort), headerRect);
       }
 
-      void expectFavoriteBadge() {
+      void expectFavoriteStar() {
         final badge = find.byTooltip('Favorite');
         final tile = find.ancestor(of: badge, matching: find.byType(TypeIcon));
         expect(tile, findsOneWidget);
-        expect(
-          tester.getRect(badge).center.dx,
-          greaterThan(tester.getCenter(tile).dx),
+        final folder = find.descendant(
+          of: tile,
+          matching: find.byType(FolderGlyph),
         );
-        expect(
-          tester.getRect(badge).center.dy,
-          lessThan(tester.getCenter(tile).dy),
-        );
+        final icon = tester.getRect(folder);
+        final star = tester.getRect(badge);
+        expect(star.overlaps(icon), isTrue);
+        expect(star.center.dx, greaterThan(icon.center.dx));
+        expect(star.center.dy, lessThan(icon.center.dy));
       }
 
-      expectFavoriteBadge();
+      expectFavoriteStar();
       expect(tester.widget<IconButton>(addButton).onPressed, isNotNull);
 
       await tester.tap(archive);
@@ -836,8 +837,9 @@ void main() {
 
       await tester.tap(find.byTooltip('Switch to grid'));
       await tester.pumpAndSettle();
-      expectFavoriteBadge();
+      expectFavoriteStar();
       await _settle(tester, 400);
+      await _capture('folder-favorite-grid');
     } finally {
       if (!archives.isCompleted) archives.complete();
       _holdArchives = null;
@@ -1970,16 +1972,30 @@ void main() {
         await _capture('readers-2c-menu-closed-$name');
         await step(() => tester.tap(find.byTooltip('Back')));
 
+        await step(() => tester.tap(find.text('Sunset.png')));
+        expect(find.byTooltip('Open in…'), findsOneWidget);
+        await _capture('readers-image-$name');
+        await step(() => tester.tap(find.byTooltip('Actions')));
+        expect(find.text('Rename'), findsOneWidget);
+        expect(find.text('Send'), findsOneWidget);
+        await _capture('readers-image-menu-$name');
+        await step(() => _systemBack(tester));
+        await step(() => tester.tap(find.byTooltip('Back')));
+
         // PDF reader: a tap hides the bar and the button, another brings them back.
         await step(() => tester.tap(find.text('Garden plan.pdf')));
         await step(() => _pumpReal(tester, 1500));
+        expect(find.byTooltip('Open in…'), findsOneWidget);
+        expect(find.text('1 / 1'), findsOneWidget);
         await _capture('readers-pdf-1-$name');
         await step(() => tester.tap(find.byTooltip('Actions')));
-        expect(find.text('Delete'), findsNothing);
-        expect(find.text('Find in file'), findsOneWidget);
-        expect(find.textContaining('Go to page'), findsOneWidget);
+        expect(find.text('Rename'), findsOneWidget);
         expect(find.text('Share').hitTestable(), findsOneWidget);
         await _capture('readers-pdf-menu-$name');
+        await step(() => tester.ensureVisible(find.text('Reader tools')));
+        await step(() => tester.tap(find.text('Reader tools')));
+        expect(find.text('Find in file'), findsOneWidget);
+        expect(find.textContaining('Go to page'), findsOneWidget);
         await step(() => tester.tap(find.text('Find in file')));
         expect(find.byType(TextField), findsOneWidget);
         await step(() => _systemBack(tester));
@@ -2044,6 +2060,25 @@ void main() {
           await step(() => _pumpReal(tester, 600));
           expect(controller.currentZoom, closeTo(initialZoom, 0.01));
           await _capture('readers-pdf-6-double-tap-out');
+          await step(() => tester.tap(find.byTooltip('Actions')));
+          await step(() => tester.ensureVisible(find.text('Rename')));
+          await step(() => tester.tap(find.text('Rename')));
+          final rename = find.byType(EditableText);
+          final field = tester.widget<EditableText>(rename);
+          expect(
+            field.controller.selection.textInside(field.controller.text),
+            'Garden plan',
+          );
+          await _capture('readers-pdf-rename');
+          await step(() => tester.enterText(rename, 'Renamed plan.pdf'));
+          await step(() => tester.tap(find.text('Save')));
+          expect(_relocated?.$2.pathSegments.last, 'Renamed plan.pdf');
+          expect(find.text('Renamed plan.pdf'), findsOneWidget);
+          expect(
+            tester.widget<PdfViewer>(find.byType(PdfViewer)).controller,
+            same(controller),
+          );
+          await _capture('readers-pdf-renamed');
         }
         await step(() => tester.tapAt(const Offset(188, 400)));
         await step(() => _pumpReal(tester, 400));
@@ -2068,6 +2103,7 @@ void main() {
         await step(() => tester.tap(find.byTooltip('Back')));
         await _capture('readers-7-editor-discard-$name');
       } finally {
+        _relocated = null;
         _names = _defaultNames;
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.runAsync(() => server.close(force: true));

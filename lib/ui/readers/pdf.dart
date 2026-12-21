@@ -131,11 +131,46 @@ class _PdfReaderState extends State<_PdfReader> {
     underflowAnchor: PdfPageAnchor.center,
     textSelectionParams: const PdfTextSelectionParams(),
     pagePaintCallbacks: [_search.pageTextMatchPaintCallback],
+    pageOverlaysBuilder: (context, _, page) => [
+      Align(
+        alignment: Alignment.bottomCenter,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: const Color(0xff332d46),
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                child: Text(
+                  '${page.pageNumber} / ${_controller.pageCount}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ],
     // Cheaper on memory with no measurable cost in render time.
     limitRenderingCache: true,
     // About 20 screen-sized pages (7 MB each) instead of 14: long documents
     // full of photos keep the pages just scrolled past.
     maxImageBytesCachedOnMemory: 160 * 1024 * 1024,
+    // The paint pass also loads selectable text in this region. Keep
+    // prefetching nearby pages without processing a full screen on each side.
+    verticalCacheExtent: 0.5,
+    behaviorControlParams: const PdfViewerBehaviorControlParams(
+      // The visible crop moves with every frame. Keep displaying the page
+      // preview until the crop has settled long enough to render it sharply.
+      partialImageLoadingDelay: Duration(milliseconds: 100),
+    ),
     getPageRenderingScale: _renderingScale,
     normalizeMatrix: _normalize,
     onGeneralTap: (context, controller, details) {

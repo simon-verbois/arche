@@ -501,17 +501,16 @@ class TypeIcon extends StatelessWidget {
         width: expand ? 44 : size * 44 / 48,
         color: p.folder,
       );
-      final tile = SizedBox(
+      return SizedBox(
         width: expand ? double.infinity : size,
         height: expand ? previewHeight : size,
         child: Align(
           alignment: expand
               ? Alignment.center
               : AlignmentDirectional.centerStart,
-          child: glyph,
+          child: favorite ? _favoriteStar(context, glyph) : glyph,
         ),
       );
-      return favorite ? _favoriteBadge(context, tile) : tile;
     }
     final (icon, bg, ink) = switch ((file.folder, file.extension)) {
       (_, 'pdf') => (
@@ -580,38 +579,37 @@ class TypeIcon extends StatelessWidget {
         ],
       ),
     );
-    return favorite ? _favoriteBadge(context, tile) : tile;
+    return favorite ? _favoriteStar(context, tile, inset: expand) : tile;
   }
 
-  Widget _favoriteBadge(BuildContext context, Widget tile) {
+  Widget _favoriteStar(
+    BuildContext context,
+    Widget icon, {
+    bool inset = false,
+  }) {
     final p = Palette.of(context);
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        tile,
+        icon,
         PositionedDirectional(
-          top: -3,
-          end: -3,
+          top: inset ? 3 : -5,
+          start: inset ? 3 : null,
+          end: inset ? null : -5,
           child: Tooltip(
             message: tr(context, 'Favori', 'Favorite'),
-            child: Container(
-              width: 16,
-              height: 16,
+            child: Stack(
               alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: p.dark
-                    ? const Color(0xff463722)
-                    : const Color(0xffffefcf),
-                shape: BoxShape.circle,
-                border: Border.all(color: p.surface, width: 1.5),
-              ),
-              child: Icon(
-                Icons.star_rounded,
-                size: 11,
-                color: p.dark
-                    ? const Color(0xffe6b86a)
-                    : const Color(0xff825217),
-              ),
+              children: [
+                Icon(Icons.star_rounded, size: 23, color: p.surface),
+                Icon(
+                  Icons.star_rounded,
+                  size: 17,
+                  color: p.dark
+                      ? const Color(0xffffcd78)
+                      : const Color(0xff825217),
+                ),
+              ],
             ),
           ),
         ),
@@ -1361,6 +1359,7 @@ Future<String?> askText(
   BuildContext context,
   String title, {
   String initial = '',
+  int? selectionEnd,
   String? label,
   String? submitLabel,
   bool obscure = false,
@@ -1371,6 +1370,12 @@ Future<String?> askText(
   String? Function(String)? validate,
 }) async {
   final controller = TextEditingController(text: initial);
+  if (selectionEnd != null) {
+    controller.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: selectionEnd,
+    );
+  }
   final form = GlobalKey<FormState>();
   final result = popup
       ? await showDialog<String>(
