@@ -81,14 +81,28 @@ void main() {
 
     await tester.tap(find.text('Thème'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(PopupMenuItem<String>, 'Sombre'));
+    expect(find.byType(Dialog), findsOneWidget);
+    await tester.tap(
+      find.descendant(of: find.byType(Dialog), matching: find.text('Sombre')),
+    );
     await tester.pumpAndSettle();
     expect(preferences.theme, ThemeMode.dark);
+    expect(find.byType(Dialog), findsNothing);
     await tester.tap(find.text('Langue'));
     await tester.pumpAndSettle();
-    expect(find.byType(BottomSheet), findsOneWidget);
-    await tester.binding.handlePopRoute();
+    expect(find.byType(Dialog), findsOneWidget);
+    await tester.tap(find.text('Annuler'));
     await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+
+    // Choices with icons open a page of their own.
+    await tester.tap(find.text('Onglet d’accueil par défaut'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ChoicePage), findsOneWidget);
+    await tester.tap(find.text('Favoris'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ChoicePage), findsNothing);
+    expect(preferences.value('homeTab', 'files'), 'favorites');
 
     for (final (label, expected) in [
       ('Compte test', () => switched),

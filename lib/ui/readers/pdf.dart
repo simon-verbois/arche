@@ -129,6 +129,9 @@ class _PdfReaderState extends State<_PdfReader> {
     backgroundColor: const Color(0xffe9edeb),
     scaleInertiaMaxExcursion: _scaleInertiaMaxExcursion,
     underflowAnchor: PdfPageAnchor.center,
+    // Every page as wide as the screen: a landscape page must not make the
+    // document wider than the portrait pages around it.
+    layoutStrategy: const SequentialPagesLayout(fitMode: PdfFitMode.fill),
     textSelectionParams: const PdfTextSelectionParams(),
     pagePaintCallbacks: [_search.pageTextMatchPaintCallback],
     pageOverlaysBuilder: (context, _, page) => [

@@ -152,51 +152,51 @@ class SettingsPage extends StatelessWidget {
             ],
           ),
         );
+        TextStyle hint() => TextStyle(
+          color: Palette.of(context).dark
+              ? const Color(0xff8d8b99)
+              : Palette.of(context).muted,
+          fontSize: 14,
+        );
         Widget choose(
           String key,
           String name,
           Map<String, String> options, {
           String? fallback,
+          Map<String, IconData>? icons,
         }) {
           final selected = preferences.value(
             key,
             fallback ?? options.keys.first,
           );
-          return Builder(
-            builder: (anchor) => ListTile(
-              title: Text(name),
-              subtitle: Text(
-                options[selected] ?? selected,
-                style: TextStyle(
-                  color: Palette.of(context).dark
-                      ? const Color(0xff8d8b99)
-                      : Palette.of(context).muted,
-                  fontSize: 14,
-                ),
-              ),
-              onTap: () async {
-                final actions = [
-                  for (final option in options.entries)
-                    SheetAction(
-                      option.key,
-                      option.key == selected
-                          ? LucideIcons.check
-                          : LucideIcons.circle,
-                      option.value,
-                    ),
-                ];
-                final value = options.length <= 3
-                    ? await anchoredActions(anchor, actions, besideRow: true)
-                    : await actionSheet(anchor, name, actions);
-                if (value != null) await preferences.put(key, value);
-              },
-            ),
+          return ListTile(
+            title: Text(name),
+            subtitle: Text(options[selected] ?? selected, style: hint()),
+            onTap: () async {
+              // Options with an icon open a page of their own; the others a
+              // short dialog.
+              final value = icons == null
+                  ? await choiceDialog(context, name, options, selected)
+                  : await Navigator.push<String>(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ChoicePage(
+                          title: name,
+                          options: options,
+                          icons: icons,
+                          selected: selected,
+                        ),
+                      ),
+                    );
+              if (value != null) await preferences.put(key, value);
+            },
           );
         }
 
         Widget toggle(
           String key,
           String name, {
+          String? description,
           bool fallback = false,
           Future<bool> Function(bool)? check,
         }) {
@@ -209,6 +209,9 @@ class SettingsPage extends StatelessWidget {
           final value = preferences.enabled(key, fallback: fallback);
           return ListTile(
             title: Text(name),
+            subtitle: description == null
+                ? null
+                : Text(description, style: hint()),
             trailing: ArcheSwitch(value: value, onChanged: update),
             onTap: () => update(!value),
           );
@@ -224,6 +227,94 @@ class SettingsPage extends StatelessWidget {
               child: ListView(
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 children: [
+                  group(t('Comptes', 'Accounts'), [
+                    ...accountItems,
+                    if (addAccount != null)
+                      ListTile(
+                        title: Text(
+                          t('Ajouter une instance', 'Add an instance'),
+                        ),
+                        trailing: const Icon(LucideIcons.plus, size: 18),
+                        onTap: addAccount,
+                      ),
+                    if (reconnectAccount != null)
+                      ListTile(
+                        title: Text(
+                          t('Reconnecter ce compte', 'Reconnect this account'),
+                        ),
+                        trailing: const Icon(LucideIcons.logIn, size: 18),
+                        onTap: reconnectAccount,
+                      ),
+                    if (removeAccount != null)
+                      ListTile(
+                        title: Text(
+                          t(
+                            'Déconnecter et supprimer le compte',
+                            'Sign out and remove account',
+                          ),
+                          style: TextStyle(color: Palette.of(context).danger),
+                        ),
+                        trailing: Icon(
+                          LucideIcons.logOut,
+                          size: 18,
+                          color: Palette.of(context).danger,
+                        ),
+                        onTap: removeAccount,
+                      ),
+                  ]),
+                  group(t('Sécurité', 'Security'), [
+                    toggle(
+                      'lock',
+                      t('Verrouillage de l’application', 'App lock'),
+                      description: t(
+                        'Activer le verrouillage biométrique ou celui de l’appareil',
+                        'Use biometric or device screen lock',
+                      ),
+                      check: (value) async {
+                        try {
+                          return await LocalAuthentication().authenticate(
+                            localizedReason: t(
+                              'Confirmer le réglage de sécurité',
+                              'Confirm security setting',
+                            ),
+                          );
+                        } on LocalAuthException {
+                          if (context.mounted) {
+                            showToast(
+                              t(
+                                'Configurez le verrouillage de l’appareil.',
+                                'Set up your device screen lock.',
+                              ),
+                            );
+                          }
+                          return false;
+                        }
+                      },
+                    ),
+                    if (preferences.lock)
+                      choose(
+                        'lockDelay',
+                        t('Verrouillage automatique', 'Auto-lock'),
+                        {
+                          '0': t('Immédiatement', 'Immediately'),
+                          '60': t('Après 1 minute', 'After 1 minute'),
+                          '300': t('Après 5 minutes', 'After 5 minutes'),
+                        },
+                      ),
+                    if (Platform.isAndroid)
+                      toggle(
+                        'documents',
+                        t(
+                          'Afficher dans l’app Fichiers',
+                          'Show in the Files app',
+                        ),
+                        description: t(
+                          'Les fichiers d’Arche apparaissent dans le sélecteur de fichiers d’Android',
+                          'Arche files appear in the Android file picker',
+                        ),
+                        fallback: true,
+                      ),
+                  ]),
                   group(t('Apparence', 'Appearance'), [
                     choose('theme', t('Thème', 'Theme'), {
                       'system': t('Système', 'System'),
@@ -237,11 +328,32 @@ class SettingsPage extends StatelessWidget {
                       ))
                         code: languageNames[code]!,
                     }),
+                    choose(
+                      'homeTab',
+                      t('Onglet d’accueil par défaut', 'Default home tab'),
+                      {
+                        'files': t('Fichiers', 'Files'),
+                        if (preferences.enabled('spaces', fallback: true))
+                          'spaces': t('Espaces', 'Spaces'),
+                        'shares': t('Partagé', 'Shares'),
+                        'favorites': t('Favoris', 'Favorites'),
+                      },
+                      icons: const {
+                        'files': LucideIcons.folder,
+                        'spaces': LucideIcons.layers,
+                        'shares': LucideIcons.users,
+                        'favorites': LucideIcons.star,
+                      },
+                    ),
                   ]),
                   group(t('Navigation et fichiers', 'Navigation and files'), [
                     toggle(
                       'spaces',
                       t('Afficher l’onglet Espaces', 'Show Spaces tab'),
+                      description: t(
+                        'Les espaces de projet partagés apparaissent dans la barre du bas',
+                        'Shared project spaces appear in the bottom bar',
+                      ),
                       fallback: true,
                     ),
                     choose(
@@ -263,15 +375,27 @@ class SettingsPage extends StatelessWidget {
                     toggle(
                       'thumbnails',
                       t('Miniatures', 'Thumbnails'),
+                      description: t(
+                        'Aperçu des images et documents dans les listes',
+                        'Preview images and documents in lists',
+                      ),
                       fallback: true,
                     ),
                     toggle(
                       'hidden',
                       t('Afficher les fichiers cachés', 'Show hidden files'),
+                      description: t(
+                        'Les fichiers dont le nom commence par un point',
+                        'Files whose name starts with a dot',
+                      ),
                     ),
                     toggle(
                       'readme',
                       t('Afficher le README', 'Display README'),
+                      description: t(
+                        'Affiche le README sous la liste d’un dossier',
+                        'Show the README below a folder’s list',
+                      ),
                       fallback: true,
                     ),
                     if (createSpace != null)
@@ -305,15 +429,30 @@ class SettingsPage extends StatelessWidget {
                     toggle(
                       'rememberReading',
                       t('Mémoriser la lecture', 'Remember reading position'),
+                      description: t(
+                        'Reprendre un document à la dernière page lue',
+                        'Resume a document at the last page read',
+                      ),
                       fallback: true,
                     ),
                     toggle(
                       'externalImages',
                       t('Images Markdown externes', 'External Markdown images'),
+                      description: t(
+                        'Les images distantes sont chargées depuis leur serveur, qui peut voir votre adresse IP',
+                        'Remote images load from their server, which can see your IP address',
+                      ),
                     ),
                   ]),
                   group(t('Tâches', 'Tasks'), [
-                    toggle('wifiOnly', t('Wi-Fi uniquement', 'Wi-Fi only')),
+                    toggle(
+                      'wifiOnly',
+                      t('Wi-Fi uniquement', 'Wi-Fi only'),
+                      description: t(
+                        'Ne transférer des fichiers que sur un réseau Wi-Fi',
+                        'Only transfer files on a Wi-Fi network',
+                      ),
+                    ),
                     toggle(
                       'notifications',
                       'Notifications',
@@ -360,84 +499,6 @@ class SettingsPage extends StatelessWidget {
                       if (files != null)
                         _StorageUsage(key: ObjectKey(files), storage: files),
                     ]),
-                  group(t('Comptes et sécurité', 'Accounts and security'), [
-                    ...accountItems,
-                    if (addAccount != null)
-                      ListTile(
-                        title: Text(
-                          t('Ajouter une instance', 'Add an instance'),
-                        ),
-                        trailing: const Icon(LucideIcons.plus, size: 18),
-                        onTap: addAccount,
-                      ),
-                    if (reconnectAccount != null)
-                      ListTile(
-                        title: Text(
-                          t('Reconnecter ce compte', 'Reconnect this account'),
-                        ),
-                        trailing: const Icon(LucideIcons.logIn, size: 18),
-                        onTap: reconnectAccount,
-                      ),
-                    toggle(
-                      'lock',
-                      t('Verrouillage de l’application', 'App lock'),
-                      check: (value) async {
-                        try {
-                          return await LocalAuthentication().authenticate(
-                            localizedReason: t(
-                              'Confirmer le réglage de sécurité',
-                              'Confirm security setting',
-                            ),
-                          );
-                        } on LocalAuthException {
-                          if (context.mounted) {
-                            showToast(
-                              t(
-                                'Configurez le verrouillage de l’appareil.',
-                                'Set up your device screen lock.',
-                              ),
-                            );
-                          }
-                          return false;
-                        }
-                      },
-                    ),
-                    if (Platform.isAndroid)
-                      toggle(
-                        'documents',
-                        t(
-                          'Afficher dans l’app Fichiers',
-                          'Show in the Files app',
-                        ),
-                        fallback: true,
-                      ),
-                    if (preferences.lock)
-                      choose(
-                        'lockDelay',
-                        t('Verrouillage automatique', 'Auto-lock'),
-                        {
-                          '0': t('Immédiatement', 'Immediately'),
-                          '60': t('Après 1 minute', 'After 1 minute'),
-                          '300': t('Après 5 minutes', 'After 5 minutes'),
-                        },
-                      ),
-                    if (removeAccount != null)
-                      ListTile(
-                        title: Text(
-                          t(
-                            'Déconnecter et supprimer le compte',
-                            'Sign out and remove account',
-                          ),
-                          style: TextStyle(color: Palette.of(context).danger),
-                        ),
-                        trailing: Icon(
-                          LucideIcons.logOut,
-                          size: 18,
-                          color: Palette.of(context).danger,
-                        ),
-                        onTap: removeAccount,
-                      ),
-                  ]),
                   if (updates != null && updates!.supported)
                     group(t('Mises à jour', 'Updates'), [
                       ListenableBuilder(

@@ -88,3 +88,47 @@ Future<String?> embeddedImage(
   final jpg = img.encodeJpg(image, quality: quality);
   return jpg.length < png.length ? ('image/jpeg', jpg) : ('image/png', png);
 }
+
+/// The picture of a space: [bytes] (any format the phone can decode) reduced to
+/// at most 1200 pixels on its longest side and encoded as PNG, or null when it
+/// cannot be read.
+Future<Uint8List?> spaceImagePng(Uint8List bytes) async {
+  ui.ImageDescriptor? descriptor;
+  try {
+    descriptor = await ui.ImageDescriptor.encoded(
+      await ui.ImmutableBuffer.fromUint8List(bytes),
+    );
+    const side = 1200;
+    final longest = descriptor.width > descriptor.height
+        ? descriptor.width
+        : descriptor.height;
+    final scale = longest > side ? side / longest : 1.0;
+    final codec = await descriptor.instantiateCodec(
+      targetWidth: (descriptor.width * scale).round().clamp(1, side),
+      targetHeight: (descriptor.height * scale).round().clamp(1, side),
+    );
+    final frame = (await codec.getNextFrame()).image;
+    final pixels = (await frame.toByteData(
+      format: ui.ImageByteFormat.rawStraightRgba,
+    ))!.buffer.asUint8List();
+    final width = frame.width, height = frame.height;
+    frame.dispose();
+    codec.dispose();
+    return await Isolate.run(
+      () => Uint8List.fromList(
+        img.encodePng(
+          img.Image.fromBytes(
+            width: width,
+            height: height,
+            bytes: pixels.buffer,
+            numChannels: 4,
+          ),
+        ),
+      ),
+    );
+  } catch (_) {
+    return null;
+  } finally {
+    descriptor?.dispose();
+  }
+}

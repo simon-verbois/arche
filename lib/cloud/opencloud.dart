@@ -35,6 +35,8 @@ class CloudFile {
     this.original,
     this.count,
     this.mime,
+    this.tags = const [],
+    this.lock,
   });
 
   factory CloudFile.fromJson(Json json) => CloudFile(
@@ -52,6 +54,8 @@ class CloudFile {
     original: json['original'] as String?,
     count: json['count'] as int?,
     mime: json['mime'] as String?,
+    tags: [for (final tag in json['tags'] as List? ?? []) tag.toString()],
+    lock: json['lock'] as String?,
   );
 
   final Uri uri;
@@ -60,6 +64,14 @@ class CloudFile {
   final int? size, count;
   final DateTime? modified;
   final String? permissions, etag, original, mime;
+
+  /// The tags attached to the item (empty when it has none).
+  final List<String> tags;
+
+  /// Who holds the lock on the file (an empty text when the owner is not
+  /// known), or null when it is not locked.
+  final String? lock;
+  bool get locked => lock != null;
   String get extension =>
       name.contains('.') ? name.split('.').last.toLowerCase() : '';
   String get contentType =>
@@ -84,6 +96,8 @@ class CloudFile {
     'original': original,
     'count': count,
     'mime': mime,
+    'tags': tags,
+    'lock': lock,
   };
 }
 
@@ -122,6 +136,15 @@ class Space {
   }
 
   Json get quota => data['quota'] as Json? ?? {};
+
+  /// The id of the space's root folder, the item that is followed.
+  String get rootId => ((data['root'] as Json?)?['id'] ?? id).toString();
+
+  bool get favorite =>
+      data['@libre.graph.me.following'] == true ||
+      (data['root'] as Json?)?['@libre.graph.me.following'] == true;
+
+  set favorite(bool value) => data['@libre.graph.me.following'] = value;
 }
 
 class FolderListing {
@@ -209,6 +232,14 @@ List<CloudFile> parseDavResponse(String source, Uri server) {
     }
     final name =
         get('trashbin-original-filename') ?? get('name') ?? get('displayname');
+    final lock = props['lockdiscovery']?.descendantElements
+        .where((element) => element.name.local == 'activelock')
+        .firstOrNull;
+    final owner = lock?.descendantElements
+        .where((element) => element.name.local == 'owner')
+        .firstOrNull
+        ?.innerText
+        .trim();
     final childFiles = int.tryParse(get('contained-file-count') ?? '');
     final childFolders = int.tryParse(get('contained-folder-count') ?? '');
     items.add(
@@ -236,6 +267,11 @@ List<CloudFile> parseDavResponse(String source, Uri server) {
         shared: props['share-types']?.childElements.isNotEmpty ?? false,
         etag: get('getetag'),
         original: get('trashbin-original-location'),
+        tags: [
+          for (final tag in (get('tags') ?? '').split(','))
+            if (tag.trim().isNotEmpty) tag.trim(),
+        ],
+        lock: lock == null ? null : owner ?? '',
       ),
     );
   }
@@ -276,6 +312,7 @@ class OpenCloud {
     CancelToken? cancel,
     ProgressCallback? progress,
     bool redirectDownload = false,
+    Duration? receiveTimeout,
   }) async {
     if (!trusted(uri)) throw const FormatException('OpenCloud URL');
     if (!account.basic &&
@@ -295,6 +332,7 @@ class OpenCloud {
       options: Options(
         method: method,
         responseType: type,
+        receiveTimeout: receiveTimeout,
         headers: {...headers, 'Authorization': account.header},
         validateStatus: (status) =>
             status != null &&
@@ -449,7 +487,8 @@ class OpenCloud {
       '<oc:permissions/><oc:favorite/><oc:has-preview/><oc:share-types/><oc:size/>'
       '<oc:contained-file-count/><oc:contained-folder-count/>'
       '<oc:trashbin-original-filename/><oc:trashbin-original-location/>'
-      '<oc:trashbin-delete-datetime/><oc:trashbin-delete-timestamp/></d:prop>';
+      '<oc:trashbin-delete-datetime/><oc:trashbin-delete-timestamp/>'
+      '<oc:tags/><d:lockdiscovery/></d:prop>';
 
   Future<Response<String>> _dav(
     String method,

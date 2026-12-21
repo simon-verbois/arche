@@ -72,6 +72,24 @@ Completer<void>? _holdArchives;
 bool _favoriteArchive = false;
 (String, Uri)? _relocated;
 
+// Tags and locks by file name, what the server's activity feed and Graph search
+// answer, the notifications it holds, and whether the office app can create
+// documents.
+var _tagged = <String, List<String>>{};
+var _locked = <String, String>{};
+var _activities = <Map<String, dynamic>>[];
+var _summaries = <String, String>{};
+var _notifications = <Map<String, dynamic>>[];
+var _officeTypes = <Map<String, dynamic>>[];
+var _sharedWithMe = <Map<String, dynamic>>[];
+var _capabilityData = <String, dynamic>{};
+var _permissionList = <String>[];
+var _spaceList = <Map<String, dynamic>>[];
+final _calls = <String>[];
+// The open live-event connections of the app.
+final _liveEvents = <HttpResponse>[];
+var _liveEnabled = false;
+
 // The path the fixture server sent to the trash, and the uploads it holds.
 String? _trashed;
 Completer<void>? _holdUploads;
@@ -124,6 +142,8 @@ String _entry(
     <oc:fileid>${name.hashCode.abs()}</oc:fileid>
     ${_favoriteArchive && name == 'Archives' ? '<oc:favorite>1</oc:favorite>' : ''}
     ${name == 'Office preview.docx' ? '<oc:has-preview>1</oc:has-preview>' : ''}
+    ${_tagged[name] == null ? '' : '<oc:tags>${_tagged[name]!.join(',')}</oc:tags>'}
+    ${_locked[name] == null ? '' : '<d:lockdiscovery><d:activelock><d:owner>${_locked[name]}</d:owner></d:activelock></d:lockdiscovery>'}
     <oc:permissions>${folder ? 'RDNVCK' : 'RDNVW'}</oc:permissions>
     ${folder ? '' : '<d:getcontentlength>17280</d:getcontentlength>'}
     ${_ages[name] == null ? '' : '<d:getlastmodified>${HttpDate.format(DateTime.now().toUtc().subtract(_ages[name]!))}</d:getlastmodified>'}
@@ -167,9 +187,11 @@ Future<bool> _servePermissions(HttpRequest request, String body) async {
         'id': 'u${_shares.length}',
         'roles': data['roles'],
         'grantedToV2': {
-          recipient['@libre.graph.recipient.type']: {
-            'id': recipient['objectId'],
-            'displayName': recipient['objectId'] == 'g1'
+          recipient['@libre.graph.recipient.type'] ?? 'user': {
+            'id': recipient['objectId'] ?? recipient['email'],
+            'displayName': recipient['email'] != null
+                ? recipient['email']
+                : recipient['objectId'] == 'g1'
                 ? 'Family'
                 : 'Alice Martin',
           },
@@ -240,6 +262,32 @@ final _pdf = utf8.encode(
   '%%EOF\n',
 );
 
+/// A three-page PDF whose middle page is landscape (A4 portrait, A4 landscape,
+/// A4 portrait), like a report with a wide table in the middle.
+final _mixedPdf = utf8.encode(
+  '%PDF-1.4\n'
+  '1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n'
+  '2 0 obj<</Type/Pages/Kids[3 0 R 4 0 R 5 0 R]/Count 3>>endobj\n'
+  '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 6 0 R'
+  '/Resources<</Font<</F1 7 0 R>>>>>>endobj\n'
+  '4 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 842 595]/Contents 8 0 R'
+  '/Resources<</Font<</F1 7 0 R>>>>>>endobj\n'
+  '5 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 9 0 R'
+  '/Resources<</Font<</F1 7 0 R>>>>>>endobj\n'
+  '6 0 obj<</Length 60>>stream\n'
+  'BT /F1 40 Tf 60 740 Td (Portrait page) Tj ET 40 40 515 3 re f\n'
+  'endstream endobj\n'
+  '8 0 obj<</Length 60>>stream\n'
+  'BT /F1 40 Tf 60 500 Td (Landscape page) Tj ET 40 40 762 3 re f\n'
+  'endstream endobj\n'
+  '9 0 obj<</Length 60>>stream\n'
+  'BT /F1 40 Tf 60 740 Td (Portrait again) Tj ET 40 40 515 3 re f\n'
+  'endstream endobj\n'
+  '7 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n'
+  'trailer<</Root 1 0 R/Size 10>>\n'
+  '%%EOF\n',
+);
+
 Future<void> _serve(HttpRequest request) async {
   if (_holdUploads case final hold?
       when const ['PUT', 'POST', 'PATCH'].contains(request.method) &&
@@ -263,7 +311,15 @@ Future<void> _serve(HttpRequest request) async {
     await request.response.close();
     return;
   }
-  final body = await utf8.decodeStream(request);
+  final String body;
+  try {
+    body = utf8.decode([
+      for (final chunk in await request.toList()) ...chunk,
+    ], allowMalformed: true);
+  } on HttpException {
+    // The app dropped the request (a search it replaced).
+    return;
+  }
   if (_delay > Duration.zero) await Future<void>.delayed(_delay);
   if (request.method == 'PROPFIND' &&
       OpenCloud.pathKey(request.uri) == '${_root.path}/Archives') {
@@ -271,6 +327,16 @@ Future<void> _serve(HttpRequest request) async {
   }
   if (await _servePermissions(request, body)) return;
   final response = request.response;
+  if (request.uri.path.startsWith('/dav/spaces/proj1/')) {
+    // The picture of the project space: folder, upload, then clean-up.
+    _calls.add('${request.method} ${request.uri.path}');
+    response.statusCode = request.method == 'DELETE'
+        ? HttpStatus.noContent
+        : HttpStatus.created;
+    response.headers.set('oc-fileid', 'img1');
+    await response.close();
+    return;
+  }
   if (request.method == 'DELETE') {
     _trashed = request.uri.path;
     response.statusCode = HttpStatus.noContent;
@@ -328,12 +394,103 @@ Future<void> _serve(HttpRequest request) async {
     case '/graph/v1.0/me/drives':
       response.headers.contentType = ContentType.json;
       response.write(
-        '{"value":[{"id":"personal","driveType":"personal",'
-        '"quota":{"used":4864000000,"total":16106127360}}]}',
+        jsonEncode({
+          'value': [
+            {
+              'id': 'personal',
+              'driveType': 'personal',
+              'quota': {'used': 4864000000, 'total': 16106127360},
+            },
+            ..._spaceList,
+          ],
+        }),
       );
+    case '/graph/v1.0/drives/proj1':
+      _calls.add('${request.method} ${request.uri.path} $body');
+      response.headers.contentType = ContentType.json;
+      response.write('{}');
+    case '/graph/v1.0/extensions/org.libregraph/tags':
+      response.headers.contentType = ContentType.json;
+      if (request.method == 'GET') {
+        response.write(
+          jsonEncode({
+            'value': {for (final tags in _tagged.values) ...tags}.toList(),
+          }),
+        );
+      } else {
+        _calls.add('${request.method} tags $body');
+        response.write('{}');
+      }
+    case '/graph/v1beta1/extensions/org.libregraph/activities':
+      response.headers.contentType = ContentType.json;
+      response.write(jsonEncode({'value': _activities}));
+    case '/graph/v1beta1/search/query':
+      response.headers.contentType = ContentType.json;
+      response.write(
+        jsonEncode({
+          'value': [
+            {
+              'hitsContainers': [
+                {
+                  'hits': [
+                    for (final entry in _summaries.entries)
+                      {
+                        'hitId': entry.key,
+                        'summary': entry.value,
+                        'resource': {'id': entry.key},
+                      },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      );
+    case '/ocs/v2.php/apps/notifications/api/v1/notifications/sse'
+        when _liveEnabled:
+      // Live events: the connection stays open, the test writes to it.
+      response.headers.contentType = ContentType('text', 'event-stream');
+      response.bufferOutput = false;
+      response.write(': connected\n\n');
+      await response.flush();
+      _liveEvents.add(response);
+      return;
+    case '/ocs/v2.php/apps/notifications/api/v1/notifications':
+      response.headers.contentType = ContentType.json;
+      if (request.method == 'DELETE') {
+        _calls.add('DELETE notifications $body');
+        _notifications = [];
+      }
+      response.write(
+        jsonEncode({
+          'ocs': {'data': _notifications},
+        }),
+      );
+    case '/app/list':
+      response.headers.contentType = ContentType.json;
+      response.write(jsonEncode({'mime-types': _officeTypes}));
+    case '/app/new':
+      _calls.add('POST app/new ${request.uri.query}');
+      response.headers.contentType = ContentType.json;
+      response.write('{}');
+    case final path
+        when path.startsWith('/graph/v1beta1/drives/') &&
+            request.method != 'GET' &&
+            !path.contains('/permissions') &&
+            !path.contains('/invite'):
+      _calls.add('${request.method} $path $body');
+      response.headers.contentType = ContentType.json;
+      response.write('{}');
+    case final path
+        when path.startsWith('/graph/v1.0/me/drive/') &&
+            request.method != 'GET':
+      _calls.add('${request.method} $path');
+      response.statusCode = HttpStatus.noContent;
     case '/graph/v1.0beta1/me/drive/sharedWithMe':
-    case '/graph/v1.0beta1/me/drive/sharedByMe':
     case '/graph/v1beta1/me/drive/sharedWithMe':
+      response.headers.contentType = ContentType.json;
+      response.write(jsonEncode({'value': _sharedWithMe}));
+    case '/graph/v1.0beta1/me/drive/sharedByMe':
     case '/graph/v1beta1/me/drive/sharedByMe':
       response.headers.contentType = ContentType.json;
       response.write('{"value":[]}');
@@ -349,7 +506,7 @@ Future<void> _serve(HttpRequest request) async {
         response.add(File('assets/brand/app-icon.png').readAsBytesSync());
       } else if (path.endsWith('.pdf')) {
         response.headers.contentType = ContentType('application', 'pdf');
-        response.add(_pdf);
+        response.add(path.contains('Mixed') ? _mixedPdf : _pdf);
       } else if (path.endsWith('.txt')) {
         response.headers.contentType = ContentType('text', 'plain');
         response.write(
@@ -397,9 +554,17 @@ Future<void> _serve(HttpRequest request) async {
         ${body.contains('Documents') ? _entry('Documents', true, parent: _root) : _entry('Only on the server.txt', false, parent: _root)}
         </d:multistatus>''');
     case '/api/v0/settings/permissions-list':
+      response.headers.contentType = ContentType.json;
+      response.write(jsonEncode({'permissions': _permissionList}));
     case '/ocs/v1.php/cloud/capabilities':
       response.headers.contentType = ContentType.json;
-      response.write('{}');
+      response.write(
+        jsonEncode({
+          'ocs': {
+            'data': {'capabilities': _capabilityData},
+          },
+        }),
+      );
     default:
       response.statusCode = HttpStatus.notFound;
   }
@@ -1814,6 +1979,109 @@ void main() {
     });
   }
 
+  for (final dark in [false, true]) {
+    testWidgets('settings: choices (${dark ? 'dark' : 'light'})', (
+      tester,
+    ) async {
+      _delay = Duration.zero;
+      dispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      final name = dark ? 'dark' : 'light';
+      final (preferences, sessions, server) = await setup(
+        tester,
+        const Size(377, 769),
+      );
+      try {
+        await launch(tester, preferences, sessions, server);
+        await tester.tap(find.byTooltip('Menu'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Settings'));
+        await tester.pumpAndSettle();
+        await _capture('settings-1-top-$name');
+        await tester.tap(find.text('Theme'));
+        await tester.pumpAndSettle();
+        await _capture('settings-2-theme-dialog-$name');
+        await tester.tap(
+          find.descendant(of: find.byType(Dialog), matching: find.text('Dark')),
+        );
+        await tester.pumpAndSettle();
+        await tester.drag(find.byType(ListView).last, const Offset(0, -150));
+        await tester.pumpAndSettle();
+        await _capture('settings-3-after-theme-$name');
+        await tester.tap(find.text('Default home tab'));
+        await tester.pumpAndSettle();
+        await _capture('settings-4-home-tab-$name');
+        await tester.tap(find.text('Favorites'));
+        await tester.pumpAndSettle();
+        await _capture('settings-5-home-tab-chosen-$name');
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() => server.close(force: true));
+      }
+    });
+  }
+
+  testWidgets('settings: the app opens on the chosen home tab', (tester) async {
+    _delay = Duration.zero;
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    try {
+      await preferences.put('homeTab', 'favorites');
+      await launch(
+        tester,
+        preferences,
+        sessions,
+        server,
+        ready: find.byTooltip('Menu'),
+      );
+      await access(tester, server, () => _pumpReal(tester, 1500));
+      await _capture('settings-6-opens-on-favorites');
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
+
+  testWidgets(
+    'pdf reader: a landscape page does not shrink the portrait ones',
+    (tester) async {
+      _names = [..._defaultNames, ('Mixed pages.pdf', false)];
+      final (preferences, sessions, server) = await setup(
+        tester,
+        const Size(377, 769),
+      );
+      try {
+        await launch(tester, preferences, sessions, server);
+        final reader = find.byKey(const Key('readingDocument'));
+        await access(tester, server, () async {
+          await tester.tap(find.text('Mixed pages.pdf'));
+          await _waitFor(tester, reader);
+          await _pumpReal(tester, 1500);
+        });
+        await _capture('pdf-mixed-1-portrait');
+        final controller = tester
+            .widget<PdfViewer>(find.byType(PdfViewer))
+            .controller!;
+        unawaited(controller.goToPage(pageNumber: 2));
+        await _settle(tester, 1200);
+        await _capture('pdf-mixed-2-landscape');
+        // Pages are as wide as the screen: nothing sticks out sideways.
+        final layout = controller.layout;
+        for (final rect in layout.pageLayouts) {
+          expect(rect.width, closeTo(layout.pageLayouts.first.width, 0.01));
+        }
+        expect(controller.currentZoom, closeTo(controller.minScale, 0.01));
+      } finally {
+        _names = _defaultNames;
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() => server.close(force: true));
+      }
+    },
+  );
+
   for (final (document, name) in [
     ('Sunset.png', 'photo'),
     ('Office preview.docx', 'office'),
@@ -2278,6 +2546,511 @@ void main() {
 
   // Same screens as the reference video (Proton Drive, dark, French), on the
   // same 1080x2340 surface, to compare frame by frame.
+
+  void resetCollab() {
+    _tagged = {};
+    _locked = {};
+    _activities = [];
+    _summaries = {};
+    _notifications = [];
+    _officeTypes = [];
+    _sharedWithMe = [];
+    _capabilityData = {};
+    _permissionList = [];
+    _spaceList = [];
+    _calls.clear();
+    _shares = [];
+    _liveEnabled = false;
+    _liveEvents.clear();
+  }
+
+  testWidgets(
+    'collab: tags and locks on the list, search filters and matches',
+    (tester) async {
+      _delay = Duration.zero;
+      resetCollab();
+      _tagged = {
+        'Garden plan.pdf': ['garden', '2026'],
+        'Project notes.md': ['work'],
+        'Only on the server.txt': ['server', 'archive'],
+      };
+      _locked = {'Project notes.md': 'Alice Martin'};
+      _summaries = {
+        '${'Only on the server.txt'.hashCode.abs()}':
+            'The <mark>server</mark> room is booked until Friday.',
+      };
+      final (preferences, sessions, server) = await setup(
+        tester,
+        const Size(377, 769),
+      );
+      try {
+        await launch(tester, preferences, sessions, server);
+        await _settle(tester, 1500);
+        await _capture('collab-1-list-tags-lock');
+        await tester.tap(find.byTooltip('Search'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ChoiceChip, 'Type'));
+        await tester.pumpAndSettle();
+        await _capture('collab-2-search-type-dialog');
+        await tester.tap(find.text('Documents'));
+        await tester.pumpAndSettle();
+        await _settle(tester, 1200);
+        await _capture('collab-3-search-type-only');
+        await tester.enterText(find.byType(TextField), 'server');
+        await _settle(tester, 1200);
+        await _capture('collab-4-search-note-tag');
+        await tester.tap(find.widgetWithText(ChoiceChip, 'Tag'));
+        // The tags come from the server.
+        await _settle(tester, 800);
+        await tester.pumpAndSettle();
+        await _capture('collab-5-search-tag-dialog');
+        await tester.tap(find.text('garden'));
+        await tester.pumpAndSettle();
+        await _settle(tester, 1200);
+        await tester.tap(find.byTooltip('Sort'));
+        await tester.pumpAndSettle();
+        await _capture('collab-6-search-sort-dialog');
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() => server.close(force: true));
+      }
+    },
+  );
+
+  testWidgets('collab: tag editor, activity feed and lock details', (
+    tester,
+  ) async {
+    _delay = Duration.zero;
+    resetCollab();
+    _tagged = {
+      'Garden plan.pdf': ['garden', '2026'],
+      'Project notes.md': ['work'],
+    };
+    _locked = {'Project notes.md': 'Alice Martin'};
+    final now = DateTime.now().toUtc();
+    _activities = [
+      {
+        'id': 'a1',
+        'times': {
+          'recordedTime': now
+              .subtract(const Duration(hours: 2))
+              .toIso8601String(),
+        },
+        'template': {
+          'message': '{user} updated {resource}',
+          'variables': {
+            'user': {'id': 'u1', 'displayName': 'Alice Martin'},
+            'resource': {'id': 'r1', 'name': 'Garden plan.pdf'},
+          },
+        },
+      },
+      {
+        'id': 'a2',
+        'times': {
+          'recordedTime': now
+              .subtract(const Duration(days: 3))
+              .toIso8601String(),
+        },
+        'template': {
+          'message': '{user} shared {resource} with {sharee}',
+          'variables': {
+            'user': {'id': 'u2', 'displayName': 'Simon Verbois'},
+            'resource': {'id': 'r1', 'name': 'Garden plan.pdf'},
+            'sharee': {'id': 'u3', 'displayName': 'Bob Stone'},
+          },
+        },
+      },
+    ];
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    try {
+      await launch(tester, preferences, sessions, server);
+      await _settle(tester, 1500);
+      await tester.tap(find.byTooltip('Actions for Garden plan.pdf'));
+      await tester.pumpAndSettle();
+      await _pickMenuAction(tester, 'More actions');
+      await tester.pumpAndSettle();
+      await _capture('collab-7-more-actions-tags-activity');
+      await tester.tap(find.widgetWithText(ActionRow, 'Tags · 2'));
+      await _settle(tester, 800);
+      await tester.pumpAndSettle();
+      await _capture('collab-8-tag-editor');
+      await tester.enterText(find.byType(TextField), 'invoice');
+      await tester.pumpAndSettle();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _settle(tester, 800);
+      await tester.pumpAndSettle();
+      await _capture('collab-9-tag-editor-added');
+      await _systemBack(tester);
+      await _settle(tester, 800);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Actions for Garden plan.pdf'));
+      await tester.pumpAndSettle();
+      await _pickMenuAction(tester, 'More actions');
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ActionRow, 'Activity'));
+      await _settle(tester, 800);
+      await tester.pumpAndSettle();
+      await _capture('collab-10-activity');
+      // The tag typed in the editor reached the server.
+      expect(
+        _calls.where((c) => c.startsWith('PUT tags') && c.contains('invoice')),
+        isNotEmpty,
+      );
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
+
+  testWidgets('collab: notifications, with a badge in the menu', (
+    tester,
+  ) async {
+    _delay = Duration.zero;
+    resetCollab();
+    final now = DateTime.now().toUtc();
+    _notifications = [
+      {
+        'notification_id': 'n1',
+        'subject': 'Alice Martin shared Garden plan.pdf with you',
+        'message': '',
+        'object_type': 'share',
+        'datetime': now.subtract(const Duration(minutes: 12)).toIso8601String(),
+        'actions': [],
+      },
+      {
+        'notification_id': 'n2',
+        'subject': 'Bob Stone wants to share Holiday photos with you',
+        'message': 'Federated share from cloud.friends.example',
+        'object_type': 'ocm_share',
+        'datetime': now.subtract(const Duration(hours: 5)).toIso8601String(),
+        'actions': [
+          {
+            'label': 'Accept',
+            'link': '/ocs/v2.php/apps/notifications/api/v1/accept/n2',
+            'type': 'POST',
+            'primary': true,
+          },
+          {
+            'label': 'Decline',
+            'link': '/ocs/v2.php/apps/notifications/api/v1/decline/n2',
+            'type': 'DELETE',
+            'primary': false,
+          },
+        ],
+      },
+      {
+        'notification_id': 'n3',
+        'subject': 'Your access to the space Marketing changed',
+        'message': 'You are now a viewer.',
+        'object_type': 'space',
+        'datetime': now.subtract(const Duration(days: 2)).toIso8601String(),
+        'actions': [],
+      },
+    ];
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    try {
+      await launch(tester, preferences, sessions, server);
+      await _settle(tester, 1500);
+      await _capture('collab-11-menu-badge');
+      await tester.tap(find.byTooltip('Menu'));
+      await tester.pumpAndSettle();
+      await _capture('collab-12-drawer-notifications');
+      await tester.tap(find.text('Notifications'));
+      await _settle(tester, 800);
+      await tester.pumpAndSettle();
+      await _capture('collab-13-notifications');
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
+
+  testWidgets(
+    'collab: invite a guest by e-mail, link creator, received shares',
+    (tester) async {
+      _delay = Duration.zero;
+      resetCollab();
+      _capabilityData = {
+        'files_sharing': {
+          'api_enabled': true,
+          'guest_links': {'enabled': true},
+        },
+      };
+      _permissionList = ['Shares.GuestMailWrite.all'];
+      final created = DateTime.now().toUtc().subtract(const Duration(days: 4));
+      _shares = [
+        {
+          'id': 'l0',
+          'createdDateTime': created.toIso8601String(),
+          'invitation': {
+            'invitedBy': {
+              'user': {'id': 'me', 'displayName': 'Simon Verbois'},
+            },
+          },
+          'link': {'type': 'view', 'webUrl': 'https://example.org/s/abc0'},
+        },
+      ];
+      _sharedWithMe = [
+        {
+          'id': 'mount-1',
+          'name': 'Holiday photos',
+          'parentReference': {'driveId': 'jail'},
+          'remoteItem': {
+            'id': 'remote-1',
+            'name': 'Holiday photos',
+            'folder': {},
+            'webDavUrl': 'https://example.org/dav/spaces/remote-1',
+          },
+          '@client.synchronize': false,
+        },
+        {
+          'id': 'mount-2',
+          'name': 'Budget 2026.xlsx',
+          'parentReference': {'driveId': 'jail'},
+          'remoteItem': {
+            'id': 'remote-2',
+            'name': 'Budget 2026.xlsx',
+            'file': {'mimeType': 'application/vnd.ms-excel'},
+            'webDavUrl': 'https://example.org/dav/spaces/remote-2',
+          },
+          '@client.synchronize': true,
+        },
+      ];
+      final (preferences, sessions, server) = await setup(
+        tester,
+        const Size(377, 769),
+      );
+      try {
+        await launch(tester, preferences, sessions, server);
+        await _settle(tester, 1500);
+        await tester.tap(find.byTooltip('Actions for Documents'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Manage access'));
+        await _settle(tester, 800);
+        await tester.pumpAndSettle();
+        await _capture('collab-14-link-creator');
+        await tester.tap(find.widgetWithText(FilledButton, 'Invite'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), 'dana@example.org');
+        await _settle(tester, 800);
+        await tester.pumpAndSettle();
+        await _capture('collab-15-guest-row');
+        await tester.tap(find.text('Invite by e-mail'));
+        await tester.pumpAndSettle();
+        await _capture('collab-16-guest-role');
+        await tester.tap(find.text('Can view'));
+        await _settle(tester, 800);
+        await tester.pumpAndSettle();
+        await _capture('collab-17-guest-invited');
+        expect(
+          _shares.any(
+            (share) =>
+                (share['grantedToV2'] as Map?)?.values.any(
+                  (v) => (v as Map)['displayName'] == 'dana@example.org',
+                ) ??
+                false,
+          ),
+          isTrue,
+        );
+        await _systemBack(tester);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Shares'));
+        await _settle(tester, 1000);
+        await tester.pumpAndSettle();
+        await _capture('collab-18-received-shares');
+        await tester.tap(find.byTooltip('Share actions').first);
+        await tester.pumpAndSettle();
+        await _capture('collab-19-received-share-actions');
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() => server.close(force: true));
+      }
+    },
+  );
+
+  testWidgets('collab: quick create, space picture and favorite', (
+    tester,
+  ) async {
+    _delay = Duration.zero;
+    resetCollab();
+    _officeTypes = [
+      {'ext': 'docx', 'name': 'Document', 'allow_creation': true},
+      {'ext': 'xlsx', 'name': 'Spreadsheet', 'allow_creation': true},
+      {'ext': 'pptx', 'name': 'Presentation', 'allow_creation': true},
+    ];
+    _permissionList = ['Drives.ReadWriteEnabled.all'];
+    _spaceList = [
+      {
+        'id': 'proj1',
+        'driveType': 'project',
+        'name': 'Marketing',
+        'description': 'Campaigns and brand assets',
+        'root': {
+          'id': 'projroot',
+          'webDavUrl': 'https://example.org/dav/spaces/proj1',
+        },
+      },
+      {
+        'id': 'proj2',
+        'driveType': 'project',
+        'name': 'Design',
+        'description': 'Mockups and icons',
+        'root': {
+          'id': 'projroot2',
+          'webDavUrl': 'https://example.org/dav/spaces/proj2',
+        },
+      },
+    ];
+    final directory = Directory.systemTemp.createTempSync('arche-space-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final picture = File('${directory.path}/cover.png')
+      ..writeAsBytesSync(File('assets/brand/app-icon.png').readAsBytesSync());
+    final previous = pickEmbeddedImage;
+    pickEmbeddedImage = () async => XFile(picture.path);
+    addTearDown(() => pickEmbeddedImage = previous);
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    try {
+      await launch(tester, preferences, sessions, server);
+      await _settle(tester, 1500);
+      await tester.tap(find.byTooltip('Add'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Create a document'));
+      await _settle(tester, 800);
+      await tester.pumpAndSettle();
+      await _capture('collab-20-quick-create');
+      await tester.tap(find.text('Spreadsheet'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Budget');
+      await tester.pumpAndSettle();
+      await _capture('collab-21-quick-create-name');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _settle(tester, 1200);
+      await tester.pumpAndSettle();
+      expect(_calls.where((c) => c.startsWith('POST app/new')), isNotEmpty);
+      expect(
+        _calls.firstWhere((c) => c.startsWith('POST app/new')),
+        contains('Budget.xlsx'),
+      );
+      await tester.tap(find.text('Spaces'));
+      await _settle(tester, 800);
+      await tester.pumpAndSettle();
+      await _capture('collab-22a-spaces');
+      await tester.tap(find.byTooltip('Actions').first);
+      // The menu first asks the server what the user may do in the space.
+      await _settle(tester, 800);
+      await tester.pumpAndSettle();
+      await _capture('collab-22-space-menu');
+      await tester.tap(find.text('Add to favorites'));
+      await _settle(tester, 800);
+      await tester.pumpAndSettle();
+      await _capture('collab-23-space-favorite');
+      await tester.tap(find.byTooltip('Actions').first);
+      // The menu first asks the server what the user may do in the space.
+      await _settle(tester, 800);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Change picture'));
+      await _settle(tester, 1500);
+      await tester.pumpAndSettle();
+      expect(
+        _calls.where((c) => c.startsWith('PATCH /graph/v1.0/drives/proj1')),
+        isNotEmpty,
+      );
+      expect(
+        _calls.where(
+          (c) => c.startsWith('PUT /dav/spaces/proj1/.space/image-'),
+        ),
+        isNotEmpty,
+      );
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 10));
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
+
+  testWidgets('collab: live updates, a new share and a notification arrive', (
+    tester,
+  ) async {
+    _delay = Duration.zero;
+    resetCollab();
+    _liveEnabled = true;
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    Future<void> emit(String type, Map<String, dynamic> data) async {
+      await tester.runAsync(() async {
+        for (final connection in _liveEvents) {
+          connection.write('event: $type\ndata: ${jsonEncode(data)}\n\n');
+          await connection.flush();
+        }
+      });
+    }
+
+    try {
+      await launch(tester, preferences, sessions, server);
+      await _settle(tester, 1500);
+      expect(_liveEvents, isNotEmpty);
+      await tester.tap(find.text('Shares'));
+      await _settle(tester, 1000);
+      await tester.pumpAndSettle();
+      await _capture('collab-24-live-before');
+      // Somebody shares a folder: the server tells the app, no reload needed.
+      _sharedWithMe = [
+        {
+          'id': 'mount-9',
+          'name': 'Team budget',
+          'parentReference': {'driveId': 'jail'},
+          'remoteItem': {
+            'id': 'remote-9',
+            'name': 'Team budget',
+            'folder': {},
+            'webDavUrl': 'https://example.org/dav/spaces/remote-9',
+          },
+        },
+      ];
+      _notifications = [
+        {
+          'notification_id': 'n9',
+          'subject': 'Alice Martin shared Team budget with you',
+          'message': '',
+          'object_type': 'share',
+          'datetime': DateTime.now().toUtc().toIso8601String(),
+          'actions': [],
+        },
+      ];
+      await emit('share-created', {'itemid': 'remote-9'});
+      await emit('userlog-notification', {'notificationid': 'n9'});
+      await _settle(tester, 1500);
+      await tester.pump(const Duration(milliseconds: 300));
+      await _capture('collab-25-live-after');
+      // Somebody opens a file for editing: its lock shows up by itself.
+      await tester.tap(find.text('Files'));
+      await _settle(tester, 1000);
+      await tester.pumpAndSettle();
+      expect(find.byIcon(LucideIcons.lock), findsNothing);
+      _locked = {'Garden plan.pdf': 'Alice Martin'};
+      await emit('file-locked', {'itemid': 'x'});
+      // The app waits two seconds for a burst of events to end.
+      await _settle(tester, 3200);
+      await _capture('collab-26-live-lock');
+      expect(find.byIcon(LucideIcons.lock), findsOneWidget);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 10));
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
+
   testWidgets('video parity: reference screens', (tester) async {
     _delay = Duration.zero;
     dispatcher.platformBrightnessTestValue = Brightness.dark;

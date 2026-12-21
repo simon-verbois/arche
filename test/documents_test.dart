@@ -94,6 +94,7 @@ class _FakeCloud extends OpenCloud {
     ResponseType? type,
     CancelToken? cancel,
     ProgressCallback? progress,
+    Duration? receiveTimeout,
     bool redirectDownload = false,
   }) async {
     final options = RequestOptions(path: uri.toString(), method: method);

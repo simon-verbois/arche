@@ -1044,6 +1044,159 @@ class SelectionCheck extends StatelessWidget {
   }
 }
 
+/// The round radio mark of the reference app: a ring, filled with an accent
+/// dot when chosen.
+class ArcheRadio extends StatelessWidget {
+  const ArcheRadio(this.selected, {super.key});
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Container(
+      width: 24,
+      height: 24,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: selected ? p.accent : const Color(0xff8d8b99),
+          width: 2,
+        ),
+      ),
+      child: selected
+          ? DecoratedBox(
+              decoration: BoxDecoration(
+                color: p.accent,
+                shape: BoxShape.circle,
+              ),
+              child: const SizedBox.square(dimension: 12),
+            )
+          : null,
+    );
+  }
+}
+
+/// A short list of choices in a centred dialog, with radio marks and a Cancel
+/// button. Returns the chosen key, or null.
+Future<String?> choiceDialog(
+  BuildContext context,
+  String title,
+  Map<String, String> options,
+  String selected,
+) {
+  final p = Palette.of(context);
+  return showDialog<String>(
+    context: context,
+    builder: (context) => Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
+              child: Text(
+                title,
+                style: Theme.of(context).dialogTheme.titleTextStyle,
+              ),
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    for (final option in options.entries)
+                      InkWell(
+                        onTap: () => Navigator.pop(context, option.key),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 24,
+                            vertical: 14,
+                          ),
+                          child: Row(
+                            children: [
+                              ArcheRadio(option.key == selected),
+                              const SizedBox(width: 20),
+                              Expanded(
+                                child: Text(
+                                  option.value,
+                                  style: const TextStyle(fontSize: 16),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(
+                    tr(context, 'Annuler', 'Cancel'),
+                    style: TextStyle(
+                      color: p.accent,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+/// A full-screen choice with an icon per option and a radio mark on the right.
+/// Choosing closes the page and returns the key.
+class ChoicePage extends StatelessWidget {
+  const ChoicePage({
+    super.key,
+    required this.title,
+    required this.options,
+    required this.icons,
+    required this.selected,
+  });
+  final String title;
+  final Map<String, String> options;
+  final Map<String, IconData> icons;
+  final String selected;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(title, maxLines: 1)),
+    body: Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 680),
+        child: ListView(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          children: [
+            for (final option in options.entries)
+              ListTile(
+                minTileHeight: 58,
+                leading: Icon(icons[option.key], size: 22),
+                title: Text(option.value),
+                trailing: ArcheRadio(option.key == selected),
+                onTap: () => Navigator.pop(context, option.key),
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 class ArcheSwitch extends StatelessWidget {
   const ArcheSwitch({super.key, required this.value, required this.onChanged});
   final bool value;

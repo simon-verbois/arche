@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../cloud/collab.dart';
 import '../cloud/opencloud.dart';
 import '../cloud/session.dart';
 import 'illustrations.dart';
@@ -40,12 +41,17 @@ class SharesPanel extends StatefulWidget {
     required this.errorText,
     required this.filter,
     required this.showHidden,
+    this.guests = false,
+    this.refresh,
   });
   final OpenCloud cloud;
   final Future<void> Function(CloudFile) open;
   final String Function(Object) errorText;
   final int filter;
-  final bool showHidden;
+  final bool showHidden, guests;
+
+  /// Notifies when the server says a share changed, so the list reloads.
+  final Listenable? refresh;
 
   @override
   State<SharesPanel> createState() => _SharesPanelState();
@@ -53,6 +59,50 @@ class SharesPanel extends StatefulWidget {
 
 class _SharesPanelState extends State<SharesPanel> {
   late Future<List<(Json, CloudFile, bool)>> shares = _load();
+  // Shares marked as a favorite on this phone, until the next reload.
+  final _followed = <String, bool>{};
+
+  @override
+  void initState() {
+    super.initState();
+    widget.refresh?.addListener(_reload);
+  }
+
+  @override
+  void didUpdateWidget(SharesPanel old) {
+    super.didUpdateWidget(old);
+    if (old.refresh != widget.refresh) {
+      old.refresh?.removeListener(_reload);
+      widget.refresh?.addListener(_reload);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.refresh?.removeListener(_reload);
+    super.dispose();
+  }
+
+  void _reload() {
+    if (!mounted) return;
+    final next = _load();
+    setState(() {
+      shares = next;
+    });
+  }
+
+  bool _isHidden(Json item) =>
+      item['@UI.Hidden'] == true || item['@UI.hidden'] == true;
+
+  bool _isFollowed(Json item) =>
+      _followed[item['id']] ?? item['@libre.graph.me.following'] == true;
+
+  String _drive(Json item) =>
+      asJson(item['parentReference'])['driveId']?.toString() ?? '';
+
+  /// The id to use for the share's own entry: the mount point for a received
+  /// share, the item itself otherwise.
+  String _entryId(Json item) => (item['id'] ?? '').toString();
 
   Future<List<(Json, CloudFile, bool)>> _load() async {
     Future<List<(Json, CloudFile, bool)>> request(
@@ -123,6 +173,33 @@ class _SharesPanelState extends State<SharesPanel> {
           LucideIcons.users,
           tr(context, 'Gérer les accès', 'Manage access'),
         ),
+      if (received && item['@client.synchronize'] == false)
+        SheetAction(
+          'accept',
+          LucideIcons.check,
+          tr(context, 'Accepter le partage', 'Accept share'),
+        ),
+      if (received && item['@client.synchronize'] != false)
+        SheetAction(
+          'decline',
+          LucideIcons.x,
+          tr(context, 'Refuser le partage', 'Decline share'),
+        ),
+      if (received)
+        SheetAction(
+          'hide',
+          _isHidden(item) ? LucideIcons.eye : LucideIcons.eyeOff,
+          _isHidden(item)
+              ? tr(context, 'Afficher le partage', 'Show share')
+              : tr(context, 'Masquer le partage', 'Hide share'),
+        ),
+      SheetAction(
+        'favorite',
+        _isFollowed(item) ? LucideIcons.starOff : LucideIcons.star,
+        _isFollowed(item)
+            ? tr(context, 'Retirer des favoris', 'Remove from favorites')
+            : tr(context, 'Ajouter aux favoris', 'Add to favorites'),
+      ),
       for (final permission in _permissions(
         item,
       ).where((p) => shareUrl(p) != null))
@@ -144,11 +221,34 @@ class _SharesPanelState extends State<SharesPanel> {
               title: file.name,
               folder: file.folder,
               canShare: true,
+              guests: widget.guests,
               errorText: widget.errorText,
             ),
           ),
         );
-        if (mounted) setState(() => shares = _load());
+        _reload();
+      } else if (action == 'hide') {
+        await widget.cloud.hideShare(
+          _drive(item),
+          _entryId(item),
+          !_isHidden(item),
+        );
+        _reload();
+      } else if (action == 'decline') {
+        await widget.cloud.unmountShare(_drive(item), _entryId(item));
+        _reload();
+      } else if (action == 'accept') {
+        final remote = asJson(item['remoteItem'])['id'] ?? item['id'];
+        await widget.cloud.mountShare(
+          _drive(item),
+          file.name,
+          remote.toString(),
+        );
+        _reload();
+      } else if (action == 'favorite') {
+        final value = !_isFollowed(item);
+        await widget.cloud.follow(file.id, value);
+        if (mounted) setState(() => _followed[_entryId(item)] = value);
       } else if (action == 'open') {
         final stat = await widget.cloud.propfind(file.uri, depth: '0');
         await widget.open(stat.firstOrNull ?? file);
@@ -222,7 +322,7 @@ class _SharesPanelState extends State<SharesPanel> {
             child: EmptyNotice(
               widget.errorText(snapshot.error!),
               action: TextButton(
-                onPressed: () => setState(() => shares = _load()),
+                onPressed: _reload,
                 child: Text(t('Réessayer', 'Retry')),
               ),
             ),
@@ -235,7 +335,9 @@ class _SharesPanelState extends State<SharesPanel> {
         }
         final items = snapshot.data!.where((share) {
           final (item, file, received) = share;
-          if (!widget.showHidden && file.hidden) return false;
+          if (!widget.showHidden && (file.hidden || _isHidden(item))) {
+            return false;
+          }
           if (widget.filter == 1 && !received ||
               widget.filter == 2 && received ||
               widget.filter == 3 &&
@@ -314,10 +416,12 @@ class PermissionsPage extends StatefulWidget {
     required this.canShare,
     required this.errorText,
     this.isSpace = false,
+    this.guests = false,
   });
   final OpenCloud cloud;
   final String path, title;
-  final bool folder, canShare, isSpace;
+  // Whether people without an account can be invited by e-mail.
+  final bool folder, canShare, isSpace, guests;
   final String Function(Object) errorText;
   @override
   State<PermissionsPage> createState() => _PermissionsPageState();
@@ -391,8 +495,11 @@ class _PermissionsPageState extends State<PermissionsPage> {
     final identity = await Navigator.push<(Json, String)>(
       context,
       MaterialPageRoute(
-        builder: (context) =>
-            _RecipientPage(cloud: widget.cloud, errorText: widget.errorText),
+        builder: (context) => _RecipientPage(
+          cloud: widget.cloud,
+          errorText: widget.errorText,
+          guests: widget.guests && !widget.isSpace,
+        ),
       ),
     );
     if (!mounted || identity == null) return;
@@ -405,10 +512,13 @@ class _PermissionsPageState extends State<PermissionsPage> {
         beta: true,
         data: {
           'recipients': [
-            {
-              'objectId': identity.$1['id'],
-              '@libre.graph.recipient.type': identity.$2,
-            },
+            if (identity.$2 == 'guest')
+              {'email': identity.$1['mail']}
+            else
+              {
+                'objectId': identity.$1['id'],
+                '@libre.graph.recipient.type': identity.$2,
+              },
           ],
           'roles': [role['id']],
         },
@@ -814,6 +924,29 @@ String linkTypeLabel(BuildContext context, String type) => switch (type) {
   _ => type,
 };
 
+/// Who created the share and when, when the server says so.
+String? _creator(BuildContext context, Json permission) {
+  final user = asJson(
+    asJson(asJson(permission['invitation'])['invitedBy'])['user'],
+  );
+  final name = (user['displayName'] ?? '').toString();
+  final created = DateTime.tryParse(
+    permission['createdDateTime'] as String? ?? '',
+  );
+  if (name.isEmpty && created == null) return null;
+  final day = created == null ? null : dateLabel(context, created.toLocal());
+  final text = switch ((name.isEmpty, day == null)) {
+    (false, false) => tr(
+      context,
+      'Créé par {name} le {date}',
+      'Created by {name} on {date}',
+    ),
+    (false, true) => tr(context, 'Créé par {name}', 'Created by {name}'),
+    _ => tr(context, 'Créé le {date}', 'Created on {date}'),
+  };
+  return text.replaceFirst('{name}', name).replaceFirst('{date}', day ?? '');
+}
+
 String? _permissionDetail(
   BuildContext context,
   Json permission,
@@ -835,17 +968,23 @@ String? _permissionDetail(
         case final DateTime expiration)
       tr(
         context,
-        'Expire le ${dateLabel(context, expiration)}',
-        'Expires ${dateLabel(context, expiration)}',
-      ),
+        'Expire le {date}',
+        'Expires {date}',
+      ).replaceAll('{date}', dateLabel(context, expiration)),
+    ?_creator(context, permission),
   ].join(' · ');
   return label.isEmpty ? null : label;
 }
 
 class _RecipientPage extends StatefulWidget {
-  const _RecipientPage({required this.cloud, required this.errorText});
+  const _RecipientPage({
+    required this.cloud,
+    required this.errorText,
+    this.guests = false,
+  });
   final OpenCloud cloud;
   final String Function(Object) errorText;
+  final bool guests;
   @override
   State<_RecipientPage> createState() => _RecipientPageState();
 }
@@ -855,6 +994,11 @@ class _RecipientPageState extends State<_RecipientPage> {
   Future<List<Json>>? results;
   String term = '', type = 'user';
 
+  static final _email = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$');
+
+  /// The typed text is an address that can receive a guest invitation.
+  bool get _guest => widget.guests && type == 'user' && _email.hasMatch(term);
+
   void search(String value) {
     term = value.trim();
     timer?.cancel();
@@ -862,6 +1006,8 @@ class _RecipientPageState extends State<_RecipientPage> {
       setState(() => results = null);
       return;
     }
+    // Rebuild so the guest row follows what is typed.
+    setState(() {});
     timer = Timer(const Duration(milliseconds: 260), () {
       final request = widget.cloud
           .graph(
@@ -918,6 +1064,10 @@ class _RecipientPageState extends State<_RecipientPage> {
                     prefixIcon: const Icon(LucideIcons.search),
                   ),
                 ),
+                if (_guest) ...[
+                  const SizedBox(height: 10),
+                  Panel(radius: 14, child: _guestRow(term)),
+                ],
                 Expanded(
                   child: FutureBuilder(
                     future: results,
@@ -960,6 +1110,42 @@ class _RecipientPageState extends State<_RecipientPage> {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _guestRow(String address) {
+    String t(String fr, String en) => tr(context, fr, en);
+    final p = Palette.of(context);
+    return InkWell(
+      onTap: () =>
+          Navigator.pop(context, (<String, dynamic>{'mail': address}, 'guest')),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            const _RoundIcon(LucideIcons.mail),
+            const SizedBox(width: 13),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    t('Inviter par e-mail', 'Invite by e-mail'),
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '$address · ${t('invité sans compte', 'guest without an account')}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: p.muted, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );

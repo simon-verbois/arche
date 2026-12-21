@@ -2,6 +2,35 @@
 
 ## [Unreleased]
 
+## [2026.52.3] - 2026-12-21
+
+### Added
+
+- A "Default home tab" setting: the app opens on Files, Spaces, Shares or Favorites.
+- Tags: add, remove and see them on files and folders (More actions > Tags), and filter a search by tag. The tag that matched is marked in the results.
+- Search filters and sorting: by type, modification date and tag, ordered by relevance, name, date or size. Results show the text around the match when the server provides it.
+- Guest invitations: when the server allows it, typing an e-mail address in Invite offers to share with a person who has no account.
+- Received shares can be accepted, declined, hidden or shown again, and marked as a favorite. Spaces can be marked as a favorite too.
+- Live updates: new and removed shares, changes to spaces, files locked or unlocked elsewhere and renamed or moved items appear without reloading. The connection only runs while the app is open.
+- Notifications: a page in the side menu lists new shares, federated share requests (with Accept and Decline) and access changes, with a badge on the menu button.
+- Quick create: Add > Create a document also offers the office documents, spreadsheets and presentations of the server.
+- A lock icon on files that are being edited elsewhere, and the name of who locked them in the file details.
+- File and folder activity: who shared, changed or restored them (More actions > Activity).
+- A space's picture can be changed from its menu.
+- The creator and date of a sharing link are shown in Manage access.
+
+### Changed
+
+- Settings follow the reference app: Accounts and Security come first, Theme and Language choices open in a centred dialog with radio buttons, and the home tab choice opens a full page with icons. Switches have a short description.
+
+### Fixed
+
+- Every screen is now translated in German, Spanish, Italian, Dutch and Portuguese (about 50 texts were still in English), and the usage and expiry texts can be translated.
+- Portuguese uses European spelling and vocabulary throughout (ficheiro, partilha, ligação, ecrã…).
+- Reloading the list of shares after changing access no longer raises an error in debug builds.
+- A search result in the root of a space no longer leaves an empty line under its name.
+- In the PDF reader, a landscape page no longer makes the whole document wider than the portrait pages: every page is as wide as the screen.
+
 ## [2026.52.2] - 2026-12-21
 
 ### Changed

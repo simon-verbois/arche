@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -49,5 +52,38 @@ void main() {
     );
     expect(find.textContaining('Dateien'), findsOneWidget);
     expect(find.textContaining('2 Elemente'), findsOneWidget);
+  });
+
+  test('every English string used in the code has every translation', () {
+    final call = RegExp(
+      r"(?<![\w.])(?:tr\(\s*context\s*,|_?t\(|count\()\s*"
+      r"(?:'(?:[^'\\]|\\.)*'\s*)+,\s*"
+      r"((?:'(?:[^'\\]|\\.)*'\s*)+)",
+      dotAll: true,
+    );
+    final literal = RegExp(r"'((?:[^'\\]|\\.)*)'");
+    final used = <String>{};
+    for (final file in Directory('lib').listSync(recursive: true)) {
+      if (file is! File || !file.path.endsWith('.dart')) continue;
+      for (final match in call.allMatches(file.readAsStringSync())) {
+        final english = literal
+            .allMatches(match.group(1)!)
+            .map((part) => part.group(1)!)
+            .join()
+            .replaceAllMapped(
+              RegExp(r'\\(.)'),
+              (m) => m.group(1) == 'n' ? '\n' : m.group(1)!,
+            );
+        used.add(english);
+      }
+    }
+    expect(used.length, greaterThan(300));
+    for (final code in ['de', 'es', 'it', 'nl', 'pt']) {
+      final translations = jsonDecode(
+        File('assets/translations/$code.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final missing = used.where((text) => !translations.containsKey(text));
+      expect(missing, isEmpty, reason: 'missing in $code.json');
+    }
   });
 }

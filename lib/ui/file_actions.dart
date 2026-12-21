@@ -138,6 +138,79 @@ extension _FileActions on _HomeState {
             _importFeedback(store, folder, folderName);
           }
         case 'document':
+          // The office app of the server can create more kinds than plain
+          // text; it is only offered when the server lists them.
+          final parentId = _listing?.folder.id ?? '';
+          var office = const <(String, String)>[];
+          if (parentId.isNotEmpty) {
+            office = await store.cloud.creatableDocuments();
+            if (!mounted || !identical(store, _store) || _folder != folder) {
+              return;
+            }
+          }
+          if (office.isNotEmpty) {
+            final kind = await actionSheet(
+              context,
+              t('Créer un document', 'Create a document'),
+              [
+                SheetAction(
+                  'text',
+                  LucideIcons.fileText,
+                  t('Texte ou Markdown', 'Text or Markdown'),
+                  detail: '.txt · .md',
+                ),
+                for (final (ext, label) in office)
+                  SheetAction(
+                    'app:$ext',
+                    switch (ext) {
+                      'xlsx' || 'ods' => LucideIcons.fileSpreadsheet,
+                      'pptx' || 'odp' => LucideIcons.presentation,
+                      _ => LucideIcons.fileType,
+                    },
+                    label,
+                    detail: '.$ext',
+                  ),
+              ],
+            );
+            if (kind == null ||
+                !mounted ||
+                !identical(store, _store) ||
+                _folder != folder) {
+              return;
+            }
+            if (kind.startsWith('app:')) {
+              final ext = kind.substring(4);
+              final name = await _fileName(
+                office.firstWhere((type) => type.$1 == ext).$2,
+              );
+              if (name == null ||
+                  !mounted ||
+                  !identical(store, _store) ||
+                  _folder != folder) {
+                return;
+              }
+              final lower = name.toLowerCase();
+              await store.cloud.createWithApp(
+                parentId,
+                lower.endsWith('.$ext') ? name : '$name.$ext',
+              );
+              if (!mounted || !identical(store, _store) || _folder != folder) {
+                return;
+              }
+              final created = lower.endsWith('.$ext') ? name : '$name.$ext';
+              await _loadFolder(refresh: true);
+              if (mounted && identical(store, _store) && _folder == folder) {
+                _folderFeedback(
+                  _withName(
+                    '« {name} » a été créé.',
+                    '“{name}” was created.',
+                    created,
+                  ),
+                );
+              }
+              return;
+            }
+          }
           final name = await _fileName(
             t('Créer un document', 'Create a document'),
             validateExtension: (name) {
@@ -590,6 +663,20 @@ extension _FileActions on _HomeState {
                 LucideIcons.history,
                 t('Historique des versions', 'Version history'),
               ),
+            if (file.id.isNotEmpty)
+              SheetAction(
+                'tags',
+                LucideIcons.tag,
+                file.tags.isEmpty
+                    ? t('Étiquettes', 'Tags')
+                    : '${t('Étiquettes', 'Tags')} · ${file.tags.length}',
+              ),
+            if (file.id.isNotEmpty)
+              SheetAction(
+                'activity',
+                LucideIcons.activity,
+                t('Activité', 'Activity'),
+              ),
           ])
         : action;
     if (choice != null) {
@@ -706,6 +793,26 @@ extension _FileActions on _HomeState {
               ),
             ),
           );
+        case 'tags':
+          final tags = await editTags(
+            context,
+            store.cloud,
+            file,
+            errorText: _message,
+            canEdit: file.allows('W') || file.allows('K'),
+          );
+          if (!listEquals(tags, file.tags)) await _refreshAfter(store);
+        case 'activity':
+          await Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => ActivityPage(
+                cloud: store.cloud,
+                file: file,
+                errorText: _message,
+              ),
+            ),
+          );
         case 'permissions' || 'link':
           final route = store.cloud.itemPath(file);
           if (action == 'link') {
@@ -726,6 +833,7 @@ extension _FileActions on _HomeState {
                   title: file.name,
                   folder: file.folder,
                   canShare: file.allows('R'),
+                  guests: _guestInvites,
                   errorText: _message,
                 ),
               ),
@@ -968,6 +1076,23 @@ extension _FileActions on _HomeState {
                   : dateTimeLabel(context, file.modified!),
               true,
             ),
+            if (file.tags.isNotEmpty)
+              row(
+                t('Étiquettes', 'Tags'),
+                file.tags.map((tag) => '#$tag').join(' '),
+                true,
+              ),
+            if (file.locked)
+              row(
+                t('Verrouillé', 'Locked'),
+                file.lock!.isEmpty
+                    ? t('Oui', 'Yes')
+                    : t(
+                        'par {name}',
+                        'by {name}',
+                      ).replaceFirst('{name}', file.lock!),
+                true,
+              ),
             row(t('Emplacement', 'Location'), location, false),
           ],
         ),
@@ -1264,7 +1389,14 @@ extension _FileActions on _HomeState {
       store: store,
       showHidden: _prefs.enabled('hidden'),
       errorText: _message,
-      tile: (file, open) => _entry(file, grid: false, search: true, open: open),
+      tile: (file, open, {note, matchedTag}) => _entry(
+        file,
+        grid: false,
+        search: true,
+        open: open,
+        note: note,
+        matchedTag: matchedTag,
+      ),
     );
     if (!mounted || result == null || !identical(cloud, _cloud)) return;
     if (result.$1.folder) {
@@ -1369,7 +1501,7 @@ Future<(CloudFile, List<CloudFile>)?> _searchFiles(
   required AccountStorage store,
   required bool showHidden,
   required String Function(Object) errorText,
-  required Widget Function(CloudFile, VoidCallback) tile,
+  required _SearchTile tile,
   bool Function(CloudFile)? accept,
 }) {
   return Navigator.of(context).push(
@@ -1385,6 +1517,15 @@ Future<(CloudFile, List<CloudFile>)?> _searchFiles(
   );
 }
 
+/// A search result row: the file, what a tap does, the text around the match
+/// and the tag that matched.
+typedef _SearchTile = Widget Function(
+  CloudFile file,
+  VoidCallback open, {
+  String? note,
+  String? matchedTag,
+});
+
 class _SearchOverlay extends StatefulWidget {
   const _SearchOverlay({
     required this.store,
@@ -1396,7 +1537,7 @@ class _SearchOverlay extends StatefulWidget {
   final AccountStorage store;
   final bool showHidden;
   final String Function(Object) errorText;
-  final Widget Function(CloudFile, VoidCallback) tile;
+  final _SearchTile tile;
   final bool Function(CloudFile)? accept;
   @override
   State<_SearchOverlay> createState() => _SearchOverlayState();
@@ -1414,6 +1555,48 @@ class _SearchOverlayState extends State<_SearchOverlay> {
   bool _pending = false;
   // The results come from the index on this phone, not from the server.
   bool _local = false;
+  // Filters, how the results are ordered and what each one matched.
+  String? _type, _tag;
+  int _days = 0;
+  String _order = 'relevance';
+  final _notes = <String, String>{};
+
+  DateTime? get _since {
+    if (_days <= 0) return null;
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day - (_days - 1));
+  }
+
+  String get _kql =>
+      buildSearchQuery(_query.text, type: _type, since: _since, tag: _tag);
+
+  List<CloudFile> get _ordered {
+    if (_order == 'relevance') return _results;
+    final list = [..._results];
+    int byName(CloudFile a, CloudFile b) =>
+        AccountStorage.fold(a.name).compareTo(AccountStorage.fold(b.name));
+    list.sort(switch (_order) {
+      'name' => byName,
+      'date' => (a, b) => (b.modified ?? DateTime(0)).compareTo(
+        a.modified ?? DateTime(0),
+      ),
+      _ => (a, b) => (b.size ?? 0).compareTo(a.size ?? 0),
+    });
+    return list;
+  }
+
+  String? _matchedTag(CloudFile file) {
+    final words = _query.text
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((word) => word.isNotEmpty)
+        .toSet();
+    for (final tag in file.tags) {
+      final lower = tag.toLowerCase();
+      if (lower == _tag?.toLowerCase() || words.contains(lower)) return tag;
+    }
+    return null;
+  }
 
   @override
   void dispose() {
@@ -1435,7 +1618,8 @@ class _SearchOverlayState extends State<_SearchOverlay> {
       _hiddenResults = 0;
       _local = false;
       _results = [];
-      _pending = value.trim().isNotEmpty;
+      _notes.clear();
+      _pending = _kql.isNotEmpty;
     });
     if (!_pending) return;
     _timer = Timer(const Duration(milliseconds: 260), _load);
@@ -1449,7 +1633,7 @@ class _SearchOverlayState extends State<_SearchOverlay> {
   }
 
   Future<void> _load() async {
-    final query = _query.text.trim();
+    final query = _kql;
     if (query.isEmpty) return;
     final token = CancelToken();
     _cancel = token;
@@ -1481,6 +1665,20 @@ class _SearchOverlayState extends State<_SearchOverlay> {
             cancel: token,
           );
       if (!mounted || token.isCancelled) return;
+      if (indexed == null && _query.text.trim().isNotEmpty) {
+        // The text around each match arrives a moment after the results.
+        final from = _offset;
+        unawaited(
+          widget.store.cloud
+              .searchSummaries(query, from: from, cancel: token)
+              .then((notes) {
+                if (mounted && !token.isCancelled && notes.isNotEmpty) {
+                  setState(() => _notes.addAll(notes));
+                }
+              })
+              .catchError((Object _) {}),
+        );
+      }
       final visible = [
         for (final file in visibleCloudFiles(result.files, widget.showHidden))
           if (widget.accept?.call(file) ?? true) file,
@@ -1506,10 +1704,148 @@ class _SearchOverlayState extends State<_SearchOverlay> {
     }
   }
 
+  Future<void> _pick(String kind) async {
+    String t(String fr, String en) => tr(context, fr, en);
+    final String? choice;
+    switch (kind) {
+      case 'type':
+        choice = await choiceDialog(context, t('Type', 'Type'), {
+          '': t('Tous les types', 'All types'),
+          'document': t('Documents', 'Documents'),
+          'spreadsheet': t('Tableurs', 'Spreadsheets'),
+          'presentation': t('Présentations', 'Presentations'),
+          'pdf': 'PDF',
+          'image': t('Images', 'Images'),
+          'video': t('Vidéos', 'Videos'),
+          'audio': 'Audio',
+          'archive': t('Archives', 'Archives'),
+          'folder': t('Dossiers', 'Folders'),
+        }, _type ?? '');
+        if (choice != null) _type = choice.isEmpty ? null : choice;
+      case 'date':
+        choice = await choiceDialog(context, t('Modifié', 'Modified'), {
+          '0': t('À tout moment', 'Any time'),
+          '1': t('Aujourd’hui', 'Today'),
+          '7': t('7 derniers jours', 'Last 7 days'),
+          '30': t('30 derniers jours', 'Last 30 days'),
+          '365': t('12 derniers mois', 'Last 12 months'),
+        }, '$_days');
+        if (choice != null) _days = int.parse(choice);
+      case 'tag':
+        List<String> tags;
+        try {
+          tags = await widget.store.cloud.allTags();
+        } catch (error) {
+          if (mounted) showToast(widget.errorText(error));
+          return;
+        }
+        if (!mounted) return;
+        if (tags.isEmpty) {
+          showToast(t('Aucune étiquette pour le moment.', 'No tags yet.'));
+          return;
+        }
+        choice = await choiceDialog(context, t('Étiquette', 'Tag'), {
+          '': t('Toutes les étiquettes', 'All tags'),
+          for (final tag in tags) tag: tag,
+        }, _tag ?? '');
+        if (choice != null) _tag = choice.isEmpty ? null : choice;
+      default:
+        choice = await choiceDialog(context, t('Trier par', 'Sort by'), {
+          'relevance': t('Pertinence', 'Relevance'),
+          'name': t('Nom', 'Name'),
+          'date': t('Dernière modification', 'Last modified'),
+          'size': t('Taille', 'Size'),
+        }, _order);
+        if (choice != null) {
+          setState(() => _order = choice!);
+        }
+        return;
+    }
+    if (choice == null || !mounted) return;
+    _schedule(_query.text);
+  }
+
+  Widget _filterBar(BuildContext context) {
+    String t(String fr, String en) => tr(context, fr, en);
+    final p = Palette.of(context);
+    Widget chip(String kind, String label, bool active) => Padding(
+      padding: const EdgeInsetsDirectional.only(end: 8),
+      child: ChoiceChip(
+        label: Text(label),
+        selected: active,
+        showCheckmark: false,
+        avatar: Icon(
+          LucideIcons.chevronDown,
+          size: 16,
+          color: active ? p.accent : p.muted,
+        ),
+        onSelected: (_) => unawaited(_pick(kind)),
+      ),
+    );
+    return SizedBox(
+      height: 48,
+      child: Row(
+        children: [
+          Expanded(child: _chips(chip, t)),
+          IconButton(
+            tooltip: t('Trier', 'Sort'),
+            icon: Icon(
+              LucideIcons.arrowUpDown,
+              size: 20,
+              color: _order == 'relevance' ? p.muted : p.accent,
+            ),
+            onPressed: () => unawaited(_pick('sort')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _chips(
+    Widget Function(String, String, bool) chip,
+    String Function(String, String) t,
+  ) {
+    return ListView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      children: [
+        chip(
+          'type',
+          _type == null
+              ? t('Type', 'Type')
+              : switch (_type!) {
+                  'document' => t('Documents', 'Documents'),
+                  'spreadsheet' => t('Tableurs', 'Spreadsheets'),
+                  'presentation' => t('Présentations', 'Presentations'),
+                  'pdf' => 'PDF',
+                  'image' => t('Images', 'Images'),
+                  'video' => t('Vidéos', 'Videos'),
+                  'audio' => 'Audio',
+                  'archive' => t('Archives', 'Archives'),
+                  _ => t('Dossiers', 'Folders'),
+                },
+          _type != null,
+        ),
+        chip('date', switch (_days) {
+          0 => t('Date', 'Date'),
+          1 => t('Aujourd’hui', 'Today'),
+          7 => t('7 jours', '7 days'),
+          30 => t('30 jours', '30 days'),
+          _ => t('12 mois', '12 months'),
+        }, _days > 0),
+        chip(
+          'tag',
+          _tag == null ? t('Étiquette', 'Tag') : '#$_tag',
+          _tag != null,
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    final hasQuery = _query.text.trim().isNotEmpty;
+    final hasQuery = _kql.isNotEmpty;
     return Scaffold(
       backgroundColor: p.bg,
       appBar: AppBar(
@@ -1547,9 +1883,16 @@ class _SearchOverlayState extends State<_SearchOverlay> {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 680),
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: _resultsView(context, hasQuery),
+            child: Column(
+              children: [
+                _filterBar(context),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: _resultsView(context, hasQuery),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -1606,10 +1949,11 @@ class _SearchOverlayState extends State<_SearchOverlay> {
         ),
       );
     }
+    final ordered = _ordered;
     return ListView.builder(
       shrinkWrap: true,
       padding: const EdgeInsets.fromLTRB(0, 8, 0, 12),
-      itemCount: _results.length + 2,
+      itemCount: ordered.length + 2,
       itemBuilder: (context, index) {
         if (index == 0) {
           return Padding(
@@ -1629,7 +1973,7 @@ class _SearchOverlayState extends State<_SearchOverlay> {
             ),
           );
         }
-        if (index == _results.length + 1) {
+        if (index == ordered.length + 1) {
           return _offset < _serverTotal
               ? TextButton(
                   onPressed: _pending ? null : _load,
@@ -1638,7 +1982,7 @@ class _SearchOverlayState extends State<_SearchOverlay> {
               : const SizedBox.shrink();
         }
         final fileIndex = index - 1;
-        final file = _results[fileIndex];
+        final file = ordered[fileIndex];
         final side = BorderSide(color: p.line);
         return Container(
           decoration: BoxDecoration(
@@ -1650,7 +1994,9 @@ class _SearchOverlayState extends State<_SearchOverlay> {
           ),
           child: widget.tile(
             file,
-            () => Navigator.pop(context, (file, _results)),
+            () => Navigator.pop(context, (file, ordered)),
+            note: _notes[file.id],
+            matchedTag: _matchedTag(file),
           ),
         );
       },
@@ -1695,7 +2041,11 @@ String? _locationLabel(Uri file, List<Space> spaces) {
       .toList();
   if (path.isEmpty) return null;
   final folders = path.take(path.length - 1);
-  return [if (space.type == 'project') space.name, ...folders].join(' / ');
+  final label = [
+    if (space.type == 'project') space.name,
+    ...folders,
+  ].join(' / ');
+  return label.isEmpty ? null : label;
 }
 
 List<(Uri, String)> _folderTrail(Space space, Uri folder) {
@@ -1840,7 +2190,8 @@ class _DestinationPageState extends State<DestinationPage> {
       store: widget.store,
       showHidden: widget.showHidden,
       errorText: widget.errorText,
-      tile: (file, open) => _row(file, open, search: true),
+      tile: (file, open, {note, matchedTag}) =>
+          _row(file, open, search: true, note: note, matchedTag: matchedTag),
       accept: (file) => _canEnter(file) && _spaceFor(file.uri, _spaces) != null,
     );
     if (!mounted || result == null) return;
@@ -1887,27 +2238,32 @@ class _DestinationPageState extends State<DestinationPage> {
     }
   }
 
-  Widget _row(CloudFile file, VoidCallback? open, {bool search = false}) =>
-      _FileEntry(
-        key: ValueKey(file.uri),
-        file: file,
-        location: search ? _locationLabel(file.uri, _spaces) : null,
-        store: widget.store,
-        image: widget.thumbnail?.call(file),
-        onTap: open,
-        trailing: open == null
-            ? null
-            : SizedBox.square(
-                dimension: 44,
-                child: Icon(
-                  Directionality.of(context) == TextDirection.ltr
-                      ? LucideIcons.chevronRight
-                      : LucideIcons.chevronLeft,
-                  size: 19,
-                  color: Palette.of(context).muted,
-                ),
-              ),
-      );
+  Widget _row(
+    CloudFile file,
+    VoidCallback? open, {
+    bool search = false,
+    String? note,
+    String? matchedTag,
+  }) => _FileEntry(
+    key: ValueKey(file.uri),
+    file: file,
+    location: search ? _locationLabel(file.uri, _spaces) : null,
+    store: widget.store,
+    image: widget.thumbnail?.call(file),
+    onTap: open,
+    trailing: open == null
+        ? null
+        : SizedBox.square(
+            dimension: 44,
+            child: Icon(
+              Directionality.of(context) == TextDirection.ltr
+                  ? LucideIcons.chevronRight
+                  : LucideIcons.chevronLeft,
+              size: 19,
+              color: Palette.of(context).muted,
+            ),
+          ),
+  );
 
   String _title(Space? space) {
     final pattern = widget.title;

@@ -34,6 +34,7 @@ class _DownloadCloud extends OpenCloud {
     ResponseType? type,
     CancelToken? cancel,
     ProgressCallback? progress,
+    Duration? receiveTimeout,
     bool redirectDownload = false,
   }) async {
     final body = ResponseBody.fromString(

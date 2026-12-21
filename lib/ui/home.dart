@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_appauth/flutter_appauth.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../cloud/collab.dart';
 import '../cloud/documents.dart' show DocumentsService;
 import '../cloud/opencloud.dart';
 import '../cloud/recovery.dart';
@@ -25,7 +26,9 @@ import 'updates.dart';
 import 'preferences.dart';
 import 'preview_cache.dart';
 import 'reader.dart';
+import 'collab_pages.dart';
 import 'illustrations.dart';
+import 'image_embed.dart';
 import 'sharing.dart';
 import 'style.dart';
 import 'text_editor.dart';
@@ -96,7 +99,27 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   List<Space> _spaces = [], _projects = [];
   Space? _personal;
   Set<String> _permissions = {};
+
+  // Live events from the server and the unread notifications they announce.
+  StreamSubscription<ServerEvent>? _events;
+  Timer? _liveTimer;
+  final _unread = ValueNotifier<int>(0);
+
+  /// Rebuilds after state held outside the widget changed.
+  void _touch() => setState(() {});
+
+  // Bumped when the server reports a change to a share.
+  final _sharesChanged = ValueNotifier<int>(0);
   Json _capabilities = {};
+
+  /// People without an account can be invited by e-mail.
+  bool get _guestInvites =>
+      asJson(_capabilities['files_sharing'])['guest_links'] != null &&
+      asJson(
+            asJson(_capabilities['files_sharing'])['guest_links'],
+          )['enabled'] ==
+          true &&
+      _permissions.contains('Shares.GuestMailWrite.all');
   TabPage _tab = TabPage.files;
   (Uri, FolderListing)? _displayedFolder;
   AccountStorage? _store;
@@ -122,6 +145,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       asJson(_capabilities['spaces'])['projects'] != false;
   bool get _spacesTab =>
       _prefs.enabled('spaces', fallback: true) && _projects.isNotEmpty;
+  TabPage get _homeTab => switch (_prefs.value('homeTab', 'files')) {
+    'spaces' when _spacesTab => TabPage.spaces,
+    'shares' => TabPage.shares,
+    'favorites' => TabPage.favorites,
+    _ => TabPage.files,
+  };
   bool get _grid => _prefs.value('layout', 'list') == 'grid';
   Uri? get _folder => _stack.lastOrNull?.$1;
   FolderListing? get _listing =>
@@ -273,6 +302,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     _prefs.removeListener(_preferenceChanged);
     _updates.removeListener(_updateNotice);
     _scroll.dispose();
+    _stopEvents();
+    _unread.dispose();
+    _sharesChanged.dispose();
     if (widget.updates == null) _updates.dispose();
     if (Platform.isAndroid) Phone.channel.setMethodCallHandler(null);
     for (final storage in _stores.values) {
@@ -284,7 +316,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The live connection only runs while the app is on screen.
+    if (state == AppLifecycleState.paused) _stopEvents();
     if (state != AppLifecycleState.resumed) return;
+    if (_events == null && _store != null) _listenToEvents(_store!.cloud);
     unawaited(_checkIncoming());
     for (final store in _stores.values) {
       unawaited(store.syncEdits().catchError((Object _) {}));
@@ -464,6 +499,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       _space = null;
       _capabilities = {};
       _permissions = {};
+      _unread.value = 0;
       _displayedFolder = null;
       _tab = TabPage.files;
       _stack.clear();
@@ -475,11 +511,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       _loading = account != null;
     });
     _scheduleRecovery();
+    _stopEvents();
     if (account == null) return;
     try {
       final store = await _getStore(account);
       if (!mounted || revision != _revision) return;
       _store = store;
+      _listenToEvents(store.cloud);
       unawaited(store.syncEdits().catchError((Object _) {}));
       unawaited(_loadAvatar(store));
       unawaited(
@@ -503,6 +541,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       if (_folder == null) throw StateError('OpenCloud drive');
       final root = _folder!;
       final listing = await _loadFolder();
+      if (mounted && identical(store, _store) && _tab == TabPage.files) {
+        // Open on the tab chosen in Settings, unless the user already left
+        // the files while they were loading.
+        final home = _homeTab;
+        if (home != TabPage.files) unawaited(_switch(home));
+      }
       if (mounted && identical(store, _store)) {
         // Index every folder in the background so browsing works offline.
         unawaited(
@@ -1168,15 +1212,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 20, 0),
           child: Text(
-            limit == null
-                ? t(
-                    'Utilisé : ${units(context, used)}',
-                    'Used: ${units(context, used)}',
-                  )
-                : t(
-                    'Utilisé : ${units(context, used)} sur ${units(context, limit)}',
-                    'Used: ${units(context, used)} of ${units(context, limit)}',
-                  ),
+            (limit == null
+                    ? t('Utilisé : {used}', 'Used: {used}')
+                    : t(
+                        'Utilisé : {used} sur {limit}',
+                        'Used: {used} of {limit}',
+                      ))
+                .replaceAll('{used}', units(context, used))
+                .replaceAll(
+                  '{limit}',
+                  limit == null ? '' : units(context, limit),
+                ),
             style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
           ),
         ),
@@ -1268,6 +1314,21 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                       LucideIcons.trash2,
                       t('Corbeille', 'Trash'),
                       () => unawaited(_openTrash()),
+                    ),
+                  if (_cloud != null)
+                    ValueListenableBuilder<int>(
+                      valueListenable: _unread,
+                      builder: (_, count, _) => _drawerItem(
+                        LucideIcons.bell,
+                        t('Notifications', 'Notifications'),
+                        () => unawaited(_openNotifications()),
+                        badge: count > 0
+                            ? Badge(
+                                label: Text('$count'),
+                                backgroundColor: p.accent,
+                              )
+                            : null,
+                      ),
                     ),
                   _drawerItem(
                     LucideIcons.arrowDownToLine,
@@ -1384,11 +1445,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   listenable: _store ?? Listenable.merge(const []),
                   builder: (context, _) => IconButton(
                     tooltip: t('Menu', 'Menu'),
-                    icon: Badge(
-                      isLabelVisible: _store?.hasActiveTransfers == true,
-                      smallSize: 9,
-                      backgroundColor: p.accent,
-                      child: const Icon(LucideIcons.menu),
+                    icon: ValueListenableBuilder<int>(
+                      valueListenable: _unread,
+                      builder: (_, unread, _) => Badge(
+                        isLabelVisible:
+                            _store?.hasActiveTransfers == true || unread > 0,
+                        smallSize: 9,
+                        backgroundColor: p.accent,
+                        child: const Icon(LucideIcons.menu),
+                      ),
                     ),
                     onPressed: () => Scaffold.of(context).openDrawer(),
                   ),
@@ -1694,6 +1759,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     required bool grid,
     VoidCallback? open,
     bool search = false,
+    String? note,
+    String? matchedTag,
   }) {
     final store = _store;
     final selected = _selected.contains(file.key) && !search;
@@ -1717,6 +1784,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       selected: selected,
       image: image,
       location: search ? _locationLabel(file.uri, _spaces) : null,
+      note: note,
+      matchedTag: matchedTag,
       trailing: showCheckbox
           ? SizedBox.square(
               dimension: 48,
@@ -2069,10 +2138,16 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(color: p.muted, fontSize: 11.5),
             ),
-      trailing: IconButton(
-        tooltip: t('Actions', 'Actions'),
-        icon: const Icon(LucideIcons.ellipsisVertical),
-        onPressed: () => _spaceMenu(space),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (space.favorite) Icon(LucideIcons.star, size: 16, color: p.accent),
+          IconButton(
+            tooltip: t('Actions', 'Actions'),
+            icon: const Icon(LucideIcons.ellipsisVertical),
+            onPressed: () => _spaceMenu(space),
+          ),
+        ],
       ),
       onTap: () => space.disabled ? _spaceMenu(space) : _selectSpace(space),
       onLongPress: () => _spaceMenu(space),
@@ -2374,6 +2449,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   errorText: _message,
                   filter: _shareFilter,
                   showHidden: _prefs.enabled('hidden'),
+                  guests: _guestInvites,
+                  refresh: _sharesChanged,
                 )
               else if (_tab == TabPage.transfers) ...[
                 if (transfers.isEmpty)
@@ -2503,9 +2580,17 @@ class _FileEntry extends StatelessWidget {
     this.onLongPress,
     this.location,
     this.status,
+    this.note,
+    this.matchedTag,
   });
 
   final CloudFile file;
+
+  /// The text around a search match, under the name.
+  final String? note;
+
+  /// A tag of the file that the search matched.
+  final String? matchedTag;
 
   /// Replaces the size and date line (an upload in progress, for instance).
   final String? status;
@@ -2540,6 +2625,19 @@ class _FileEntry extends StatelessWidget {
                 ),
               ),
             ),
+            if (file.locked)
+              Padding(
+                padding: const EdgeInsets.only(left: 5),
+                child: Tooltip(
+                  message: file.lock!.isEmpty
+                      ? t('Verrouillé', 'Locked')
+                      : _withLock(
+                          t('Verrouillé par {name}', 'Locked by {name}'),
+                          file.lock!,
+                        ),
+                  child: Icon(LucideIcons.lock, size: 13, color: p.muted),
+                ),
+              ),
             if (file.shared)
               Padding(
                 padding: const EdgeInsets.only(left: 5),
@@ -2572,6 +2670,51 @@ class _FileEntry extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               maxLines: 1,
               style: TextStyle(fontSize: 13, color: p.accent),
+            ),
+          ),
+        if (note != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Text(
+              note!,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                color: p.muted,
+                fontStyle: FontStyle.italic,
+              ),
+            ),
+          ),
+        if (!grid && file.tags.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  for (final (index, tag) in file.tags.indexed) ...[
+                    if (index > 0) const TextSpan(text: '  '),
+                    TextSpan(
+                      text: '#$tag',
+                      style: tag == matchedTag
+                          ? const TextStyle(fontWeight: FontWeight.w700)
+                          : null,
+                    ),
+                    // What the search matched is marked with a check.
+                    if (tag == matchedTag)
+                      const WidgetSpan(
+                        alignment: PlaceholderAlignment.middle,
+                        child: Padding(
+                          padding: EdgeInsets.only(left: 3),
+                          child: Icon(LucideIcons.check, size: 12),
+                        ),
+                      ),
+                  ],
+                ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12.5, color: p.accent),
             ),
           ),
         if (status != null)
@@ -2662,6 +2805,8 @@ class _FileEntry extends StatelessWidget {
     );
   }
 }
+
+String _withLock(String text, String name) => text.replaceFirst('{name}', name);
 
 class _FileEntrySurface extends StatefulWidget {
   const _FileEntrySurface({

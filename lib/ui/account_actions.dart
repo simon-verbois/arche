@@ -201,6 +201,93 @@ extension _AccountActions on _HomeState {
     });
   }
 
+  // Live updates from the server.
+
+  void _stopEvents() {
+    _liveTimer?.cancel();
+    _liveTimer = null;
+    unawaited(_events?.cancel());
+    _events = null;
+  }
+
+  void _listenToEvents(OpenCloud cloud) {
+    _stopEvents();
+    unawaited(_refreshUnread(cloud));
+    _events = cloud.serverEvents().listen(
+      (event) => _onEvent(cloud, event),
+      onError: (Object _) {},
+      cancelOnError: false,
+    );
+  }
+
+  Future<void> _refreshUnread(OpenCloud cloud) async {
+    try {
+      final items = await cloud.notifications();
+      if (mounted && identical(cloud, _cloud)) _unread.value = items.length;
+    } on Object {
+      /* Notifications are not offered by this server. */
+    }
+  }
+
+  void _onEvent(OpenCloud cloud, ServerEvent event) {
+    if (!mounted || !identical(cloud, _cloud)) return;
+    final type = event.type;
+    if (type == 'userlog-notification') {
+      unawaited(_refreshUnread(cloud));
+      showToast(t('Nouvelle notification', 'New notification'));
+    } else if (type.startsWith('share-') || type.startsWith('link-')) {
+      _sharesChanged.value++;
+    } else if (type.startsWith('space-')) {
+      unawaited(_refreshSpacesQuietly(cloud));
+    } else if (type.startsWith('file-') ||
+        type.startsWith('item-') ||
+        type.startsWith('folder-')) {
+      // One reload for a burst of events, and none while the user is busy.
+      _liveTimer?.cancel();
+      _liveTimer = Timer(const Duration(seconds: 2), () {
+        final store = _store;
+        if (!mounted ||
+            store == null ||
+            !identical(cloud, store.cloud) ||
+            _tab != TabPage.files ||
+            _selection ||
+            _loading ||
+            store.hasActiveTransfers) {
+          return;
+        }
+        unawaited(_loadFolder());
+      });
+    }
+  }
+
+  Future<void> _refreshSpacesQuietly(OpenCloud cloud) async {
+    try {
+      final drives = await cloud.spaces();
+      if (mounted && identical(cloud, _cloud)) {
+        _setSpaces(drives);
+        _touch();
+      }
+    } on Object {
+      /* The list stays as it was. */
+    }
+  }
+
+  Future<void> _openNotifications() async {
+    final cloud = _cloud;
+    if (cloud == null) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => NotificationsPage(
+          cloud: cloud,
+          errorText: _message,
+          onCount: (count) => _unread.value = count,
+        ),
+      ),
+    );
+    if (mounted) unawaited(_refreshUnread(cloud));
+  }
+
   Future<void> _settings() => Navigator.push(
     context,
     MaterialPageRoute<void>(
@@ -428,6 +515,14 @@ extension _AccountActions on _HomeState {
           detail: space.description,
         ),
       SheetAction('quota', LucideIcons.hardDrive, t('Stockage', 'Storage')),
+      if (!space.disabled)
+        SheetAction(
+          'favorite',
+          space.favorite ? LucideIcons.starOff : LucideIcons.star,
+          space.favorite
+              ? t('Retirer des favoris', 'Remove from favorites')
+              : t('Ajouter aux favoris', 'Add to favorites'),
+        ),
       if (!space.disabled && rights.isNotEmpty)
         SheetAction(
           'members',
@@ -439,6 +534,12 @@ extension _AccountActions on _HomeState {
           'edit',
           LucideIcons.pencil,
           t('Modifier l’espace', 'Edit space'),
+        ),
+      if (manage && !space.disabled)
+        SheetAction(
+          'image',
+          LucideIcons.image,
+          t('Changer l’image', 'Change picture'),
         ),
       if (_createSpaces)
         SheetAction(
@@ -475,6 +576,11 @@ extension _AccountActions on _HomeState {
           await _newSpace();
         case 'quota':
           await _showStorage(space);
+        case 'favorite':
+          final value = !space.favorite;
+          await cloud.follow(space.rootId, value);
+          space.favorite = value;
+          if (mounted) _touch();
         case 'members':
           await Navigator.push(
             context,
@@ -522,6 +628,16 @@ extension _AccountActions on _HomeState {
             path,
             data: {'name': name, 'description': ?description},
           );
+          if (mounted && identical(cloud, _cloud)) await _activate();
+        case 'image':
+          final picture = await pickEmbeddedImage();
+          if (picture == null || !mounted) return;
+          final png = await spaceImagePng(await picture.readAsBytes());
+          if (png == null) {
+            showToast(t('Image illisible.', 'This picture cannot be read.'));
+            return;
+          }
+          await cloud.setSpaceImage(space, png);
           if (mounted && identical(cloud, _cloud)) await _activate();
         case 'restore':
           await cloud.request(
