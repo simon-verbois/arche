@@ -1653,12 +1653,16 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                 ),
                               ),
                               const SizedBox(width: 10),
-                              Icon(
-                                _prefs.enabled('descending', fallback: true)
-                                    ? LucideIcons.arrowDown
-                                    : LucideIcons.arrowUp,
-                                size: 18,
-                                color: p.muted,
+                              Transform.translate(
+                                // Align the arrow with the visible text.
+                                offset: const Offset(0, -1),
+                                child: Icon(
+                                  _prefs.enabled('descending', fallback: true)
+                                      ? LucideIcons.arrowDown
+                                      : LucideIcons.arrowUp,
+                                  size: 18,
+                                  color: p.muted,
+                                ),
                               ),
                             ],
                           ),
@@ -1914,15 +1918,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         children: [
           const Spacer(),
           ExcludeSemantics(
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                Transform.rotate(
-                  angle: .16,
-                  child: Icon(LucideIcons.files, size: 108, color: p.soft),
-                ),
-                Icon(LucideIcons.cloud, size: 38, color: p.accent),
-              ],
+            child: Transform.rotate(
+              angle: .16,
+              child: Icon(LucideIcons.files, size: 108, color: p.soft),
             ),
           ),
           const SizedBox(height: 24),

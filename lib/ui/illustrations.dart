@@ -1,10 +1,9 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import 'style.dart';
 
-/// The pictures of the empty pages: a cloud, and what the page is about.
+/// Illustrations for empty pages.
 enum Illustration { offline, sharedWithMe, sharedByMe, trash, folder }
 
 /// An illustration with a bold title and a few lines under it, centred in the
@@ -24,19 +23,13 @@ class IllustratedEmpty extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = Palette.of(context);
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(24, 60, 24, 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ExcludeSemantics(
-              child: CustomPaint(
-                size: const Size(200, 160),
-                painter: _IllustrationPainter(illustration, p),
-              ),
-            ),
+            ExcludeSemantics(child: _picture(context)),
             const SizedBox(height: 22),
             Text(
               title,
@@ -57,133 +50,62 @@ class IllustratedEmpty extends StatelessWidget {
       ),
     );
   }
+
+  Widget _picture(BuildContext context) {
+    final asset = switch (illustration) {
+      Illustration.sharedWithMe => 'shared_with_me.svg',
+      Illustration.sharedByMe => 'shared_by_me.svg',
+      Illustration.offline || Illustration.trash || Illustration.folder => null,
+    };
+    if (asset == null) {
+      return CustomPaint(
+        size: const Size(200, 160),
+        painter: _DownloadIllustrationPainter(),
+      );
+    }
+    final palette = Palette.of(context);
+    final tint = palette.dark
+        ? Color.lerp(palette.accent, palette.ink, .38)!
+        : palette.accent;
+    return SvgPicture.asset(
+      'assets/illustrations/$asset',
+      width: 200,
+      height: 160,
+      colorFilter: ColorFilter.mode(tint, BlendMode.srcIn),
+    );
+  }
 }
 
-class _IllustrationPainter extends CustomPainter {
-  _IllustrationPainter(this.kind, this.p);
-  final Illustration kind;
-  final Palette p;
-
-  /// A cloud made of a flat base and two round bumps, in a 150 x 120 box.
-  Path _cloud(Offset origin, double scale) {
-    final path = Path();
-    Rect r(double l, double t, double w, double h) => Rect.fromLTWH(
-      origin.dx + l * scale,
-      origin.dy + t * scale,
-      w * scale,
-      h * scale,
-    );
-    path
-      ..addRRect(
-        RRect.fromRectAndRadius(r(0, 38, 118, 42), Radius.circular(21 * scale)),
-      )
-      ..addOval(r(14, 18, 52, 52))
-      ..addOval(r(40, 0, 66, 66));
-    return path;
-  }
-
+class _DownloadIllustrationPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     canvas.scale(size.width / 150);
+    final cloud = Path()
+      ..addRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTWH(14, 58, 118, 42),
+          const Radius.circular(21),
+        ),
+      )
+      ..addOval(const Rect.fromLTWH(28, 38, 52, 52))
+      ..addOval(const Rect.fromLTWH(54, 20, 66, 66));
+    canvas.drawPath(cloud, Paint()..color = const Color(0xff45485c));
+
     final white = Paint()
       ..color = Colors.white
       ..style = PaintingStyle.stroke
       ..strokeWidth = 3
       ..strokeCap = StrokeCap.round;
-    switch (kind) {
-      case Illustration.offline || Illustration.trash || Illustration.folder:
-        final cloud = _cloud(const Offset(14, 20), 1);
-        canvas.drawPath(cloud, Paint()..color = const Color(0xff45485c));
-        final center = const Offset(75, 62);
-        canvas.drawCircle(center, 17, white);
-        canvas
-          ..drawLine(center.translate(0, -8), center.translate(0, 8), white)
-          ..drawLine(center.translate(0, 8), center.translate(-6, 2), white)
-          ..drawLine(center.translate(0, 8), center.translate(6, 2), white);
-      case Illustration.sharedWithMe:
-        final cloud = _cloud(const Offset(16, 12), 1);
-        canvas.drawPath(cloud, Paint()..color = const Color(0xff60678c));
-        _dashed(canvas, cloud, p.accent);
-        final person = Paint()..color = const Color(0xff2a2a3c);
-        final side = Paint()..color = const Color(0xff7d82a8);
-        for (final dx in [-27.0, 27.0]) {
-          canvas
-            ..drawCircle(Offset(75 + dx, 54), 9, side)
-            ..drawRRect(
-              RRect.fromRectAndCorners(
-                Rect.fromCenter(
-                  center: Offset(75 + dx, 82),
-                  width: 28,
-                  height: 24,
-                ),
-                topLeft: const Radius.circular(12),
-                topRight: const Radius.circular(12),
-              ),
-              side,
-            );
-        }
-        canvas
-          ..drawCircle(const Offset(75, 48), 12, person)
-          ..drawRRect(
-            RRect.fromRectAndCorners(
-              Rect.fromCenter(
-                center: const Offset(75, 82),
-                width: 40,
-                height: 32,
-              ),
-              topLeft: const Radius.circular(16),
-              topRight: const Radius.circular(16),
-            ),
-            person,
-          );
-      case Illustration.sharedByMe:
-        final cloud = _cloud(const Offset(26, 26), .86);
-        canvas.drawPath(cloud, Paint()..color = const Color(0xff60678c));
-        final dots = Paint()..color = Colors.white;
-        final path = Path()
-          ..moveTo(18, 100)
-          ..cubicTo(20, 112, 60, 112, 96, 108)
-          ..moveTo(96, 40)
-          ..cubicTo(60, 40, 30, 40, 40, 62)
-          ..cubicTo(50, 84, 60, 90, 56, 96);
-        for (final metric in path.computeMetrics()) {
-          for (var d = 0.0; d < metric.length; d += 8) {
-            canvas.drawCircle(
-              metric.getTangentForOffset(d)!.position,
-              1.6,
-              dots,
-            );
-          }
-        }
-        final plane = Path()
-          ..moveTo(118, 12)
-          ..lineTo(148, 4)
-          ..lineTo(132, 36)
-          ..lineTo(128, 24)
-          ..close();
-        canvas.drawPath(plane, Paint()..color = Colors.white);
-    }
-  }
-
-  void _dashed(Canvas canvas, Path path, Color color) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5
-      ..strokeCap = StrokeCap.round;
-    for (final metric in path.computeMetrics()) {
-      for (var d = 0.0; d < metric.length; d += 9) {
-        canvas.drawPath(
-          metric.extractPath(d, math.min(d + 5, metric.length)),
-          paint,
-        );
-      }
-    }
+    const center = Offset(75, 62);
+    canvas
+      ..drawCircle(center, 17, white)
+      ..drawLine(center.translate(0, -8), center.translate(0, 8), white)
+      ..drawLine(center.translate(0, 8), center.translate(-6, 2), white)
+      ..drawLine(center.translate(0, 8), center.translate(6, 2), white);
   }
 
   @override
-  bool shouldRepaint(_IllustrationPainter old) =>
-      old.kind != kind || old.p.dark != p.dark;
+  bool shouldRepaint(_DownloadIllustrationPainter oldDelegate) => false;
 }
 
 /// Two or three tabs under the app bar: the selected one is violet and carries

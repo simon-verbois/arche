@@ -1,7 +1,7 @@
 name: arche
 description: Client mobile indépendant pour OpenCloud.
 publish_to: none
-version: 2026.52.6+2026520006
+version: 2026.52.7+2026520007
 
 environment:
   sdk: ^3.13.5
@@ -37,6 +37,7 @@ dependencies:
   image_picker: ^1.2.4
   image: ^4.13.1
   cunning_document_scanner: ^3.1.0
+  flutter_svg: ^2.6.0
 
 dev_dependencies:
   integration_test:
@@ -54,4 +55,5 @@ flutter:
     - VERSION
     - CHANGELOG.md
     - assets/fonts/OFL.txt
+    - assets/illustrations/
     - assets/translations/

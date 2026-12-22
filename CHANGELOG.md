@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [2026.52.7] - 2026-12-22
+
+### Changed
+
+- The empty states for received and sent shares use matching SVG illustrations with colors that adapt to light and dark themes. The empty-folder illustration has been simplified.
+- File and folder information uses the same icons, colors and spacing as the rest of the app.
+
+### Fixed
+
+- The ZIP file menu offers "Extract archive" again. Choose a destination folder and select "Extract here" to unpack the ZIP there.
+- The sort arrow is vertically aligned with its label in the file list.
+
 ## [2026.52.6] - 2026-12-21
 
 ### Fixed

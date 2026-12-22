@@ -536,6 +536,12 @@ extension _FileActions on _HomeState {
                 LucideIcons.download,
                 t('Télécharger', 'Download'),
               ),
+              if (file.extension == 'zip')
+                SheetAction(
+                  'extract',
+                  LucideIcons.archiveRestore,
+                  t('Décompresser', 'Extract archive'),
+                ),
             ],
             if (file.allows('V'))
               SheetAction('move', LucideIcons.move, t('Déplacer', 'Move')),
@@ -1030,74 +1036,88 @@ extension _FileActions on _HomeState {
     final location = directory?.isNotEmpty == true
         ? directory!
         : t('Mes fichiers', 'My files');
-    Widget row(String label, String value, bool divider) {
+    await archeSheet<void>(context, t('Informations', 'Information'), (
+      context,
+    ) {
       final p = Palette.of(context);
-      return Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          border: divider ? Border(bottom: BorderSide(color: p.line)) : null,
+      final details = [
+        (
+          t('Taille', 'Size'),
+          file.folder
+              ? (file.count == null
+                    ? '—'
+                    : amount(context, file.count!, 'élément', 'item'))
+              : (file.size == null ? '—' : units(context, file.size!)),
         ),
-        child: Row(
+        (
+          t('Modifié', 'Modified'),
+          file.modified == null ? '—' : dateTimeLabel(context, file.modified!),
+        ),
+        if (file.tags.isNotEmpty)
+          (t('Étiquettes', 'Tags'), file.tags.map((tag) => '#$tag').join(' ')),
+        if (file.locked)
+          (
+            t('Verrouillé', 'Locked'),
+            file.lock!.isEmpty
+                ? t('Oui', 'Yes')
+                : t(
+                    'par {name}',
+                    'by {name}',
+                  ).replaceFirst('{name}', file.lock!),
+          ),
+        (t('Emplacement', 'Location'), location),
+      ];
+      return Padding(
+        padding: const EdgeInsets.only(top: 14, bottom: 4),
+        child: Column(
           children: [
-            Text(label),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                value,
-                textAlign: TextAlign.right,
-                overflow: TextOverflow.ellipsis,
-              ),
+            Row(
+              children: [
+                TypeIcon(file, image: _thumbnail(file), size: 36),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Text(
+                    file.name,
+                    style: TextStyle(
+                      color: p.ink,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
             ),
+            const SizedBox(height: 8),
+            const SheetDivider(),
+            for (final (label, value) in details)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 9),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      flex: 2,
+                      child: Text(
+                        label,
+                        style: TextStyle(color: p.muted, fontSize: 14),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 3,
+                      child: Text(
+                        value,
+                        textAlign: TextAlign.end,
+                        style: TextStyle(color: p.ink, fontSize: 14),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
           ],
         ),
       );
-    }
-
-    await archeSheet<void>(
-      context,
-      t('Informations', 'Information'),
-      (context) => Panel(
-        child: Column(
-          children: [
-            row(t('Nom', 'Name'), file.name, true),
-            row(
-              t('Taille', 'Size'),
-              file.folder
-                  ? (file.count == null
-                        ? '—'
-                        : amount(context, file.count!, 'élément', 'item'))
-                  : (file.size == null ? '—' : units(context, file.size!)),
-              true,
-            ),
-            row(
-              t('Modifié', 'Modified'),
-              file.modified == null
-                  ? '—'
-                  : dateTimeLabel(context, file.modified!),
-              true,
-            ),
-            if (file.tags.isNotEmpty)
-              row(
-                t('Étiquettes', 'Tags'),
-                file.tags.map((tag) => '#$tag').join(' '),
-                true,
-              ),
-            if (file.locked)
-              row(
-                t('Verrouillé', 'Locked'),
-                file.lock!.isEmpty
-                    ? t('Oui', 'Yes')
-                    : t(
-                        'par {name}',
-                        'by {name}',
-                      ).replaceFirst('{name}', file.lock!),
-                true,
-              ),
-            row(t('Emplacement', 'Location'), location, false),
-          ],
-        ),
-      ),
-    );
+    });
   }
 
   Future<void> _refreshAfter(AccountStorage store) async {

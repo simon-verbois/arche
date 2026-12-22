@@ -215,7 +215,7 @@ void main() {
               <d:multistatus xmlns:d="DAV:">
               ${entry(request.uri.path, isRoot ? 'My files' : 'Created', folder: true)}
               ${isRoot ? List.generate(8, (index) {
-                      final name = 'file ${index + 1}.txt';
+                      final name = index == 1 && layout == 'list' && !empty ? 'file 2.ZIP' : 'file ${index + 1}.txt';
                       return entry('${root.path}/$name', name);
                     }).join() : ''}
               ${isRoot && madeFolder ? entry(createdFolder.path, 'Created', folder: true) : ''}
@@ -356,6 +356,43 @@ void main() {
                 await tester.tap(find.byTooltip('Back'));
                 await _pumpUntil(tester, find.text('This folder is empty'));
                 expect(find.text('Created'), findsOneWidget);
+              } else if (layout == 'list') {
+                tester.view.physicalSize = const Size(390, 940);
+                position.jumpTo(0);
+                await tester.pumpAndSettle();
+                final zipMenu = find.byTooltip('Actions for file 2.ZIP');
+                final extract = find.text('Extract archive');
+                await tester.tap(zipMenu);
+                await tester.pumpAndSettle();
+                await tester.tap(extract.hitTestable());
+                final confirm = find.widgetWithText(
+                  FilledButton,
+                  'Extract here',
+                );
+                await _pumpUntil(
+                  tester,
+                  find.byWidgetPredicate(
+                    (widget) =>
+                        widget is FilledButton &&
+                        widget.onPressed != null &&
+                        widget.child is Text &&
+                        (widget.child as Text).data == 'Extract here',
+                  ),
+                );
+                await tester.pumpAndSettle();
+                Navigator.of(tester.element(confirm)).pop();
+                await tester.pumpAndSettle();
+
+                await tester.tap(find.byTooltip('Actions for file 1.txt'));
+                await tester.pumpAndSettle();
+                expect(extract, findsNothing);
+                await tester.tap(find.text('File information'));
+                await tester.pumpAndSettle();
+                final title = find.text('Information');
+                expect(title, findsOneWidget);
+                expect(find.text('Location'), findsOneWidget);
+                Navigator.of(tester.element(title)).pop();
+                await tester.pumpAndSettle();
               }
             }, _FixtureNetwork(server.port)),
           );
