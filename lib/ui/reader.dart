@@ -38,6 +38,31 @@ part 'readers/media.dart';
 part 'readers/pdf.dart';
 part 'readers/text.dart';
 
+/// Tells that a document was reopened where the reading stopped, with a way to
+/// start over from the beginning. Returns the messenger to hide the message
+/// when the reader closes.
+ScaffoldMessengerState _showResumeNotice(
+  BuildContext context,
+  String message,
+  VoidCallback startOver,
+) {
+  final messenger = ScaffoldMessenger.of(context);
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(message),
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(
+          label: tr(context, 'Depuis le début', 'Start over'),
+          textColor: Palette.of(context).surface,
+          onPressed: startOver,
+        ),
+      ),
+    );
+  return messenger;
+}
+
 const _scaleInertiaMaxExcursion = 0.05;
 const _readerToolbarHeight = 56.0;
 
@@ -118,8 +143,13 @@ class _ReaderPageState extends State<ReaderPage>
   };
   bool get _remember =>
       widget.preferences.enabled('rememberReading', fallback: true);
+
+  /// Where the reading stopped is only valid for the version of the file it was
+  /// read in: once the file has changed, page or time no longer mean the same
+  /// thing, so the key follows the version and a new one starts from the top.
   String get _positionKey =>
-      'reading.${widget.storage.cloud.account.id}.${digest(_file.key)}';
+      'reading.${widget.storage.cloud.account.id}.'
+      '${digest('${_file.key}:${_file.etag ?? _file.modified}')}';
 
   String t(String fr, String en) => tr(context, fr, en);
 
@@ -488,6 +518,8 @@ class _ReaderPageState extends State<ReaderPage>
         preferences: widget.preferences,
         scrollPadding: _scrollPadding,
         open: _openLink,
+        positionKey: _positionKey,
+        remember: _remember,
       ),
       'archives' when _file.extension == 'zip' => _ArchiveReader(
         file: file,
@@ -501,6 +533,8 @@ class _ReaderPageState extends State<ReaderPage>
         preferences: widget.preferences,
         scrollPadding: _scrollPadding,
         open: _openLink,
+        positionKey: _positionKey,
+        remember: _remember,
       ),
       _ => EmptyNotice(
         t('Aperçu indisponible', 'Preview unavailable'),

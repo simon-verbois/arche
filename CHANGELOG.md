@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [2026.52.10] - 2026-12-22
+
+### Added
+
+- Text and Markdown files reopen where you stopped reading, like PDFs. A message tells you the reading was resumed, with "Start over" to go back to the beginning. PDFs show the same message with the page number.
+
+### Fixed
+
+- A PDF or video that has been replaced by a new version opens from the start again, instead of at the page or time where you stopped in the previous version.
+
 ## [2026.52.9] - 2026-12-22
 
 ### Changed

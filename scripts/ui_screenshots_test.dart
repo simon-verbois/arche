@@ -140,7 +140,7 @@ String _entry(
     <d:response><d:href>${uri.path}</d:href><d:propstat><d:prop>
     <d:displayname>$name</d:displayname>
     <d:resourcetype>${folder ? '<d:collection/>' : ''}</d:resourcetype>
-    <d:getetag>"1"</d:getetag>
+    <d:getetag>"${_etags[name] ?? 1}"</d:getetag>
     <oc:fileid>${name.hashCode.abs()}</oc:fileid>
     ${_favoriteArchive && name == 'Archives' ? '<oc:favorite>1</oc:favorite>' : ''}
     ${name == 'Office preview.docx' ? '<oc:has-preview>1</oc:has-preview>' : ''}
@@ -151,6 +151,9 @@ String _entry(
     ${_ages[name] == null ? '' : '<d:getlastmodified>${HttpDate.format(DateTime.now().toUtc().subtract(_ages[name]!))}</d:getlastmodified>'}
     </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>''';
 }
+
+// The version of a file, bumped by a scenario to make it change on the server.
+final _etags = <String, int>{};
 
 // Permissions of the item opened in "Manage access", changed by the page.
 List<Map<String, dynamic>> _shares = [];
@@ -289,6 +292,33 @@ final _mixedPdf = utf8.encode(
   'trailer<</Root 1 0 R/Size 10>>\n'
   '%%EOF\n',
 );
+
+/// A 68-page PDF: page N shows its number, so where a reader opens is visible.
+final _longPdf = () {
+  const pages = 68;
+  final kids = [for (var i = 0; i < pages; i++) '${3 + i * 2} 0 R'].join(' ');
+  final out = StringBuffer('%PDF-1.4\n')
+    ..write('1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n')
+    ..write('2 0 obj<</Type/Pages/Kids[$kids]/Count $pages>>endobj\n');
+  for (var i = 0; i < pages; i++) {
+    final page = 3 + i * 2;
+    final text = 'BT /F1 120 Tf 60 250 Td (Page ${i + 1}) Tj ET';
+    out
+      ..write(
+        '$page 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 842 595]'
+        '/Contents ${page + 1} 0 R/Resources<</Font<</F1 ${3 + pages * 2} 0 R>>>>>>endobj\n',
+      )
+      ..write(
+        '${page + 1} 0 obj<</Length ${text.length}>>stream\n$text\nendstream endobj\n',
+      );
+  }
+  out
+    ..write(
+      '${3 + pages * 2} 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n',
+    )
+    ..write('trailer<</Root 1 0 R/Size ${4 + pages * 2}>>\n%%EOF\n');
+  return utf8.encode(out.toString());
+}();
 
 Future<void> _serve(HttpRequest request) async {
   if (_holdUploads case final hold?
@@ -504,7 +534,21 @@ Future<void> _serve(HttpRequest request) async {
         response.add(File('assets/brand/app-icon.png').readAsBytesSync());
       } else if (path.endsWith('.pdf')) {
         response.headers.contentType = ContentType('application', 'pdf');
-        response.add(path.contains('Mixed') ? _mixedPdf : _pdf);
+        response.add(
+          path.contains('Mixed')
+              ? _mixedPdf
+              : path.contains('Long')
+              ? _longPdf
+              : _pdf,
+        );
+      } else if (path.contains('Long')) {
+        response.headers.contentType = ContentType('text', 'markdown');
+        response.write(
+          [
+            for (var i = 1; i <= 80; i++)
+              '## Chapter $i\n\nParagraph of chapter $i, long enough to take a few lines of the screen once it is rendered by the reader.\n',
+          ].join('\n'),
+        );
       } else if (path.endsWith('.txt')) {
         response.headers.contentType = ContentType('text', 'plain');
         response.write(
@@ -2113,6 +2157,123 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'pdf reader: the reading position is forgotten when the file changes',
+    (tester) async {
+      _names = [..._defaultNames, ('Long report.pdf', false)];
+      _etags.clear();
+      final (preferences, sessions, server) = await setup(
+        tester,
+        const Size(377, 769),
+      );
+      try {
+        await launch(tester, preferences, sessions, server);
+        final reader = find.byKey(const Key('readingDocument'));
+        Future<PdfViewerController> open() async {
+          await access(tester, server, () async {
+            await tester.tap(find.text('Long report.pdf'));
+            await _waitFor(tester, reader);
+            await _pumpReal(tester, 2500);
+          });
+          return tester.widget<PdfViewer>(find.byType(PdfViewer)).controller!;
+        }
+
+        Future<void> leave() async {
+          await tester.tap(find.byIcon(LucideIcons.arrowLeft));
+          await _settle(tester, 1500);
+        }
+
+        var controller = await open();
+        expect(controller.pageNumber, 1);
+        await _capture('pdf-long-1-first-open');
+        unawaited(controller.goToPage(pageNumber: 20));
+        await _settle(tester, 1500);
+        expect(controller.pageNumber, 20);
+        await leave();
+
+        // Same version of the file: the reading resumes where it stopped.
+        controller = await open();
+        expect(controller.pageNumber, 20);
+        expect(find.text('Resumed on page 20'), findsOneWidget);
+        await _capture('pdf-long-2-same-version');
+        await tester.tap(find.text('Start over'));
+        await _settle(tester, 1200);
+        expect(controller.pageNumber, 1);
+        await _capture('pdf-long-2b-start-over');
+        unawaited(controller.goToPage(pageNumber: 20));
+        await _settle(tester, 1500);
+        await leave();
+
+        // The file was replaced on the server: start from the top again.
+        _etags['Long report.pdf'] = 2;
+        await tester.drag(find.byType(Scrollable).first, const Offset(0, 300));
+        await _settle(tester, 2000);
+        controller = await open();
+        expect(controller.pageNumber, 1);
+        expect(find.textContaining('Resumed'), findsNothing);
+        await _capture('pdf-long-3-file-changed');
+      } finally {
+        _names = _defaultNames;
+        _etags.clear();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() => server.close(force: true));
+      }
+    },
+  );
+
+  testWidgets('text reader: resumes where it stopped and can start over', (
+    tester,
+  ) async {
+    _names = [..._defaultNames, ('Long notes.md', false)];
+    _etags.clear();
+    final (preferences, sessions, server) = await setup(
+      tester,
+      const Size(377, 769),
+    );
+    try {
+      await launch(tester, preferences, sessions, server);
+      final reader = find.byKey(const Key('readingDocument'));
+      Future<ScrollPosition> open() async {
+        await access(tester, server, () async {
+          await tester.tap(find.text('Long notes.md'));
+          await _waitFor(tester, reader);
+          await _pumpReal(tester, 1200);
+        });
+        return tester
+            .state<ScrollableState>(find.byType(Scrollable).first)
+            .position;
+      }
+
+      var position = await open();
+      expect(position.pixels, 0);
+      await _capture('text-long-1-first-open');
+      position.jumpTo(position.maxScrollExtent * 0.4);
+      await _settle(tester, 300);
+      final stopped = position.pixels / position.maxScrollExtent;
+      expect(stopped, greaterThan(0.05));
+      await _settle(tester, 1200);
+      await tester.tap(find.byIcon(LucideIcons.arrowLeft));
+      await _settle(tester, 1500);
+
+      position = await open();
+      expect(
+        position.pixels / position.maxScrollExtent,
+        closeTo(stopped, 0.02),
+      );
+      expect(find.text('Resumed where you left off'), findsOneWidget);
+      await _capture('text-long-2-resumed');
+
+      await tester.tap(find.text('Start over'));
+      await _settle(tester, 1200);
+      expect(position.pixels, 0);
+      await _capture('text-long-3-start-over');
+    } finally {
+      _names = _defaultNames;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => server.close(force: true));
+    }
+  });
 
   for (final (document, name) in [
     ('Sunset.png', 'photo'),

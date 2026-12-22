@@ -131,6 +131,16 @@ class _PdfReaderState extends State<_PdfReader> {
   bool _searching = false;
   Timer? _saveTimer;
 
+  /// The page the document was left on last time, when it is resumed there.
+  late final int _resumedAt;
+  ScaffoldMessengerState? _notice;
+
+  @override
+  void initState() {
+    super.initState();
+    _resumedAt = _page;
+  }
+
   /// The zoom the document opened at (the page fitted to the screen).
   double? _baseZoom;
 
@@ -214,6 +224,15 @@ class _PdfReaderState extends State<_PdfReader> {
       _baseZoom = controller.currentZoom;
       if (mounted) setState(() => _total = document.pages.length);
       unawaited(_showPage(_page));
+      if (_resumedAt > 1 && _resumedAt <= document.pages.length && mounted) {
+        _notice = _showResumeNotice(
+          context,
+          '${tr(context, 'Reprise à la page', 'Resumed on page')} $_resumedAt',
+          () => unawaited(
+            _showPage(1, duration: const Duration(milliseconds: 200)),
+          ),
+        );
+      }
     },
     onPageChanged: (page) {
       if (page == null || page == _page) return;
@@ -319,6 +338,10 @@ class _PdfReaderState extends State<_PdfReader> {
       _savePage();
     }
     _search.dispose();
+    // The message belongs to this document: not to the screen shown after it.
+    if (_notice case final messenger?) {
+      scheduleMicrotask(messenger.hideCurrentSnackBar);
+    }
     super.dispose();
   }
 

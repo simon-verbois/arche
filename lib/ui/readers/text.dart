@@ -9,6 +9,8 @@ class _TextReader extends StatefulWidget {
     required this.preferences,
     required this.scrollPadding,
     required this.open,
+    required this.positionKey,
+    required this.remember,
   });
   final File source;
   final CloudFile file;
@@ -16,6 +18,8 @@ class _TextReader extends StatefulWidget {
   final Preferences preferences;
   final EdgeInsets scrollPadding;
   final Future<void> Function(CloudFile) open;
+  final String positionKey;
+  final bool remember;
   @override
   State<_TextReader> createState() => _TextReaderState();
 }
@@ -93,10 +97,17 @@ class _TextReaderState extends State<_TextReader> {
   List<TextPage>? _indexedPages;
   late final _pages = _document.pages.then((pages) => _indexedPages = pages);
   late final _markdownData = _loadMarkdown();
-  late Future<String> _text = _pages.then(
-    (pages) => _document.read(pages.first),
-  );
+  // Where the reading stopped: the block, then how far down it, from 0 to 1.
+  late final (int, double) _saved = _storedPosition();
+  late Future<String> _text = _pages.then((pages) {
+    _page = _saved.$1.clamp(0, pages.length - 1);
+    return _document.read(pages[_page]);
+  });
   final _scroll = ScrollController();
+  Timer? _saveTimer;
+  String? _position;
+  bool _tracking = false, _restoring = false;
+  ScaffoldMessengerState? _notice;
   List<GlobalKey> _headingKeys = [];
   List<String> _headings = [];
   Timer? _searchDelay;
@@ -120,6 +131,92 @@ class _TextReaderState extends State<_TextReader> {
   }
 
   String t(String fr, String en) => tr(context, fr, en);
+
+  (int, double) _storedPosition() {
+    if (!widget.remember) return (0, 0);
+    final parts = widget.preferences.value(widget.positionKey, '').split(':');
+    if (parts.length != 2) return (0, 0);
+    return (
+      math.max(0, int.tryParse(parts[0]) ?? 0),
+      (double.tryParse(parts[1]) ?? 0).clamp(0.0, 1.0),
+    );
+  }
+
+  /// Only the view a document opens in is remembered: not its source, nor the
+  /// results of a search.
+  bool get _defaultView => !_search && !(_markdown && _source);
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_onScroll);
+  }
+
+  void _onScroll() {
+    if (!widget.remember || !_tracking || !_defaultView) return;
+    final position = _scroll.position;
+    final extent = position.maxScrollExtent;
+    final fraction = extent > 0
+        ? (position.pixels / extent).clamp(0.0, 1.0)
+        : 0.0;
+    _position = '$_page:${fraction.toStringAsFixed(4)}';
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 800), _savePosition);
+  }
+
+  void _savePosition() {
+    final value = _position;
+    if (!widget.remember || value == null) return;
+    unawaited(widget.preferences.store.setString(widget.positionKey, value));
+  }
+
+  /// Scrolls to the remembered place once the text is laid out, then starts
+  /// following the reading.
+  void _restore() {
+    if (_restoring || _tracking) return;
+    final (_, fraction) = _saved;
+    if (fraction <= 0) {
+      _tracking = true;
+      return;
+    }
+    _restoring = true;
+    var attempts = 0;
+    void apply() {
+      if (!mounted) return;
+      final ready = _scroll.hasClients && _scroll.position.maxScrollExtent > 0;
+      if (!ready) {
+        // Not laid out yet; a short document has nothing to scroll to.
+        if (++attempts < 30) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => apply());
+        } else {
+          _tracking = true;
+        }
+        return;
+      }
+      _scroll.jumpTo(fraction * _scroll.position.maxScrollExtent);
+      _tracking = true;
+      _notice = _showResumeNotice(
+        context,
+        t('Reprise de la lecture', 'Resumed where you left off'),
+        () {
+          final pages = _indexedPages;
+          if (pages != null && _page != 0) {
+            _go(pages, 0);
+          } else if (_scroll.hasClients) {
+            unawaited(
+              _scroll.animateTo(
+                0,
+                duration: const Duration(milliseconds: 250),
+                curve: Curves.easeOutCubic,
+              ),
+            );
+          }
+        },
+      );
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) => apply());
+  }
 
   void _go(List<TextPage> pages, int index, {int? line}) {
     if (index < 0 || index >= pages.length) return;
@@ -175,6 +272,13 @@ class _TextReaderState extends State<_TextReader> {
   void dispose() {
     _searchRevision++;
     _searchDelay?.cancel();
+    if (_saveTimer?.isActive ?? false) {
+      _saveTimer!.cancel();
+      _savePosition();
+    }
+    if (_notice case final messenger?) {
+      scheduleMicrotask(messenger.hideCurrentSnackBar);
+    }
     _scroll.dispose();
     super.dispose();
   }
@@ -233,6 +337,7 @@ class _TextReaderState extends State<_TextReader> {
       lines.removeLast();
     }
     final start = _firstVisibleLine.clamp(0, lines.length - 1);
+    _restore();
     final style = TextStyle(
       fontFamily: 'monospace',
       fontSize: _font,
@@ -290,6 +395,7 @@ class _TextReaderState extends State<_TextReader> {
         return const Center(child: CircularProgressIndicator());
       }
       _revealHeading();
+      _restore();
       return ListView(
         controller: _scroll,
         padding: widget.scrollPadding + const EdgeInsets.all(16),
