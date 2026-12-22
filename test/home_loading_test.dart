@@ -342,7 +342,14 @@ void main() {
 
                 await tester.pump(const Duration(milliseconds: 300));
                 await tester.tap(find.text('Open'));
-                await _pumpUntil(tester, find.text('pending.txt'));
+                final pendingFile = find.text('pending.txt');
+                await _pumpUntil(tester, pendingFile);
+                final startX = tester.getTopLeft(pendingFile).dx;
+                await tester.pump(const Duration(milliseconds: 155));
+                final middleX = tester.getTopLeft(pendingFile).dx;
+                await tester.pumpAndSettle();
+                expect(middleX, lessThan(startX));
+                expect(tester.getTopLeft(pendingFile).dx, lessThan(middleX));
                 expect(find.text('This folder is empty'), findsOneWidget);
                 expect(find.text('Paused'), findsOneWidget);
                 expect(
@@ -393,6 +400,16 @@ void main() {
                 expect(find.text('Location'), findsOneWidget);
                 Navigator.of(tester.element(title)).pop();
                 await tester.pumpAndSettle();
+
+                await tester.tap(find.text('Shares'));
+                await tester.pump();
+                final sharedWithMe = find.text('Shared with me');
+                final startX = tester.getTopLeft(sharedWithMe).dx;
+                await tester.pump(const Duration(milliseconds: 155));
+                final middleX = tester.getTopLeft(sharedWithMe).dx;
+                await tester.pump(const Duration(milliseconds: 200));
+                expect(middleX, lessThan(startX));
+                expect(tester.getTopLeft(sharedWithMe).dx, lessThan(middleX));
               }
             }, _FixtureNetwork(server.port)),
           );

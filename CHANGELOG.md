@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [2026.52.9] - 2026-12-22
+
+### Changed
+
+- The bottom navigation highlights the active tab with an expanding pill. Content slides horizontally when switching tabs or browsing into and out of folders.
+- On Android, the image reader slides into view, while PDFs, Settings and Trash fade in and out. These transitions follow the system's reduced-motion setting.
+
 ## [2026.52.8] - 2026-12-22
 
 ### Changed

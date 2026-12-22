@@ -10,6 +10,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter/foundation.dart' show SynchronousFuture, listEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_appauth/flutter_appauth.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -83,7 +84,8 @@ class Home extends StatefulWidget {
   State<Home> createState() => _HomeState();
 }
 
-class _HomeState extends State<Home> with WidgetsBindingObserver {
+class _HomeState extends State<Home>
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   late final _updates = widget.updates ?? UpdateController();
   final _loadingStores = <String, Future<AccountStorage>>{};
   Future<void> _activation = Future<void>.value();
@@ -94,6 +96,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   final _selected = <String>{};
   final _preview = PreviewCache();
   final _scroll = ScrollController();
+  late final _viewportSlide =
+      AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 310),
+        value: 1,
+      )..addStatusListener((status) {
+        if (status == AnimationStatus.completed) setState(_clearViewportSlide);
+      });
+  final _viewportBoundary = GlobalKey();
+  ui.Image? _previousViewport;
+  double _viewportSlideDirection = 1;
   final _finishedUploads = <String>{};
   final _notices = TransferNotices();
   List<Space> _spaces = [], _projects = [];
@@ -302,6 +315,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     _prefs.removeListener(_preferenceChanged);
     _updates.removeListener(_updateNotice);
     _scroll.dispose();
+    _clearViewportSlide();
+    _viewportSlide.dispose();
     _stopEvents();
     _unread.dispose();
     _sharesChanged.dispose();
@@ -677,13 +692,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _switch(TabPage tab) async {
+  Future<void> _switch(TabPage tab, {bool animate = false}) async {
     if (tab == TabPage.files && _personal == null) {
       if (_tab != tab || !_loading) await _activate();
       return;
     }
     if (_store == null) return;
     if (tab != TabPage.transfers) _beforeTasks = null;
+    if (animate && tab != _tab && _tab != TabPage.transfers) {
+      _startViewportSlide(back: tab.index < _tab.index);
+    } else {
+      _viewportSlide.stop();
+      _clearViewportSlide();
+    }
     if (_scroll.hasClients) _scroll.jumpTo(0);
     ++_revision;
     setState(() {
@@ -750,6 +771,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     } else if (_tab == TabPage.transfers) {
       await _closeTasks();
     } else if (_stack.length > 1) {
+      _startViewportSlide(back: true);
       setState(_stack.removeLast);
       await _loadFolder();
     } else if (_inside) {
@@ -760,8 +782,61 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Future<void> _openFolder(Uri folder, String name) async {
+    _startViewportSlide();
     setState(() => _stack.add((folder, name)));
     await _loadFolder();
+  }
+
+  void _startViewportSlide({bool back = false}) {
+    _viewportSlide.stop();
+    _clearViewportSlide();
+    if (MediaQuery.disableAnimationsOf(context)) return;
+
+    // Keep the frame already painted by the outgoing page, including its
+    // scroll position, while the incoming page loads on the live viewport.
+    final boundary = _viewportBoundary.currentContext?.findRenderObject();
+    if (boundary is RenderRepaintBoundary &&
+        boundary.hasSize &&
+        !boundary.size.isEmpty &&
+        !boundary.debugNeedsPaint) {
+      _previousViewport = boundary.toImageSync(
+        pixelRatio: math.min(MediaQuery.devicePixelRatioOf(context), 2),
+      );
+    }
+    _viewportSlideDirection = back ? -1 : 1;
+    _viewportSlide.forward(from: 0);
+  }
+
+  void _clearViewportSlide() {
+    _previousViewport?.dispose();
+    _previousViewport = null;
+  }
+
+  Route<void> _animatedPage(WidgetBuilder builder, {bool slide = false}) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (!reduceMotion && Theme.of(context).platform == TargetPlatform.iOS) {
+      return MaterialPageRoute<void>(builder: builder);
+    }
+    final duration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 240);
+    return PageRouteBuilder<void>(
+      transitionDuration: duration,
+      reverseTransitionDuration: duration,
+      pageBuilder: (context, _, _) => builder(context),
+      transitionsBuilder: (context, animation, _, child) {
+        final progress = animation.drive(CurveTween(curve: Curves.easeInOut));
+        return slide
+            ? SlideTransition(
+                textDirection: Directionality.of(context),
+                position: progress.drive(
+                  Tween(begin: const Offset(1, 0), end: Offset.zero),
+                ),
+                child: child,
+              )
+            : FadeTransition(opacity: progress, child: child);
+      },
+    );
   }
 
   Future<void> _open(CloudFile file, {List<CloudFile>? siblings}) async {
@@ -808,8 +883,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       return;
     }
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (context) => ReaderPage(
+      _animatedPage(
+        slide: file.contentType.startsWith('image/'),
+        (context) => ReaderPage(
           file: file,
           storage: store,
           preferences: _prefs,
@@ -998,7 +1074,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       selected: active,
       button: true,
       child: InkResponse(
-        onTap: () => unawaited(_switch(tab)),
+        onTap: () => unawaited(_switch(tab, animate: true)),
         highlightShape: BoxShape.rectangle,
         borderRadius: BorderRadius.circular(16),
         containedInkWell: true,
@@ -1006,19 +1082,33 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            AnimatedContainer(
-              duration: duration,
-              curve: Curves.easeOut,
+            SizedBox(
               width: 73,
               height: 32,
-              decoration: BoxDecoration(
-                color: active ? p.soft : Colors.transparent,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Icon(
-                _tabIcon(tab),
-                size: 24,
-                color: active ? p.accent : p.muted,
+              child: TweenAnimationBuilder<double>(
+                duration: duration,
+                curve: Curves.easeInOut,
+                tween: Tween(end: active ? 1.0 : 0.0),
+                builder: (context, progress, _) => Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    SizedBox(
+                      width: 32 + 41 * progress,
+                      height: 32,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: p.soft.withValues(alpha: progress),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      _tabIcon(tab),
+                      size: 24,
+                      color: Color.lerp(p.muted, p.accent, progress),
+                    ),
+                  ],
+                ),
               ),
             ),
             const SizedBox(height: 4),
@@ -1396,8 +1486,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     await _guard(
       () => Navigator.push(
         context,
-        MaterialPageRoute<void>(
-          builder: (_) => TrashPage(
+        _animatedPage(
+          (_) => TrashPage(
             cloud: cloud,
             spaces: [_personal, ..._projects].whereType<Space>().toList(),
             errorText: _message,
@@ -2481,6 +2571,52 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     );
   }
 
+  Widget _viewport(Widget body) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: _toolbar(),
+      ),
+      Expanded(child: body),
+    ],
+  );
+
+  Widget _animatedViewport(List<TransferBatch> transfers) {
+    final direction = Directionality.of(context) == TextDirection.ltr
+        ? _viewportSlideDirection
+        : -_viewportSlideDirection;
+    return AnimatedBuilder(
+      animation: _viewportSlide,
+      child: _viewport(_body(transfers)),
+      builder: (context, child) {
+        final previous = _previousViewport;
+        final progress = Curves.easeInOut.transform(_viewportSlide.value);
+        return ClipRect(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              FractionalTranslation(
+                translation: Offset(
+                  _viewportSlide.isAnimating ? direction * (1 - progress) : 0,
+                  0,
+                ),
+                child: child,
+              ),
+              if (previous != null)
+                FractionalTranslation(
+                  translation: Offset(-direction * progress, 0),
+                  child: IgnorePointer(
+                    child: RawImage(image: previous, fit: BoxFit.fill),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final account = _account;
@@ -2526,11 +2662,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _header(),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: _toolbar(),
+              Expanded(
+                child: RepaintBoundary(
+                  key: _viewportBoundary,
+                  child: _animatedViewport(transfers),
+                ),
               ),
-              Expanded(child: _body(transfers)),
             ],
           ),
         ),

@@ -290,8 +290,8 @@ extension _AccountActions on _HomeState {
 
   Future<void> _settings() => Navigator.push(
     context,
-    MaterialPageRoute<void>(
-      builder: (_) => SettingsPage(
+    _animatedPage(
+      (_) => SettingsPage(
         _prefs,
         updates: _updates,
         storage: _store,
