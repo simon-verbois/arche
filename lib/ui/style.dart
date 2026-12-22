@@ -611,23 +611,23 @@ class TypeIcon extends StatelessWidget {
       children: [
         icon,
         PositionedDirectional(
-          top: inset ? 3 : -5,
+          top: inset ? 3 : -3,
           start: inset ? 3 : null,
-          end: inset ? null : -5,
+          end: inset ? null : -3,
           child: Tooltip(
             message: tr(context, 'Favori', 'Favorite'),
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                Icon(Icons.star_rounded, size: 23, color: p.surface),
-                Icon(
-                  Icons.star_rounded,
-                  size: 17,
-                  color: p.dark
-                      ? const Color(0xffffcd78)
-                      : const Color(0xff825217),
+            child: DecoratedBox(
+              decoration: BoxDecoration(color: p.soft, shape: BoxShape.circle),
+              child: SizedBox.square(
+                dimension: 19,
+                child: Center(
+                  child: Icon(
+                    LucideIcons.star,
+                    size: 13,
+                    color: p.dark ? Color.lerp(p.accent, p.ink, .38) : p.accent,
+                  ),
                 ),
-              ],
+              ),
             ),
           ),
         ),

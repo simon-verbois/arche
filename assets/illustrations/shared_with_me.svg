@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="200" height="160" viewBox="0 0 200 160" fill="none">
-  <rect x="28" y="38" width="144" height="84" rx="26" fill="#6c48fe" opacity=".12"/>
-  <path d="M66 27h36l24 24v72a10 10 0 0 1-10 10H66a10 10 0 0 1-10-10V37a10 10 0 0 1 10-10Z" fill="#6c48fe" opacity=".14"/>
-  <path d="M102 27v18a6 6 0 0 0 6 6h18v72a10 10 0 0 1-10 10H66a10 10 0 0 1-10-10V37a10 10 0 0 1 10-10h36l24 24M72 71h37M72 86h22M72 101h15" stroke="#6c48fe" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" opacity=".78"/>
-  <circle cx="139" cy="99" r="26" fill="#6c48fe" opacity=".16"/>
-  <path d="M122 99h32m-22-10-10 10 10 10" stroke="#6c48fe" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <g transform="translate(-12 0)">
+    <path d="M66 27h36l24 24v72a10 10 0 0 1-10 10H66a10 10 0 0 1-10-10V37a10 10 0 0 1 10-10Z" fill="#6c48fe" opacity=".14"/>
+    <path d="M102 27v18a6 6 0 0 0 6 6h18v72a10 10 0 0 1-10 10H66a10 10 0 0 1-10-10V37a10 10 0 0 1 10-10h36l24 24M72 71h37M72 86h22M72 101h15" stroke="#6c48fe" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" opacity=".78"/>
+  </g>
+  <path d="M155 80h-27m9-9-9 9 9 9" stroke="#6c48fe" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

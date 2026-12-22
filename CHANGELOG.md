@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [2026.52.8] - 2026-12-22
+
+### Changed
+
+- Favorite files and folders use the same outlined star as the Favorites tab, on a small badge that follows the light or dark theme.
+- The empty share illustrations use slimmer arrows beside the document, with a transparent background.
+
 ## [2026.52.7] - 2026-12-22
 
 ### Changed
