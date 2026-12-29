@@ -56,6 +56,7 @@ Future<void> main() async {
     ], await rootBundle.loadString('assets/fonts/OFL.txt'));
   });
   await _awaitRecovery();
+  await loadLiquidGlass();
   // Independent startup reads: do them together rather than one after another.
   final sessions = Sessions();
   final loaded = await Future.wait<Object?>([

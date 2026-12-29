@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -17,7 +18,9 @@ class OverlayButton extends StatelessWidget {
     required this.icon,
     required this.onPressed,
     this.busy = false,
+    this.size = kBarControlSize,
   });
+  final double size;
   final String tooltip;
   final IconData icon;
   final VoidCallback? onPressed;
@@ -30,17 +33,18 @@ class OverlayButton extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       child: GlassSurface(
-        color: enabled ? p.accent : p.soft,
-        gradient: enabled ? p.brandGradient : null,
-        opacity: 1,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(kBarControlSize / 3),
-        ),
+        // Frosted glass tinted with the accent, denser than a bar.
+        tint: Color.alphaBlend(
+          p.accent.withValues(alpha: enabled ? .18 : 0),
+          p.surface,
+        ).withValues(alpha: .86),
+        blur: 10,
+        interactive: enabled,
         child: InkWell(
           onTap: enabled ? onPressed : null,
           child: SizedBox(
-            width: kBarControlSize,
-            height: kBarControlSize,
+            width: size,
+            height: size,
             child: busy
                 ? const Center(
                     child: SizedBox.square(
@@ -48,7 +52,7 @@ class OverlayButton extends StatelessWidget {
                       child: CircularProgressIndicator(strokeWidth: 2.5),
                     ),
                   )
-                : Icon(icon, size: 23, color: enabled ? p.onBrand : p.muted),
+                : Icon(icon, size: 26, color: enabled ? p.ink : p.muted),
           ),
         ),
       ),
@@ -69,187 +73,302 @@ Future<T?> floatingActions<T>(
   ),
 );
 
-/// Frosted surface used by the bar and its buttons: a translucent fill over a
-/// light blur of the content scrolling underneath. The child may use ink
-/// effects (InkWell) as usual.
-class GlassSurface extends StatelessWidget {
-  const GlassSurface({
-    super.key,
-    required this.color,
-    required this.shape,
-    required this.child,
-    this.gradient,
-    this.opacity = .78,
-    this.elevation = 0,
-    this.shadowColor = const Color(0x1017231f),
-  });
-  final Color color;
-
-  /// Replaces the flat fill (used for the main actions).
-  final Gradient? gradient;
-  final ShapeBorder shape;
-  final Widget child;
-  final double opacity;
-  final double elevation;
-  final Color shadowColor;
-
-  @override
-  Widget build(BuildContext context) {
-    final surface = DecoratedBox(
-      decoration: BoxDecoration(
-        color: gradient == null ? color.withValues(alpha: opacity) : null,
-        gradient: gradient,
-      ),
-      child: Material(type: MaterialType.transparency, child: child),
-    );
-    return Material(
-      color: Colors.transparent,
-      elevation: elevation,
-      shadowColor: shadowColor,
-      shape: shape,
-      clipBehavior: Clip.antiAlias,
-      child: gradient == null && opacity < 1
-          ? BackdropFilter(
-              filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-              child: surface,
-            )
-          : surface,
-    );
-  }
-}
-
 class NavTab {
   const NavTab(this.icon, this.label);
   final IconData icon;
   final String label;
 }
 
-/// One UI style navigation: a floating pill with icons only, the selected tab
-/// highlighted by its own pill and the page actions inline on the right.
-/// Colors and shapes stay Arche's own.
-class PillNavBar extends StatelessWidget {
-  const PillNavBar({
+/// Height of the tab bar and of the button beside it.
+const double kTabBarHeight = 62;
+
+/// The floating tab bar. A drop of glass marks the current tab: it can be
+/// dragged to another one, and stretches as it travels. While [compact], the
+/// bar shrinks to the current tab, to leave the page to what is being read.
+class GlassTabBar extends StatefulWidget {
+  const GlassTabBar({
     super.key,
     required this.tabs,
     required this.selected,
     required this.onSelected,
-    this.actions,
-    this.actionsWidth = 0,
+    this.compact = false,
+    this.onExpand,
   });
   final List<NavTab> tabs;
+
+  /// -1 when the page is none of the tabs.
   final int selected;
   final ValueChanged<int> onSelected;
-  final Widget? actions;
-
-  /// Space kept for the actions even when a page has none, so the bar keeps
-  /// the same size on every page.
-  final double actionsWidth;
+  final bool compact;
+  final VoidCallback? onExpand;
 
   @override
-  Widget build(BuildContext context) {
+  State<GlassTabBar> createState() => _GlassTabBarState();
+}
+
+class _GlassTabBarState extends State<GlassTabBar>
+    with TickerProviderStateMixin {
+  static const _inset = 5.0;
+
+  /// Where the drop is, in tabs; how much it is lifted; how shrunk the bar is.
+  late final _at = AnimationController.unbounded(
+    vsync: this,
+    value: math.max(0, widget.selected).toDouble(),
+  );
+  late final _lift = AnimationController.unbounded(vsync: this);
+  late final _shrink = AnimationController.unbounded(
+    vsync: this,
+    value: widget.compact ? 1 : 0,
+  );
+  double _tabWidth = 1, _dragSpeed = 0;
+
+  bool get _still => MediaQuery.disableAnimationsOf(context);
+
+  void _move(AnimationController controller, double target) {
+    if (_still) {
+      controller.value = target;
+    } else {
+      controller.springTo(target);
+    }
+  }
+
+  @override
+  void didUpdateWidget(GlassTabBar old) {
+    super.didUpdateWidget(old);
+    if (old.selected != widget.selected && widget.selected >= 0) {
+      _move(_at, widget.selected.toDouble());
+    }
+    if (old.compact != widget.compact) {
+      _move(_shrink, widget.compact ? 1 : 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _at.dispose();
+    _lift.dispose();
+    _shrink.dispose();
+    super.dispose();
+  }
+
+  int _tabAt(double dx) =>
+      ((dx - _inset) / _tabWidth).floor().clamp(0, widget.tabs.length - 1);
+
+  void _choose(int index) {
+    _move(_at, index.toDouble());
+    _move(_lift, 0);
+    widget.onSelected(index);
+    // The choice may be refused: come back to the tab that is really shown.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.selected >= 0 && widget.selected != index) {
+        _move(_at, widget.selected.toDouble());
+      }
+    });
+  }
+
+  void _drag(double dx) {
+    final to = ((dx - _inset) / _tabWidth - .5).clamp(
+      -.12,
+      widget.tabs.length - .88,
+    );
+    _dragSpeed = (to - _at.value) * 60;
+    _at.value = to;
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: kTabBarHeight,
+    child: LayoutBuilder(
+      builder: (context, constraints) {
+        final full = constraints.maxWidth;
+        _tabWidth = (full - 2 * _inset) / widget.tabs.length;
+        return AnimatedBuilder(
+          animation: Listenable.merge([_at, _lift, _shrink]),
+          builder: (context, _) => _bar(context, full),
+        );
+      },
+    ),
+  );
+
+  Widget _bar(BuildContext context, double full) {
     final p = Palette.of(context);
-    final duration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 180);
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: Row(
-          children: [
-            Expanded(
-              child: GlassSurface(
-                color: p.bg,
-                opacity: .45,
-                shape: StadiumBorder(side: BorderSide(color: p.line)),
-                child: SizedBox(
-                  height: kBarControlSize,
-                  child: Padding(
-                    // Tabs add 2 on each side: 2 + 2 here = 4, the same gap
-                    // as above and below the selected pill.
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 2,
-                      vertical: 4,
-                    ),
-                    child: Row(
-                      children: [
-                        for (var i = 0; i < tabs.length; i++)
-                          Expanded(
-                            child: _PillTab(
-                              tab: tabs[i],
-                              active: i == selected,
-                              duration: duration,
-                              onTap: () => onSelected(i),
+    final shrink = _shrink.value;
+    final compact = widget.compact;
+    final width = math.max(
+      kTabBarHeight,
+      ui.lerpDouble(full, kTabBarHeight, shrink)!,
+    );
+    // The drop leaves the bar while held or travelling.
+    final speed = _at.isAnimating || _lift.value > .01
+        ? (_at.isAnimating ? _at.velocity : _dragSpeed).abs()
+        : 0.0;
+    final lift = math.max(_lift.value, (speed / 8).clamp(0.0, 1.0));
+    final stretch = (speed * .035).clamp(0.0, .3);
+    final dropWidth = _tabWidth * (1 + stretch + .08 * lift);
+    final dropHeight = 52 + 22 * lift - 26 * stretch * lift;
+    final dropLeft =
+        _inset + _at.value * _tabWidth - (dropWidth - _tabWidth) / 2;
+    final shown = widget.selected >= 0 && shrink < .5;
+    final labels = (1 - shrink * 2.5).clamp(0.0, 1.0);
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTapDown: (details) {
+          if (compact) return;
+          _move(_lift, 1);
+          _move(_at, _tabAt(details.localPosition.dx).toDouble());
+        },
+        onTapUp: (details) => compact
+            ? widget.onExpand?.call()
+            : _choose(_tabAt(details.localPosition.dx)),
+        onTapCancel: () {
+          _move(_lift, 0);
+          if (widget.selected >= 0) _move(_at, widget.selected.toDouble());
+        },
+        onHorizontalDragStart: compact
+            ? null
+            : (details) {
+                _move(_lift, 1);
+                _drag(details.localPosition.dx);
+              },
+        onHorizontalDragUpdate: compact
+            ? null
+            : (details) => _drag(details.localPosition.dx),
+        onHorizontalDragEnd: compact
+            ? null
+            : (details) => _choose(
+                (_at.value +
+                        details.velocity.pixelsPerSecond.dx / _tabWidth * .08)
+                    .round()
+                    .clamp(0, widget.tabs.length - 1),
+              ),
+        child: SizedBox(
+          width: width,
+          height: kTabBarHeight,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              const Positioned.fill(
+                child: GlassSurface(child: SizedBox.expand()),
+              ),
+              Positioned.fill(
+                child: ClipRect(
+                  child: OverflowBox(
+                    alignment: AlignmentDirectional.centerStart,
+                    minWidth: full,
+                    maxWidth: full,
+                    child: IgnorePointer(
+                      ignoring: compact,
+                      child: ExcludeSemantics(
+                        excluding: compact,
+                        child: Opacity(
+                          opacity: labels,
+                          child: Padding(
+                            padding: const EdgeInsets.all(_inset),
+                            child: Row(
+                              textDirection: TextDirection.ltr,
+                              children: [
+                                for (var i = 0; i < widget.tabs.length; i++)
+                                  Expanded(child: _tab(p, i)),
+                              ],
                             ),
                           ),
-                      ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-            if (actionsWidth > 0) ...[
-              const SizedBox(width: 12),
-              SizedBox(
-                width: actionsWidth,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [?actions],
+              // The icon of the current tab, as the others fade out and back.
+              if (labels < 1)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: Semantics(
+                      button: compact,
+                      label: compact
+                          ? widget.tabs[math.max(0, widget.selected)].label
+                          : null,
+                      onTap: compact ? widget.onExpand : null,
+                      child: Opacity(
+                        opacity: 1 - labels,
+                        child: Icon(
+                          widget.tabs[math.max(0, widget.selected)].icon,
+                          size: 25,
+                          color: p.accent,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ] else if (actions != null) ...[
-              const SizedBox(width: 12),
-              actions!,
+              // Held, it is a clear lens over them.
+              if (shown && lift > .02)
+                Positioned(
+                  left: dropLeft,
+                  top: (kTabBarHeight - dropHeight) / 2,
+                  width: dropWidth,
+                  height: dropHeight,
+                  child: IgnorePointer(
+                    // No Opacity here: the lens would no longer see the bar.
+                    child: GlassSurface(
+                      blur: 0,
+                      shadow: false,
+                      zoom: 1 + .16 * lift.clamp(0, 1),
+                      tint: const Color(0x0affffff),
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
+                ),
             ],
-          ],
+          ),
         ),
       ),
     );
   }
-}
 
-class _PillTab extends StatelessWidget {
-  const _PillTab({
-    required this.tab,
-    required this.active,
-    required this.duration,
-    required this.onTap,
-  });
-  final NavTab tab;
-  final bool active;
-  final Duration duration;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = Palette.of(context);
+  Widget _tab(Palette p, int index) {
+    final tab = widget.tabs[index];
+    final near = widget.selected < 0
+        ? 0.0
+        : (1 - (_at.value - index).abs()).clamp(0.0, 1.0);
+    final color = Color.lerp(p.muted, p.accent, near)!;
     return Semantics(
-      selected: active,
+      selected: index == widget.selected,
       button: true,
-      label: tab.label,
-      excludeSemantics: true,
-      child: Tooltip(
-        message: tab.label,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: duration,
-            curve: Curves.easeOut,
-            margin: const EdgeInsets.symmetric(horizontal: 2),
-            decoration: BoxDecoration(
-              color: active
-                  ? p.accent.withValues(alpha: .14)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            alignment: Alignment.center,
-            child: TweenAnimationBuilder<Color?>(
-              duration: duration,
-              tween: ColorTween(end: active ? p.accent : p.muted),
-              builder: (context, color, _) =>
-                  Icon(tab.icon, size: 23, color: color),
-            ),
+      onTap: () => _choose(index),
+      child: FocusableActionDetector(
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              _choose(index);
+              return null;
+            },
+          ),
+        },
+        child: SizedBox(
+          height: 52,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              SizedBox(
+                height: 28,
+                child: Icon(tab.icon, size: 22, color: color),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                tab.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: appFont,
+                  fontSize: 12,
+                  height: 16 / 12,
+                  fontWeight: FontWeight.w500,
+                  color: color,
+                ),
+              ),
+            ],
           ),
         ),
       ),

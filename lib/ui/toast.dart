@@ -166,7 +166,7 @@ class _ToastHostState extends State<ToastHost> with WidgetsBindingObserver {
   );
 }
 
-const _toastInk = Color(0xff1b1a23);
+const _toastInk = Color(0xff06202a);
 
 class _ToastTile extends StatelessWidget {
   const _ToastTile({
@@ -201,12 +201,9 @@ class _ToastTile extends StatelessWidget {
         ),
         child: Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: Material(
-            color: p.positive,
-            elevation: 0,
-            shadowColor: Colors.transparent,
-            surfaceTintColor: Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
+          child: GlassSurface(
+            radius: 26,
+            tint: p.positive.withValues(alpha: .86),
             child: Padding(
               padding: EdgeInsets.fromLTRB(
                 16,

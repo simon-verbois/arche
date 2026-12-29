@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'dart:ui' show SemanticsRole;
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../cloud/opencloud.dart';
+import 'glass.dart';
 import 'localizations.dart';
+
+export 'glass.dart';
 
 part 'overlay_menu.dart';
 
@@ -31,26 +35,25 @@ class Palette {
   final bool dark;
   static Palette of(BuildContext context) =>
       Palette(Theme.of(context).brightness == Brightness.dark);
-  // Colors follow the reference app: a deep violet-gray, a violet accent and
-  // orange folders.
-  Color get bg => dark ? const Color(0xff1b1a23) : Colors.white;
-  Color get surface => dark ? const Color(0xff25232e) : const Color(0xfff6f5f9);
-  Color get ink => dark ? Colors.white : const Color(0xff0c0c14);
-  Color get muted => dark ? const Color(0xffb3b1bd) : const Color(0xff635f6e);
-  Color get line => dark ? const Color(0xff393841) : const Color(0xffe3e1ea);
-  Color get accent => const Color(0xff6c48fe);
-  Color get onAccent => Colors.white;
-  Color get soft => dark ? const Color(0xff2c2a39) : const Color(0xffe9e4ff);
+  // Deep navy behind the glass, the cyan of the logo on top.
+  Color get bg => dark ? const Color(0xff070a12) : const Color(0xfff2f5fa);
+  Color get surface => dark ? const Color(0xff111829) : Colors.white;
+  Color get ink => dark ? const Color(0xfff5f8fd) : const Color(0xff0c1424);
+  Color get muted => dark ? const Color(0xffa9b5ca) : const Color(0xff55627a);
+  Color get line => dark ? const Color(0xff26324a) : const Color(0xffdbe2ee);
+  Color get accent => dark ? const Color(0xff6fe6ee) : const Color(0xff08799c);
+  Color get onAccent => dark ? const Color(0xff04222b) : Colors.white;
+  Color get soft => dark ? const Color(0xff17283a) : const Color(0xffd8edf5);
 
   /// Side drawer, darker than the page.
-  Color get drawer => dark ? const Color(0xff0c0b14) : Colors.white;
+  Color get drawer => dark ? const Color(0xff0a0f1c) : Colors.white;
 
   /// Chips and tracks: account card of the drawer, storage bar.
-  Color get chip => dark ? const Color(0xff3a3647) : const Color(0xffe9e7f0);
+  Color get chip => dark ? const Color(0xff1c263c) : const Color(0xffe6ecf5);
 
   /// Confirmation message at the bottom of the screen.
-  Color get positive => const Color(0xff5bbda0);
-  Color get folder => const Color(0xfff4a425);
+  Color get positive => const Color(0xff7be495);
+  Color get folder => const Color(0xfff7b23b);
 
   /// The logo gradient, for the main actions, with the logo's navy on top.
   LinearGradient get brandGradient => const LinearGradient(
@@ -101,7 +104,10 @@ class Palette {
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(28),
+          side: BorderSide(color: line),
+        ),
         titleTextStyle: TextStyle(
           fontFamily: appFont,
           color: ink,
@@ -114,7 +120,7 @@ class Palette {
         color: surface,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(22),
           side: BorderSide(color: line),
         ),
       ),
@@ -124,7 +130,7 @@ class Palette {
         dragHandleColor: line,
         modalElevation: 12,
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
@@ -135,15 +141,15 @@ class Palette {
         labelStyle: TextStyle(color: muted, fontSize: 12),
         hintStyle: TextStyle(color: muted),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(18),
           borderSide: BorderSide(color: line),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(18),
           borderSide: BorderSide(color: line),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(18),
           borderSide: BorderSide(color: accent, width: 2),
         ),
       ),
@@ -157,7 +163,10 @@ class Palette {
           fontSize: 15,
         ),
         actionTextColor: const Color(0xff1b1a23),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: const StadiumBorder(),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(shape: const StadiumBorder()),
       ),
       listTileTheme: ListTileThemeData(
         iconColor: muted,
@@ -169,7 +178,7 @@ class Palette {
         ),
         subtitleTextStyle: TextStyle(
           fontFamily: appFont,
-          color: dark ? const Color(0xff8d8b99) : muted,
+          color: muted,
           fontSize: 14,
         ),
         contentPadding: const EdgeInsets.symmetric(horizontal: 16),
@@ -692,6 +701,37 @@ class AvatarRing extends StatelessWidget {
     ),
     child: child,
   );
+}
+
+/// A rounded progress bar filled with the logo's gradient.
+class GlowProgress extends StatelessWidget {
+  const GlowProgress({super.key, required this.value});
+  final double value;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Semantics(
+      value: '${(value * 100).round()}%',
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(3),
+        child: ColoredBox(
+          color: p.chip,
+          child: SizedBox(
+            width: double.infinity,
+            height: 5,
+            child: FractionallySizedBox(
+              alignment: AlignmentDirectional.centerStart,
+              widthFactor: value.clamp(0, 1),
+              child: DecoratedBox(
+                decoration: BoxDecoration(gradient: p.brandGradient),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class Panel extends StatelessWidget {
@@ -1299,7 +1339,7 @@ Future<T?> archeSheet<T>(
     barrierColor: const Color(0x99000000),
     elevation: 0,
     builder: (context) => _SheetFrame(
-      surface: p.bg,
+      surface: p.surface,
       line: p.line,
       statusBar: statusBar,
       header:
@@ -1387,18 +1427,16 @@ class _SheetFrameState extends State<_SheetFrame> {
       ),
     );
     return TweenAnimationBuilder<double>(
-      tween: Tween(end: _full ? 0 : 16),
+      tween: Tween(end: _full ? 0 : 32),
       duration: const Duration(milliseconds: 150),
-      builder: (context, radius, child) => Material(
-        color: widget.surface,
-        elevation: 0,
-        shadowColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(radius)),
+      builder: (context, radius, child) => GlassSurface(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(radius)),
+        tint: widget.surface.withValues(
+          alpha: Theme.of(context).brightness == Brightness.dark ? .72 : .9,
         ),
-        child: child,
+        blur: 14,
+        shadow: false,
+        child: child!,
       ),
       child: inner,
     );
@@ -1488,7 +1526,7 @@ ButtonStyle sheetPrimaryStyle(BuildContext context) {
     foregroundColor: p.onAccent,
     minimumSize: const Size.fromHeight(45),
     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    shape: const StadiumBorder(),
     textStyle: TextStyle(fontFamily: appFont, fontWeight: FontWeight.w500),
   );
 }
@@ -1500,7 +1538,7 @@ ButtonStyle sheetSecondaryStyle(BuildContext context) {
     side: BorderSide(color: p.line),
     minimumSize: const Size.fromHeight(44),
     padding: const EdgeInsets.all(12),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    shape: const StadiumBorder(),
   );
 }
 

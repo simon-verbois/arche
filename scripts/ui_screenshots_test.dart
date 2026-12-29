@@ -25,6 +25,7 @@ import 'package:arche/cloud/session.dart';
 import 'package:arche/cloud/updates.dart';
 import 'package:arche/main.dart';
 import 'package:arche/ui/image_embed.dart';
+import 'package:arche/ui/nav_bar.dart';
 import 'package:arche/ui/preferences.dart';
 import 'package:arche/ui/style.dart';
 import 'package:arche/ui/text_editor.dart';
@@ -686,6 +687,8 @@ void main() {
   tearDown(dispatcher.clearPlatformBrightnessTestValue);
 
   setUpAll(() async {
+    // With --enable-impeller, the surfaces refract as on the phone.
+    await loadLiquidGlass();
     for (final (family, asset) in [
       ('Inter', 'assets/fonts/Inter.ttf'),
       ('MaterialIcons', 'fonts/MaterialIcons-Regular.otf'),
@@ -989,7 +992,7 @@ void main() {
       final receipts = find.text('Receipts');
       final search = find.byTooltip('Search');
       final add = find.byTooltip('Add');
-      final addButton = find.widgetWithIcon(IconButton, LucideIcons.plus);
+      final addButton = find.widgetWithIcon(OverlayButton, LucideIcons.plus);
       final sort = find.byTooltip('Sort');
       final firstRowOrigin = tester.getTopLeft(archive);
       final searchRect = tester.getRect(search);
@@ -1018,16 +1021,18 @@ void main() {
       }
 
       expectFavoriteStar();
-      expect(tester.widget<IconButton>(addButton).onPressed, isNotNull);
+      expect(tester.widget<OverlayButton>(addButton).onPressed, isNotNull);
 
       await tester.tap(archive);
       await tester.pump();
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
       expectControlsInPlace();
-      expect(tester.widget<IconButton>(addButton).onPressed, isNull);
+      expect(tester.widget<OverlayButton>(addButton).onPressed, isNull);
 
       archives.complete();
       await tester.runAsync(() => _waitFor(tester, receipts));
+      // Let the folder finish sliding in.
+      await tester.pumpAndSettle();
       expect(tester.getTopLeft(receipts), firstRowOrigin);
       expectControlsInPlace();
       await tester.pump(const Duration(milliseconds: 100));
@@ -1035,7 +1040,7 @@ void main() {
       await _capture('folder-stable-enter');
 
       await _systemBack(tester);
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(tester.getTopLeft(archive), firstRowOrigin);
       expectControlsInPlace();
       await tester.pump(const Duration(milliseconds: 100));
@@ -1926,6 +1931,73 @@ void main() {
     });
   }
 
+  for (final dark in [true, false]) {
+    final theme = dark ? 'dark' : 'light';
+    testWidgets('liquid glass: bars over a scrolled list ($theme)', (
+      tester,
+    ) async {
+      _delay = Duration.zero;
+      dispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      _holdUploads = Completer<void>();
+      final saved = _names;
+      _names = [
+        for (var i = 1; i <= 4; i++) ('Folder $i', true),
+        for (var i = 1; i <= 14; i++) ('Holiday picture $i.png', false),
+      ];
+      final (preferences, sessions, server) = await setup(
+        tester,
+        const Size(393, 851),
+        uploads: const [('Birthday video.mp4', 30 * 1024 * 1024)],
+      );
+      try {
+        await launch(
+          tester,
+          preferences,
+          sessions,
+          server,
+          ready: find.text('Folder 1'),
+        );
+        await access(tester, server, () => _pumpReal(tester, 1500));
+        await _capture('glass-1-upload-$theme');
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, -330));
+        await _settle(tester, 1200);
+        await _capture('glass-2-scrolled-$theme');
+        // The button half way to its menu, then the menu.
+        await tester.tap(find.byTooltip('Add'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 90));
+        await _capture('glass-3-morph-$theme');
+        await _settle(tester, 600);
+        await _capture('glass-4-add-$theme');
+        await tester.tap(find.byTooltip('Close'));
+        await _settle(tester, 600);
+        // Back up, the tab bar returns: hold its drop between two tabs.
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, 90));
+        await _settle(tester, 900);
+        final from = tester.getCenter(find.text('Files').last);
+        final finger = await tester.startGesture(from);
+        await tester.pump(const Duration(milliseconds: 300));
+        for (var i = 0; i < 10; i++) {
+          await finger.moveBy(const Offset(9, 0));
+          await tester.pump(const Duration(milliseconds: 40));
+        }
+        await tester.pump(const Duration(milliseconds: 500));
+        await _capture('glass-5-drop-$theme');
+        await finger.up();
+        await _settle(tester, 900);
+      } finally {
+        _holdUploads?.complete();
+        _holdUploads = null;
+        _names = saved;
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 5));
+        await tester.runAsync(() => server.close(force: true));
+      }
+    });
+  }
+
   testWidgets('uploads in progress show in their folder', (tester) async {
     _delay = Duration.zero;
     _holdUploads = Completer<void>();
@@ -2408,7 +2480,7 @@ void main() {
         await step(() => tester.tap(find.text('Name')));
         await tester.pumpAndSettle();
         await step(() => tester.tap(find.byTooltip('Add')));
-        expect(find.widgetWithText(ActionRow, 'Import files'), findsOneWidget);
+        expect(find.text('Import files'), findsOneWidget);
         await _capture('home-add-sheet-$name');
         await step(() => tester.tap(find.text('Create a folder')));
         await step(() => tester.tap(find.text('Cancel')));
@@ -2461,7 +2533,12 @@ void main() {
         expect(find.byType(TextField), findsOneWidget);
         await step(() => _systemBack(tester));
 
-        await step(() => tester.tapAt(const Offset(188, 400)));
+        // Back left the reader: open the file again.
+        if (find.byType(PdfViewer).evaluate().isEmpty) {
+          await step(() => tester.tap(find.text('Garden plan.pdf')));
+        } else {
+          await step(() => tester.tapAt(const Offset(188, 400)));
+        }
         await step(() => _pumpReal(tester, 400));
         await _capture('readers-pdf-2-fullscreen-$name');
         if (!dark) {

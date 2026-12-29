@@ -270,7 +270,7 @@ void main() {
                   .controller!
                   .position;
               final dragStart =
-                  tester.getTopLeft(scrollView) + const Offset(100, 45);
+                  tester.getTopLeft(scrollView) + const Offset(100, 110);
               expect(position.maxScrollExtent, 0);
               final first = find.text('file 1.txt');
               final firstRow = tester.getRect(first);
@@ -403,13 +403,14 @@ void main() {
 
                 await tester.tap(find.text('Shares'));
                 await tester.pump();
-                final sharedWithMe = find.text('Shared with me');
-                final startX = tester.getTopLeft(sharedWithMe).dx;
+                // The page slides in under the floating tabs, which stay put.
                 await tester.pump(const Duration(milliseconds: 155));
-                final middleX = tester.getTopLeft(sharedWithMe).dx;
+                expect(find.byType(RawImage), findsOneWidget);
+                final sharedWithMe = find.text('Shared with me');
+                final tabX = tester.getTopLeft(sharedWithMe).dx;
                 await tester.pump(const Duration(milliseconds: 200));
-                expect(middleX, lessThan(startX));
-                expect(tester.getTopLeft(sharedWithMe).dx, lessThan(middleX));
+                expect(find.byType(RawImage), findsNothing);
+                expect(tester.getTopLeft(sharedWithMe).dx, tabX);
               }
             }, _FixtureNetwork(server.port)),
           );

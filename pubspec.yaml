@@ -1,7 +1,7 @@
 name: arche
 description: Client mobile indépendant pour OpenCloud.
 publish_to: none
-version: 2026.52.10+2026520010
+version: 2026.53.1+2026530001
 
 environment:
   sdk: ^3.13.5
@@ -47,6 +47,8 @@ dev_dependencies:
   flutter_lints: ^6.0.0
 flutter:
   uses-material-design: true
+  shaders:
+    - shaders/liquid_glass.frag
   fonts:
     - family: Inter
       fonts:

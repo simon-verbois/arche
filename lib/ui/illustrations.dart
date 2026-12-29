@@ -89,7 +89,7 @@ class _DownloadIllustrationPainter extends CustomPainter {
       )
       ..addOval(const Rect.fromLTWH(28, 38, 52, 52))
       ..addOval(const Rect.fromLTWH(54, 20, 66, 66));
-    canvas.drawPath(cloud, Paint()..color = const Color(0xff45485c));
+    canvas.drawPath(cloud, Paint()..color = const Color(0xff334366));
 
     final white = Paint()
       ..color = Colors.white

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dark glass: the background of assets/brand/arche-icon.svg. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape><gradient android:angle="315" android:startColor="#2A3550" android:endColor="#090D18" /></shape></item>
+    <item><shape><gradient android:type="radial" android:centerX="0.3" android:centerY="0.26" android:gradientRadius="42dp" android:startColor="#5232D4CF" android:endColor="#0032D4CF" /></shape></item>
+    <item><shape><gradient android:type="radial" android:centerX="0.76" android:centerY="0.78" android:gradientRadius="46dp" android:startColor="#6B7C5CFF" android:endColor="#007C5CFF" /></shape></item>
+    <item><shape><gradient android:angle="270" android:startColor="#38FFFFFF" android:centerColor="#00FFFFFF" android:endColor="#00FFFFFF" /></shape></item>
+</layer-list>

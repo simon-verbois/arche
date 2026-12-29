@@ -19,12 +19,12 @@ Future<T?> anchoredActions<T>(
       target.localToGlobal(Offset.zero, ancestor: overlay) & target.size;
   final initialBounds = bounds();
   final themes = InheritedTheme.capture(from: anchor, to: navigator.context);
-  final route = RawDialogRoute<T>(
+  final route = _MorphRoute<T>(
     barrierColor: Colors.transparent,
     barrierLabel: MaterialLocalizations.of(anchor).modalBarrierDismissLabel,
     transitionDuration: MediaQuery.disableAnimationsOf(anchor)
         ? Duration.zero
-        : const Duration(milliseconds: 220),
+        : const Duration(milliseconds: 360),
     traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
     transitionBuilder: (_, _, _, child) => child,
     pageBuilder: (context, animation, _) => themes.wrap(
@@ -51,6 +51,31 @@ Future<T?> anchoredActions<T>(
   final picked = await navigator.push(route);
   await route.completed;
   return picked;
+}
+
+/// Opens with a bounce, closes faster: what was picked should not wait.
+class _MorphRoute<T> extends RawDialogRoute<T> {
+  _MorphRoute({
+    required super.pageBuilder,
+    required super.barrierColor,
+    required super.barrierLabel,
+    required super.transitionDuration,
+    required super.traversalEdgeBehavior,
+    required super.transitionBuilder,
+  });
+
+  @override
+  Duration get reverseTransitionDuration => transitionDuration * .6;
+}
+
+class _Overshoot extends Curve {
+  const _Overshoot();
+
+  @override
+  double transformInternal(double t) {
+    final u = t - 1;
+    return 1 + u * u * (2.1 * u + 1.1);
+  }
 }
 
 class _ActionsOverlay<T> extends StatelessWidget {
@@ -103,91 +128,139 @@ class _ActionsOverlay<T> extends StatelessWidget {
     final spaceBelow = bottom - button.bottom - gap;
     final above = spaceAbove >= spaceBelow;
     final width = math.min(300.0, right - left);
-    final progress = animation.drive(CurveTween(curve: Curves.easeInOutCubic));
+    // The panel grows out of the button, overshooting a little, and goes back
+    // into it without bouncing.
+    final progress = CurvedAnimation(
+      parent: animation,
+      curve: const _Overshoot(),
+      reverseCurve: Curves.easeInCubic,
+    );
+    final panelLeft = (ltr ? button.right - width : button.left).clamp(
+      left,
+      right - width,
+    );
     final close = () => Navigator.pop(context);
     return Stack(
       children: [
-        Positioned(
-          left: (ltr ? button.right - width : button.left).clamp(
-            left,
-            right - width,
-          ),
-          width: width,
-          top: above ? null : button.bottom + gap,
-          bottom: above ? size.height - button.top + gap : null,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: math.max(0, above ? spaceAbove : spaceBelow),
-            ),
-            child: Material(
-              color: palette.surface,
-              elevation: 6,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-                side: BorderSide(color: palette.line),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: SizeTransition(
-                sizeFactor: progress,
-                alignment: above ? Alignment.bottomCenter : Alignment.topCenter,
-                child: Semantics(
-                  container: true,
-                  explicitChildNodes: true,
-                  role: SemanticsRole.menu,
-                  child: ListView(
-                    primary: false,
-                    shrinkWrap: true,
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    children: [
-                      ?header,
-                      for (final item in actions) ...[
-                        if (dividersBefore.contains(item.value))
-                          const SheetDivider(),
-                        PopupMenuItem<T>(
-                          value: item.value,
-                          child: Row(
-                            children: [
-                              Icon(
-                                item.icon,
-                                size: 19,
-                                color: item.danger
-                                    ? palette.danger
-                                    : palette.muted,
-                              ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      item.label,
-                                      style: TextStyle(
-                                        fontSize: 14,
-                                        color: item.danger
-                                            ? palette.danger
-                                            : palette.ink,
-                                      ),
-                                    ),
-                                    if (item.detail case final detail?)
-                                      Text(
-                                        detail,
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          color: palette.muted,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              ?trailing?.call(item.value),
-                            ],
-                          ),
+        AnimatedBuilder(
+          animation: progress,
+          builder: (context, panel) {
+            final t = progress.value;
+            final grown = t.clamp(0.0, 1.0);
+            // From the edges of the button to those of the open panel.
+            final edge = ui.lerpDouble(
+              above ? size.height - button.bottom : button.top,
+              above ? size.height - button.top + gap : button.bottom + gap,
+              t,
+            )!;
+            final side = ltr
+                ? ui.lerpDouble(
+                    size.width - button.right,
+                    size.width - panelLeft - width,
+                    grown,
+                  )!
+                : ui.lerpDouble(button.left, panelLeft, grown)!;
+            return Positioned(
+              left: ltr ? null : side,
+              right: ltr ? side : null,
+              top: above ? null : edge,
+              bottom: above ? edge : null,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: math.max(0, above ? spaceAbove : spaceBelow),
+                ),
+                child: GlassSurface(
+                  // The glass only looks behind once the panel stopped growing.
+                  live: animation.isCompleted,
+                  radius: ui.lerpDouble(button.shortestSide / 2, 28, grown)!,
+                  blur: 14,
+                  // Denser than a bar: the rows underneath must not compete
+                  // with the labels.
+                  tint: palette.surface.withValues(
+                    alpha: palette.dark ? .72 : .9,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minWidth: math.min(button.width, width),
+                      minHeight: button.height * (1 - grown),
+                    ),
+                    child: Align(
+                      alignment: above
+                          ? AlignmentDirectional.bottomEnd
+                          : AlignmentDirectional.topEnd,
+                      widthFactor: ui.lerpDouble(button.width / width, 1, t),
+                      heightFactor: math.max(0, t),
+                      child: Opacity(
+                        opacity: ((grown - .25) / .75).clamp(0, 1),
+                        // Drawn at the size of the glass while it grows.
+                        child: Transform.scale(
+                          scale: ui.lerpDouble(button.width / width, 1, grown)!,
+                          alignment:
+                              (above
+                                      ? AlignmentDirectional.bottomEnd
+                                      : AlignmentDirectional.topEnd)
+                                  .resolve(Directionality.of(context)),
+                          child: SizedBox(width: width, child: panel),
                         ),
-                      ],
-                    ],
+                      ),
+                    ),
                   ),
                 ),
               ),
+            );
+          },
+          child: Semantics(
+            container: true,
+            explicitChildNodes: true,
+            role: SemanticsRole.menu,
+            child: ListView(
+              primary: false,
+              shrinkWrap: true,
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              children: [
+                ?header,
+                for (final item in actions) ...[
+                  if (dividersBefore.contains(item.value)) const SheetDivider(),
+                  PopupMenuItem<T>(
+                    value: item.value,
+                    child: Row(
+                      children: [
+                        Icon(
+                          item.icon,
+                          size: 19,
+                          color: item.danger ? palette.danger : palette.muted,
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.label,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: item.danger
+                                      ? palette.danger
+                                      : palette.ink,
+                                ),
+                              ),
+                              if (item.detail case final detail?)
+                                Text(
+                                  detail,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: palette.muted,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        ?trailing?.call(item.value),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
         ),

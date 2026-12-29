@@ -154,7 +154,7 @@ class SettingsPage extends StatelessWidget {
         );
         TextStyle hint() => TextStyle(
           color: Palette.of(context).dark
-              ? const Color(0xff8d8b99)
+              ? const Color(0xff8b97ad)
               : Palette.of(context).muted,
           fontSize: 14,
         );

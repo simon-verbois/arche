@@ -169,7 +169,7 @@ class _PdfReaderState extends State<_PdfReader> {
           child: IgnorePointer(
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: const Color(0xff332d46),
+                color: const Color(0xcc0f1728),
                 borderRadius: BorderRadius.circular(7),
               ),
               child: Padding(

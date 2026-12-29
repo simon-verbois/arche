@@ -562,77 +562,103 @@ class _ReaderPageState extends State<ReaderPage>
     final size = _file.size;
     final visualReader = _isImage || categoryFor(_file.extension) == 'pdf';
     final fileMenu = visualReader ? widget.fileMenu : null;
+    // Floating capsules: the document goes on behind them.
+    Widget actions(List<Widget> children) => GlassSurface(
+      interactive: true,
+      child: Row(mainAxisSize: MainAxisSize.min, children: children),
+    );
     return AppBar(
-      backgroundColor: p.bg,
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      scrolledUnderElevation: 0,
       toolbarHeight: _readerToolbarHeight,
-      leadingWidth: 48,
-      titleSpacing: 0,
-      shape: Border(bottom: BorderSide(color: p.line)),
+      leadingWidth: 60,
+      titleSpacing: 6,
       leading: Padding(
-        padding: const EdgeInsets.only(left: 10),
-        child: ArcheIconButton(
-          icon: LucideIcons.arrowLeft,
-          tooltip: t('Retour', 'Back'),
-          onPressed: () => Navigator.of(context).pop(),
+        padding: const EdgeInsets.only(left: 12),
+        child: Center(
+          child: GlassSurface(
+            interactive: true,
+            child: ArcheIconButton(
+              icon: LucideIcons.arrowLeft,
+              tooltip: t('Retour', 'Back'),
+              radius: 24,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ),
         ),
       ),
       actions: [
-        if (visualReader && _file.downloadable)
-          IconButton(
-            tooltip: t('Ouvrir dans…', 'Open in…'),
-            icon: const Icon(LucideIcons.externalLink),
-            onPressed: _openExternally,
-          ),
-        IconButton(
-          tooltip: t('Actions', 'Actions'),
-          icon: const Icon(LucideIcons.ellipsisVertical),
-          onPressed: () async {
-            final file = _file;
-            final entries = await _menu(includeShare: fileMenu == null);
-            if (!mounted ||
-                !_chrome.value ||
-                _file != file ||
-                ModalRoute.of(context)?.isCurrent != true) {
-              return;
-            }
-            if (fileMenu != null) {
-              var current = file;
-              await fileMenu(context, file, entries, (updated) {
-                if (!mounted || _file != current) return;
-                setState(() {
-                  if (_isImage && _photoIndex >= 0) {
-                    _photos[_photoIndex] = updated;
-                  }
-                  _file = updated;
-                  current = updated;
-                });
-              });
-              return;
-            }
-            final action = await actionSheet(context, file.name, entries);
-            if (mounted && action != null) await action();
-          },
-        ),
-      ],
-      title: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            _file.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-          ),
-          if (size != null && !_isVideo && !visualReader)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                units(context, size),
-                style: TextStyle(fontSize: 11.5, color: p.muted),
-              ),
+        actions([
+          if (visualReader && _file.downloadable)
+            IconButton(
+              tooltip: t('Ouvrir dans…', 'Open in…'),
+              icon: const Icon(LucideIcons.externalLink),
+              onPressed: _openExternally,
             ),
-        ],
+          IconButton(
+            tooltip: t('Actions', 'Actions'),
+            icon: const Icon(LucideIcons.ellipsisVertical),
+            onPressed: () async {
+              final file = _file;
+              final entries = await _menu(includeShare: fileMenu == null);
+              if (!mounted ||
+                  !_chrome.value ||
+                  _file != file ||
+                  ModalRoute.of(context)?.isCurrent != true) {
+                return;
+              }
+              if (fileMenu != null) {
+                var current = file;
+                await fileMenu(context, file, entries, (updated) {
+                  if (!mounted || _file != current) return;
+                  setState(() {
+                    if (_isImage && _photoIndex >= 0) {
+                      _photos[_photoIndex] = updated;
+                    }
+                    _file = updated;
+                    current = updated;
+                  });
+                });
+                return;
+              }
+              final action = await actionSheet(context, file.name, entries);
+              if (mounted && action != null) await action();
+            },
+          ),
+        ]),
+        const SizedBox(width: 12),
+      ],
+      title: GlassSurface(
+        interactive: true,
+        child: Container(
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _file.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (size != null && !_isVideo && !visualReader)
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Text(
+                    units(context, size),
+                    style: TextStyle(fontSize: 11.5, color: p.muted),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }

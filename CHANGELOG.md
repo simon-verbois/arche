@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [2026.53.1] - 2026-12-29
+
+### Added
+- Uploads in a folder now sit on their own card with a gradient progress bar.
+
+### Changed
+- New liquid glass look: floating navigation, title and action capsules that the content scrolls behind, in deep navy and cyan.
+- New application icon: the cloud in dark glass.
+- Adding files and folders moved to a “+” button beside the navigation; sorting and the list/grid switch moved to the top bar.
+- The current tab is shown in color; holding it raises a drop of glass that you can drag to another tab, and that stretches as it travels.
+- The navigation shrinks to the current tab while you scroll down a list, and comes back when you scroll up.
+- Buttons now grow into their menus, and glass swells and lights up under your finger.
+- On Android, the app now runs at the screen's highest refresh rate (120 Hz where available).
+
 ## [2026.52.10] - 2026-12-22
 
 ### Added

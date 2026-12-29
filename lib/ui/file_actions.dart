@@ -1,15 +1,30 @@
 part of 'home.dart';
 
 extension _FileActions on _HomeState {
-  Future<void> _add() async {
+  Future<void> _add(BuildContext anchor) async {
     final folder = _folder;
     final store = _store;
     final folderName = _title();
     if (folder == null || store == null || !_canAdd) return;
     final mobile = Platform.isAndroid || Platform.isIOS;
-    final action = await actionSheet(
-      context,
-      _withName('Dans « {name} »', 'In “{name}”', folderName),
+    final palette = Palette.of(context);
+    final action = await anchoredActions(
+      anchor,
+      closeButton: (context, close) => OverlayButton(
+        tooltip: MaterialLocalizations.of(context).closeButtonLabel,
+        icon: LucideIcons.x,
+        size: 62,
+        onPressed: close,
+      ),
+      header: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+        child: Text(
+          _withName('Dans « {name} »', 'In “{name}”', folderName),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 12.5, color: palette.muted),
+        ),
+      ),
       [
         SheetAction(
           'files',
@@ -52,14 +67,6 @@ extension _FileActions on _HomeState {
     );
     if (action == null) return;
     await _performAdd(action, folder, store, folderName);
-  }
-
-  /// Creates a folder in the current one, without the Add menu.
-  Future<void> _newFolder() {
-    final folder = _folder;
-    final store = _store;
-    if (folder == null || store == null || !_canAdd) return Future.value();
-    return _performAdd('folder', folder, store, _title());
   }
 
   Future<void> _performAdd(

@@ -30,6 +30,7 @@ import 'reader.dart';
 import 'collab_pages.dart';
 import 'illustrations.dart';
 import 'image_embed.dart';
+import 'nav_bar.dart';
 import 'sharing.dart';
 import 'style.dart';
 import 'text_editor.dart';
@@ -96,6 +97,8 @@ class _HomeState extends State<Home>
   final _selected = <String>{};
   final _preview = PreviewCache();
   final _scroll = ScrollController();
+  final _barCompact = ValueNotifier(false);
+  double _barTravel = 0;
   late final _viewportSlide =
       AnimationController(
         vsync: this,
@@ -315,6 +318,7 @@ class _HomeState extends State<Home>
     _prefs.removeListener(_preferenceChanged);
     _updates.removeListener(_updateNotice);
     _scroll.dispose();
+    _barCompact.dispose();
     _clearViewportSlide();
     _viewportSlide.dispose();
     _stopEvents();
@@ -706,6 +710,7 @@ class _HomeState extends State<Home>
       _clearViewportSlide();
     }
     if (_scroll.hasClients) _scroll.jumpTo(0);
+    _barCompact.value = false;
     ++_revision;
     setState(() {
       _tab = tab;
@@ -1041,96 +1046,65 @@ class _HomeState extends State<Home>
   }
 
   Widget _nav() {
-    final p = Palette.of(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: p.bg,
-        border: Border(top: BorderSide(color: p.line)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.only(top: 12, bottom: 9),
-          child: Row(
-            children: [
-              for (final tab in TabPage.values)
-                if (tab != TabPage.transfers &&
-                    (tab != TabPage.spaces || _spacesTab))
-                  Expanded(child: _navButton(tab)),
+    final canShowAdd = _folder != null && _browsingFiles && !_offlineView;
+    final tabs = [
+      for (final tab in TabPage.values)
+        if (tab != TabPage.transfers && (tab != TabPage.spaces || _spacesTab))
+          tab,
+    ];
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: ValueListenableBuilder(
+                valueListenable: _barCompact,
+                builder: (context, compact, _) => GlassTabBar(
+                  tabs: [
+                    for (final tab in tabs)
+                      NavTab(_tabIcon(tab), _tabName(tab)),
+                  ],
+                  selected: _offlineView ? -1 : tabs.indexOf(_tab),
+                  // Elsewhere than on a tab there is nothing to shrink to.
+                  compact: compact && tabs.contains(_tab) && !_offlineView,
+                  onExpand: () => _barCompact.value = false,
+                  onSelected: (index) =>
+                      unawaited(_switch(tabs[index], animate: true)),
+                ),
+              ),
+            ),
+            if (canShowAdd) ...[
+              const SizedBox(width: 10),
+              Builder(
+                builder: (anchor) => OverlayButton(
+                  tooltip: t('Ajouter', 'Add'),
+                  icon: LucideIcons.plus,
+                  size: kTabBarHeight,
+                  onPressed: _canAdd ? () => unawaited(_add(anchor)) : null,
+                ),
+              ),
             ],
-          ),
+          ],
         ),
       ),
     );
   }
 
-  Widget _navButton(TabPage tab) {
-    final p = Palette.of(context);
-    final active = _tab == tab && !_offlineView;
-    final duration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 200);
-    return Semantics(
-      selected: active,
-      button: true,
-      child: InkResponse(
-        onTap: () => unawaited(_switch(tab, animate: true)),
-        highlightShape: BoxShape.rectangle,
-        borderRadius: BorderRadius.circular(16),
-        containedInkWell: true,
-        hoverColor: Colors.transparent,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: 73,
-              height: 32,
-              child: TweenAnimationBuilder<double>(
-                duration: duration,
-                curve: Curves.easeInOut,
-                tween: Tween(end: active ? 1.0 : 0.0),
-                builder: (context, progress, _) => Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    SizedBox(
-                      width: 32 + 41 * progress,
-                      height: 32,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: p.soft.withValues(alpha: progress),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                      ),
-                    ),
-                    Icon(
-                      _tabIcon(tab),
-                      size: 24,
-                      color: Color.lerp(p.muted, p.accent, progress),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 4),
-            AnimatedDefaultTextStyle(
-              duration: duration,
-              style: TextStyle(
-                fontFamily: appFont,
-                fontSize: 12,
-                height: 16 / 12,
-                fontWeight: FontWeight.w500,
-                color: active ? p.accent : p.muted,
-              ),
-              child: Text(
-                _tabName(tab),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+  /// Shrinks the tab bar while reading down a list, and restores it on the way
+  /// back up.
+  bool _followScroll(ScrollUpdateNotification notification) {
+    final metrics = notification.metrics;
+    if (notification.depth != 0 || metrics.axis != Axis.vertical) return false;
+    final delta = notification.scrollDelta ?? 0;
+    _barTravel = delta.sign == _barTravel.sign ? _barTravel + delta : delta;
+    if (metrics.pixels <= metrics.minScrollExtent || _barTravel < -24) {
+      _barCompact.value = false;
+    } else if (_barTravel > 24 && metrics.extentAfter > 0) {
+      _barCompact.value = true;
+    }
+    return false;
   }
 
   Widget _drawerAvatar() {
@@ -1368,9 +1342,7 @@ class _HomeState extends State<Home>
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 14,
-                                    color: p.dark
-                                        ? const Color(0xffe1ddec)
-                                        : p.muted,
+                                    color: p.muted,
                                   ),
                                 ),
                               ],
@@ -1463,7 +1435,7 @@ class _HomeState extends State<Home>
                 builder: (context, snapshot) => Text(
                   'Arche ${snapshot.data ?? ''}'.trim(),
                   style: const TextStyle(
-                    color: Color(0xff777583),
+                    color: Color(0xff6f7b91),
                     fontSize: 13,
                   ),
                 ),
@@ -1509,137 +1481,174 @@ class _HomeState extends State<Home>
         visible.isNotEmpty &&
         visible.every((file) => _selected.contains(file.key));
     final page = _inside || _selection || _tab == TabPage.transfers;
+    final leading = [
+      if (page || _offlineView)
+        IconButton(
+          tooltip: _selection ? t('Fermer', 'Close') : t('Retour', 'Back'),
+          icon: Icon(_selection ? LucideIcons.x : LucideIcons.arrowLeft),
+          onPressed: () => unawaited(_back()),
+        )
+      else
+        Builder(
+          builder: (context) => ListenableBuilder(
+            listenable: _store ?? Listenable.merge(const []),
+            builder: (context, _) => IconButton(
+              tooltip: t('Menu', 'Menu'),
+              icon: ValueListenableBuilder<int>(
+                valueListenable: _unread,
+                builder: (_, unread, _) => Badge(
+                  isLabelVisible:
+                      _store?.hasActiveTransfers == true || unread > 0,
+                  smallSize: 9,
+                  backgroundColor: p.accent,
+                  child: const Icon(LucideIcons.menu),
+                ),
+              ),
+              onPressed: () => Scaffold.of(context).openDrawer(),
+            ),
+          ),
+        ),
+    ];
+    final actions = <Widget>[
+      if (_selection) ...[
+        IconButton(
+          tooltip: allSelected
+              ? t('Tout désélectionner', 'Select none')
+              : t('Tout sélectionner', 'Select all'),
+          icon: Icon(allSelected ? LucideIcons.listX : LucideIcons.checkCheck),
+          onPressed: visible.isEmpty
+              ? null
+              : () => setState(() {
+                  _selected.clear();
+                  if (!allSelected) {
+                    _selected.addAll(visible.map((file) => file.key));
+                  }
+                }),
+        ),
+        IconButton(
+          tooltip: t('Actions sur la sélection', 'Actions on selection'),
+          icon: const Icon(LucideIcons.ellipsisVertical),
+          onPressed: _selected.isEmpty ? null : _bulk,
+        ),
+      ] else ...[
+        if (_tab == TabPage.transfers)
+          IconButton(
+            tooltip: t('Effacer les tâches terminées', 'Clear completed tasks'),
+            icon: const Icon(LucideIcons.trash2),
+            onPressed: _store?.transfers.any((item) => item.finished) == true
+                ? () => _guard(() => _store!.clearCompleted())
+                : null,
+          ),
+        // Unfinished transfers stay one tap away in every folder.
+        if (_tab != TabPage.transfers &&
+            _store != null &&
+            !_offlineView &&
+            _inside)
+          ListenableBuilder(
+            listenable: _store!,
+            builder: (_, _) =>
+                _store?.transfers.any((item) => !item.finished) == true
+                ? IconButton(
+                    tooltip: _tabName(TabPage.transfers),
+                    icon: Badge(
+                      isLabelVisible: _store?.hasActiveTransfers == true,
+                      backgroundColor: p.accent,
+                      smallSize: 9,
+                      child: const Icon(LucideIcons.arrowDownUp),
+                    ),
+                    onPressed: _openTasks,
+                  )
+                : const SizedBox.shrink(),
+          ),
+        if (_sortable) ...[
+          Builder(
+            builder: (anchor) => IconButton(
+              tooltip: t('Trier', 'Sort'),
+              icon: const Icon(LucideIcons.arrowUpDown),
+              onPressed: () => _sort(anchor),
+            ),
+          ),
+          IconButton(
+            tooltip: _grid
+                ? t('Passer en liste', 'Switch to list')
+                : t('Passer en grille', 'Switch to grid'),
+            icon: Icon(_grid ? LucideIcons.list : LucideIcons.layoutGrid),
+            onPressed: () => _prefs.put('layout', _grid ? 'list' : 'grid'),
+          ),
+        ],
+        if (_browsingFiles && _store != null && !_offlineView)
+          IconButton(
+            tooltip: t('Rechercher', 'Search'),
+            icon: const Icon(LucideIcons.search),
+            onPressed: _search,
+          ),
+      ],
+    ];
     return SizedBox(
-      height: 56,
+      height: _headerHeight,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4),
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
         child: Row(
           children: [
-            if (page || _offlineView)
-              IconButton(
-                tooltip: _selection
-                    ? t('Fermer', 'Close')
-                    : t('Retour', 'Back'),
-                icon: Icon(_selection ? LucideIcons.x : LucideIcons.arrowLeft),
-                onPressed: () => unawaited(_back()),
-              )
-            else
-              Builder(
-                builder: (context) => ListenableBuilder(
-                  listenable: _store ?? Listenable.merge(const []),
-                  builder: (context, _) => IconButton(
-                    tooltip: t('Menu', 'Menu'),
-                    icon: ValueListenableBuilder<int>(
-                      valueListenable: _unread,
-                      builder: (_, unread, _) => Badge(
-                        isLabelVisible:
-                            _store?.hasActiveTransfers == true || unread > 0,
-                        smallSize: 9,
-                        backgroundColor: p.accent,
-                        child: const Icon(LucideIcons.menu),
+            Expanded(
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: GlassSurface(
+                  interactive: true,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(width: 2),
+                      ...leading,
+                      const SizedBox(width: 2),
+                      Flexible(
+                        child: Text(
+                          _selection
+                              ? _withName(
+                                  _selected.length == 1
+                                      ? '{name} sélectionné'
+                                      : '{name} sélectionnés',
+                                  '{name} selected',
+                                  '${_selected.length}',
+                                )
+                              : _title(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).appBarTheme.titleTextStyle,
+                        ),
                       ),
-                    ),
-                    onPressed: () => Scaffold.of(context).openDrawer(),
+                      const SizedBox(width: 20),
+                    ],
                   ),
                 ),
-              ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Text(
-                _selection
-                    ? _withName(
-                        _selected.length == 1
-                            ? '{name} sélectionné'
-                            : '{name} sélectionnés',
-                        '{name} selected',
-                        '${_selected.length}',
-                      )
-                    : _title(),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).appBarTheme.titleTextStyle,
               ),
             ),
-            if (_selection) ...[
-              IconButton(
-                tooltip: allSelected
-                    ? t('Tout désélectionner', 'Select none')
-                    : t('Tout sélectionner', 'Select all'),
-                icon: Icon(
-                  allSelected ? LucideIcons.listX : LucideIcons.checkCheck,
+            if (actions.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              // Empty while there are no transfers to show.
+              GlassSurface(
+                interactive: true,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: actions),
                 ),
-                onPressed: visible.isEmpty
-                    ? null
-                    : () => setState(() {
-                        _selected.clear();
-                        if (!allSelected) {
-                          _selected.addAll(visible.map((file) => file.key));
-                        }
-                      }),
               ),
-              IconButton(
-                tooltip: t('Actions sur la sélection', 'Actions on selection'),
-                icon: const Icon(LucideIcons.ellipsisVertical),
-                onPressed: _selected.isEmpty ? null : _bulk,
-              ),
-            ] else ...[
-              if (_tab == TabPage.transfers)
-                IconButton(
-                  tooltip: t(
-                    'Effacer les tâches terminées',
-                    'Clear completed tasks',
-                  ),
-                  icon: const Icon(LucideIcons.trash2),
-                  onPressed:
-                      _store?.transfers.any((item) => item.finished) == true
-                      ? () => _guard(() => _store!.clearCompleted())
-                      : null,
-                ),
-              // Unfinished transfers stay one tap away in every folder.
-              if (_tab != TabPage.transfers &&
-                  _store != null &&
-                  !_offlineView &&
-                  _inside)
-                ListenableBuilder(
-                  listenable: _store!,
-                  builder: (_, _) =>
-                      _store?.transfers.any((item) => !item.finished) == true
-                      ? IconButton(
-                          tooltip: _tabName(TabPage.transfers),
-                          icon: Badge(
-                            isLabelVisible: _store?.hasActiveTransfers == true,
-                            backgroundColor: p.accent,
-                            smallSize: 9,
-                            child: const Icon(LucideIcons.arrowDownUp),
-                          ),
-                          onPressed: _openTasks,
-                        )
-                      : const SizedBox.shrink(),
-                ),
-              if (_browsingFiles && _store != null && !_offlineView)
-                IconButton(
-                  tooltip: t('Rechercher', 'Search'),
-                  icon: const Icon(LucideIcons.search),
-                  onPressed: _search,
-                ),
-              if (_folder != null && _browsingFiles && !_offlineView) ...[
-                IconButton(
-                  tooltip: t('Nouveau dossier', 'New folder'),
-                  icon: const Icon(Icons.create_new_folder, size: 26),
-                  onPressed: _canAdd ? _newFolder : null,
-                ),
-                IconButton(
-                  tooltip: t('Ajouter', 'Add'),
-                  icon: const Icon(LucideIcons.plus, size: 28),
-                  onPressed: _canAdd ? _add : null,
-                ),
-              ],
             ],
           ],
         ),
       ),
     );
   }
+
+  static const _headerHeight = 60.0;
+
+  /// Whether the page is a list of files that can be sorted and laid out.
+  bool get _sortable =>
+      _browsingFiles &&
+      !_offlineView &&
+      !_selection &&
+      (_folder != null ||
+          (_tab == TabPage.favorites && _visibleFiles().isNotEmpty));
 
   ({
     TabPage tab,
@@ -1700,89 +1709,8 @@ class _HomeState extends State<Home>
     });
   }
 
-  Widget _toolbar() {
-    final p = Palette.of(context);
-    if (_browsingFiles &&
-        (_folder != null ||
-            (_tab == TabPage.favorites && _visibleFiles().isNotEmpty))) {
-      final order = switch (_prefs.value('sort', 'date')) {
-        'date' => t('Dernière modification', 'Last modified'),
-        'size' => t('Taille', 'Size'),
-        'type' => t('Type de fichier', 'File type'),
-        _ => t('Nom', 'Name'),
-      };
-      return SizedBox(
-        height: 53,
-        child: Padding(
-          padding: const EdgeInsets.only(top: 19),
-          child: Row(
-            children: [
-              Expanded(
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: Tooltip(
-                    message: t('Trier', 'Sort'),
-                    child: Builder(
-                      builder: (anchor) => InkWell(
-                        borderRadius: BorderRadius.circular(8),
-                        onTap: () => _sort(anchor),
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(17, 4, 8, 4),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  order,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: p.muted,
-                                    fontSize: 14.5,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Transform.translate(
-                                // Align the arrow with the visible text.
-                                offset: const Offset(0, -1),
-                                child: Icon(
-                                  _prefs.enabled('descending', fallback: true)
-                                      ? LucideIcons.arrowDown
-                                      : LucideIcons.arrowUp,
-                                  size: 18,
-                                  color: p.muted,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: _grid
-                    ? t('Passer en liste', 'Switch to list')
-                    : t('Passer en grille', 'Switch to grid'),
-                constraints: const BoxConstraints.tightFor(
-                  width: 48,
-                  height: 34,
-                ),
-                padding: EdgeInsets.zero,
-                icon: Icon(
-                  _grid ? LucideIcons.list : LucideIcons.layoutGrid,
-                  size: 19,
-                ),
-                onPressed: () => _prefs.put('layout', _grid ? 'list' : 'grid'),
-              ),
-              const SizedBox(width: 9),
-            ],
-          ),
-        ),
-      );
-    }
+  /// Tabs or filters floating under the header, when the page has some.
+  Widget? _toolbar() {
     Widget? controls;
     if (_tab == TabPage.shares) {
       controls = UnderlineTabs(
@@ -1808,7 +1736,21 @@ class _HomeState extends State<Home>
         }),
       );
     }
-    return controls ?? const SizedBox.shrink();
+    if (controls == null) return null;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: _tab == TabPage.transfers
+          ? Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: GlassSurface(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: controls,
+                ),
+              ),
+            )
+          : GlassSurface(child: controls),
+    );
   }
 
   /// Preview of an image or document, when thumbnails are enabled.
@@ -2032,10 +1974,12 @@ class _HomeState extends State<Home>
           ],
           const Spacer(),
           if (_canAdd)
-            FilledButton(
-              style: sheetPrimaryStyle(context),
-              onPressed: _add,
-              child: Text(t('Importer', 'Upload')),
+            Builder(
+              builder: (anchor) => FilledButton(
+                style: sheetPrimaryStyle(context),
+                onPressed: () => unawaited(_add(anchor)),
+                child: Text(t('Importer', 'Upload')),
+              ),
             ),
         ],
       ),
@@ -2097,39 +2041,60 @@ class _HomeState extends State<Home>
                   '${_transferStatus(item.status)} · ${_message(item.error!)}',
                 _ => _transferStatus(item.status),
               };
-              return Column(
+              return Padding(
                 key: ValueKey(item.id),
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _FileEntry(
-                    file: CloudFile(
-                      uri: item.uri,
-                      name: item.name,
-                      folder: false,
-                    ),
-                    status: status,
-                    onTap: () => _transferMenu(anchor, TransferBatch([item])),
-                    trailing: ArcheIconButton(
-                      icon: LucideIcons.x,
-                      tooltip: t('Annuler le transfert', 'Cancel transfer'),
-                      width: 44,
-                      height: 44,
-                      iconSize: 19,
-                      radius: 9,
-                      onPressed: () => _guard(
-                        () => store.setStatus(item, TransferStatus.canceled),
+                padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+                child: DecoratedBox(
+                  position: DecorationPosition.foreground,
+                  decoration: BoxDecoration(
+                    border: Border.all(color: p.line),
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(22),
+                    child: ColoredBox(
+                      color: p.surface,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _FileEntry(
+                            file: CloudFile(
+                              uri: item.uri,
+                              name: item.name,
+                              folder: false,
+                            ),
+                            status: status,
+                            background: p.surface,
+                            onTap: () =>
+                                _transferMenu(anchor, TransferBatch([item])),
+                            trailing: ArcheIconButton(
+                              icon: LucideIcons.x,
+                              tooltip: t(
+                                'Annuler le transfert',
+                                'Cancel transfer',
+                              ),
+                              width: 44,
+                              height: 44,
+                              iconSize: 19,
+                              radius: 22,
+                              onPressed: () => _guard(
+                                () => store.setStatus(
+                                  item,
+                                  TransferStatus.canceled,
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (active)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(18, 0, 18, 9),
+                              child: GlowProgress(value: item.progress ?? 0),
+                            ),
+                        ],
                       ),
                     ),
                   ),
-                  if (active)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      child: LinearProgressIndicator(
-                        minHeight: 2,
-                        value: item.progress ?? 0,
-                      ),
-                    ),
-                ],
+                ),
               );
             },
           ),
@@ -2464,7 +2429,7 @@ class _HomeState extends State<Home>
     });
   }
 
-  Widget _body(List<TransferBatch> transfers) {
+  Widget _body(List<TransferBatch> transfers, EdgeInsets insets) {
     final cloud = _cloud;
     final store = _store;
     final canRefresh =
@@ -2485,6 +2450,7 @@ class _HomeState extends State<Home>
           return false;
         },
         child: RefreshIndicator(
+          edgeOffset: insets.top,
           notificationPredicate: (notification) =>
               canRefresh && defaultScrollNotificationPredicate(notification),
           onRefresh: () async {
@@ -2500,87 +2466,84 @@ class _HomeState extends State<Home>
               await _activate();
             }
           },
-          child: CustomScrollView(
-            controller: _scroll,
-            physics: canRefresh ? const _FolderScrollPhysics() : null,
-            slivers: [
-              if (_error != null)
-                SliverToBoxAdapter(
-                  child: EmptyNotice(
-                    _message(_error!),
-                    icon: LucideIcons.cloudOff,
-                    action: TextButton(
-                      onPressed: _folder == null
-                          ? _activate
-                          : () => _loadFolder(refresh: true),
-                      child: Text(t('Réessayer', 'Retry')),
-                    ),
-                  ),
-                ),
-              if (_folder != null ||
-                  _tab == TabPage.favorites ||
-                  (_tab == TabPage.files && _loading)) ...[
-                ..._fileSlivers(),
-              ] else if (_tab == TabPage.spaces)
-                SliverToBoxAdapter(child: _spaceList())
-              else if (_tab == TabPage.shares && cloud != null)
-                SharesPanel(
-                  key: ObjectKey(cloud),
-                  cloud: cloud,
-                  open: (file) => _open(file),
-                  errorText: _message,
-                  filter: _shareFilter,
-                  showHidden: _prefs.enabled('hidden'),
-                  guests: _guestInvites,
-                  refresh: _sharesChanged,
-                )
-              else if (_tab == TabPage.transfers) ...[
-                if (transfers.isEmpty)
-                  SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: EmptyNotice(
-                      t('Aucune tâche.', 'No tasks.'),
-                      icon: LucideIcons.arrowDownUp,
-                    ),
-                  )
-                else
-                  SliverList.builder(
-                    itemCount: transfers.length.clamp(0, _transferLimit),
-                    itemBuilder: (context, index) => ListenableBuilder(
-                      listenable: store!,
-                      builder: (anchor, _) =>
-                          _transferRow(anchor, transfers[index]),
-                    ),
-                  ),
-                if (transfers.length > _transferLimit)
+          child: NotificationListener<ScrollUpdateNotification>(
+            onNotification: _followScroll,
+            child: CustomScrollView(
+              controller: _scroll,
+              physics: canRefresh ? const _FolderScrollPhysics() : null,
+              slivers: [
+                SliverToBoxAdapter(child: SizedBox(height: insets.top)),
+                if (_error != null)
                   SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: OutlinedButton(
-                        style: sheetSecondaryStyle(context),
-                        onPressed: () => setState(() => _transferLimit += 50),
-                        child: Text(t('Afficher la suite', 'Show more')),
+                    child: EmptyNotice(
+                      _message(_error!),
+                      icon: LucideIcons.cloudOff,
+                      action: TextButton(
+                        onPressed: _folder == null
+                            ? _activate
+                            : () => _loadFolder(refresh: true),
+                        child: Text(t('Réessayer', 'Retry')),
                       ),
                     ),
                   ),
+                if (_folder != null ||
+                    _tab == TabPage.favorites ||
+                    (_tab == TabPage.files && _loading)) ...[
+                  ..._fileSlivers(),
+                ] else if (_tab == TabPage.spaces)
+                  SliverToBoxAdapter(child: _spaceList())
+                else if (_tab == TabPage.shares && cloud != null)
+                  SharesPanel(
+                    key: ObjectKey(cloud),
+                    cloud: cloud,
+                    open: (file) => _open(file),
+                    errorText: _message,
+                    filter: _shareFilter,
+                    showHidden: _prefs.enabled('hidden'),
+                    guests: _guestInvites,
+                    refresh: _sharesChanged,
+                  )
+                else if (_tab == TabPage.transfers) ...[
+                  if (transfers.isEmpty)
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: EmptyNotice(
+                        t('Aucune tâche.', 'No tasks.'),
+                        icon: LucideIcons.arrowDownUp,
+                      ),
+                    )
+                  else
+                    SliverList.builder(
+                      itemCount: transfers.length.clamp(0, _transferLimit),
+                      itemBuilder: (context, index) => ListenableBuilder(
+                        listenable: store!,
+                        builder: (anchor, _) =>
+                            _transferRow(anchor, transfers[index]),
+                      ),
+                    ),
+                  if (transfers.length > _transferLimit)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: OutlinedButton(
+                          style: sheetSecondaryStyle(context),
+                          onPressed: () => setState(() => _transferLimit += 50),
+                          child: Text(t('Afficher la suite', 'Show more')),
+                        ),
+                      ),
+                    ),
+                ],
+                SliverToBoxAdapter(child: SizedBox(height: insets.bottom)),
               ],
-            ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _viewport(Widget body) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: _toolbar(),
-      ),
-      Expanded(child: body),
-    ],
-  );
+  Widget _viewport(Widget body) =>
+      Material(color: Palette.of(context).bg, child: body);
 
   Widget _animatedViewport(List<TransferBatch> transfers) {
     final direction = Directionality.of(context) == TextDirection.ltr
@@ -2588,7 +2551,11 @@ class _HomeState extends State<Home>
         : -_viewportSlideDirection;
     return AnimatedBuilder(
       animation: _viewportSlide,
-      child: _viewport(_body(transfers)),
+      child: _viewport(
+        Builder(
+          builder: (context) => _body(transfers, MediaQuery.paddingOf(context)),
+        ),
+      ),
       builder: (context, child) {
         final previous = _previousViewport;
         final progress = Curves.easeInOut.transform(_viewportSlide.value);
@@ -2649,6 +2616,8 @@ class _HomeState extends State<Home>
             !_offlineView &&
             _tab != TabPage.transfers,
         drawerScrimColor: const Color(0x99000000),
+        // The page goes on behind the floating bars.
+        extendBody: true,
         bottomNavigationBar: Visibility(
           visible: !_selection && !_offlineView,
           maintainState: true,
@@ -2656,18 +2625,91 @@ class _HomeState extends State<Home>
           maintainSize: true,
           child: _nav(),
         ),
-        body: SafeArea(
-          bottom: false,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _header(),
-              Expanded(
-                child: RepaintBoundary(
+        body: Builder(
+          builder: (context) {
+            final media = MediaQuery.of(context);
+            final toolbar = _toolbar();
+            final top = media.padding.top + _headerHeight;
+            // What the lists keep clear, so that their ends stay reachable.
+            final insets = media.padding.copyWith(
+              top: top + (toolbar == null ? 0 : 56),
+            );
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                RepaintBoundary(
                   key: _viewportBoundary,
-                  child: _animatedViewport(transfers),
+                  child: MediaQuery(
+                    data: media.copyWith(padding: insets),
+                    child: _animatedViewport(transfers),
+                  ),
                 ),
-              ),
+                const Positioned(top: 0, left: 0, right: 0, child: _TopFade()),
+                const Positioned(
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
+                  child: _BottomFade(),
+                ),
+                Positioned(
+                  top: media.padding.top,
+                  left: 0,
+                  right: 0,
+                  child: _header(),
+                ),
+                if (toolbar != null)
+                  Positioned(top: top, left: 0, right: 0, child: toolbar),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// Keeps the status bar readable over the content scrolling behind it.
+class _TopFade extends StatelessWidget {
+  const _TopFade();
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = Palette.of(context).bg;
+    return IgnorePointer(
+      child: Container(
+        height: MediaQuery.paddingOf(context).top + 24,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [bg, bg.withValues(alpha: 0)],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Dims the content passing under the tab bar, so that its text does not
+/// compete with the labels.
+class _BottomFade extends StatelessWidget {
+  const _BottomFade();
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = Palette.of(context).bg;
+    return IgnorePointer(
+      child: Container(
+        height: MediaQuery.paddingOf(context).bottom + 8,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            stops: const [0, .4, 1],
+            colors: [
+              bg.withValues(alpha: 0),
+              bg.withValues(alpha: .82),
+              bg.withValues(alpha: .94),
             ],
           ),
         ),
@@ -2711,9 +2753,13 @@ class _FileEntry extends StatelessWidget {
     this.status,
     this.note,
     this.matchedTag,
+    this.background,
   });
 
   final CloudFile file;
+
+  /// The color behind the row, when it is not the page's.
+  final Color? background;
 
   /// The text around a search match, under the name.
   final String? note;
@@ -2883,6 +2929,7 @@ class _FileEntry extends StatelessWidget {
     return _FileEntrySurface(
       key: ValueKey(file.key),
       selected: selected,
+      background: background,
       child: Semantics(
         selected: selected ? true : null,
         child: InkWell(
@@ -2946,10 +2993,12 @@ class _FileEntrySurface extends StatefulWidget {
     required super.key,
     required this.child,
     required this.selected,
+    this.background,
   });
 
   final Widget child;
   final bool selected;
+  final Color? background;
 
   @override
   State<_FileEntrySurface> createState() => _FileEntrySurfaceState();
@@ -2978,7 +3027,7 @@ class _FileEntrySurfaceState extends State<_FileEntrySurface> {
             ? Color.alphaBlend(p.accent.withValues(alpha: .13), p.bg)
             : _mouseHover
             ? p.soft
-            : p.bg,
+            : widget.background ?? p.bg,
         child: widget.child,
       ),
     );
