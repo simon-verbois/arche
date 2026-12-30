@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [2026.53.3] - 2026-12-30
+
+### Changed
+- Changing tabs now slides a pill around the current tab, and shows the new page at once.
+- The colored lights behind the glass are softer.
+
 ## [2026.53.2] - 2026-12-30
 
 ### Changed

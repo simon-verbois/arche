@@ -693,19 +693,15 @@ class _HomeState extends State<Home>
     }
   }
 
-  Future<void> _switch(TabPage tab, {bool animate = false}) async {
+  Future<void> _switch(TabPage tab) async {
     if (tab == TabPage.files && _personal == null) {
       if (_tab != tab || !_loading) await _activate();
       return;
     }
     if (_store == null) return;
     if (tab != TabPage.transfers) _beforeTasks = null;
-    if (animate && tab != _tab && _tab != TabPage.transfers) {
-      _startViewportSlide(back: tab.index < _tab.index);
-    } else {
-      _viewportSlide.stop();
-      _clearViewportSlide();
-    }
+    _viewportSlide.stop();
+    _clearViewportSlide();
     if (_scroll.hasClients) _scroll.jumpTo(0);
     ++_revision;
     setState(() {
@@ -1061,8 +1057,7 @@ class _HomeState extends State<Home>
                   for (final tab in tabs) NavTab(_tabIcon(tab), _tabName(tab)),
                 ],
                 selected: _offlineView ? -1 : tabs.indexOf(_tab),
-                onSelected: (index) =>
-                    unawaited(_switch(tabs[index], animate: true)),
+                onSelected: (index) => unawaited(_switch(tabs[index])),
               ),
             ),
             if (canShowAdd) ...[

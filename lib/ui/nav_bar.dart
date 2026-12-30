@@ -1,6 +1,8 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'style.dart';
@@ -81,8 +83,8 @@ class NavTab {
 /// Height of the tab bar and of the button beside it.
 const double kTabBarHeight = 54;
 
-/// The floating tab bar. A drop of glass marks the current tab: it can be
-/// dragged to another one, and stretches as it travels.
+/// The floating tab bar. A pill marks the current tab and slides to the one
+/// picked, stretching on the way; it can also be dragged there.
 class GlassTabBar extends StatefulWidget {
   const GlassTabBar({
     super.key,
@@ -101,25 +103,37 @@ class GlassTabBar extends StatefulWidget {
 }
 
 class _GlassTabBarState extends State<GlassTabBar>
-    with TickerProviderStateMixin {
+    with SingleTickerProviderStateMixin {
   static const _inset = 4.0;
   static const _tabHeight = kTabBarHeight - 2 * _inset;
 
-  /// Where the drop is, in tabs, and how much it is lifted.
+  /// The same slide as in the other apps: damping ratio .75.
+  static final _spring = SpringDescription.withDampingRatio(
+    mass: 1,
+    stiffness: 260,
+    ratio: .75,
+  );
+
+  /// Where the pill is, in tabs.
   late final _at = AnimationController.unbounded(
     vsync: this,
     value: math.max(0, widget.selected).toDouble(),
   );
-  late final _lift = AnimationController.unbounded(vsync: this);
-  double _tabWidth = 1, _dragSpeed = 0;
+  double _tabWidth = 1;
 
-  bool get _still => MediaQuery.disableAnimationsOf(context);
-
-  void _move(AnimationController controller, double target) {
-    if (_still) {
-      controller.value = target;
+  void _move(int target) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _at.value = target.toDouble();
     } else {
-      controller.springTo(target);
+      _at.animateWith(
+        SpringSimulation(
+          _spring,
+          _at.value,
+          target.toDouble(),
+          _at.velocity,
+          snapToEnd: true,
+        ),
+      );
     }
   }
 
@@ -127,152 +141,91 @@ class _GlassTabBarState extends State<GlassTabBar>
   void didUpdateWidget(GlassTabBar old) {
     super.didUpdateWidget(old);
     if (old.selected != widget.selected && widget.selected >= 0) {
-      _move(_at, widget.selected.toDouble());
+      _move(widget.selected);
     }
   }
 
   @override
   void dispose() {
     _at.dispose();
-    _lift.dispose();
     super.dispose();
   }
 
-  int _tabAt(double dx) =>
-      ((dx - _inset) / _tabWidth).floor().clamp(0, widget.tabs.length - 1);
-
   void _choose(int index) {
-    _move(_at, index.toDouble());
-    _move(_lift, 0);
+    _move(index);
     widget.onSelected(index);
     // The choice may be refused: come back to the tab that is really shown.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && widget.selected >= 0 && widget.selected != index) {
-        _move(_at, widget.selected.toDouble());
+        _move(widget.selected);
       }
     });
   }
 
-  void _drag(double dx) {
-    final to = ((dx - _inset) / _tabWidth - .5).clamp(
-      -.12,
-      widget.tabs.length - .88,
-    );
-    _dragSpeed = (to - _at.value) * 60;
-    _at.value = to;
-  }
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    height: kTabBarHeight,
-    child: LayoutBuilder(
-      builder: (context, constraints) {
-        _tabWidth = (constraints.maxWidth - 2 * _inset) / widget.tabs.length;
-        return AnimatedBuilder(
-          animation: Listenable.merge([_at, _lift]),
-          builder: (context, _) => _bar(context),
-        );
-      },
-    ),
+  void _drag(double dx) => _at.value = ((dx - _inset) / _tabWidth - .5).clamp(
+    0.0,
+    widget.tabs.length - 1.0,
   );
 
-  Widget _bar(BuildContext context) {
+  @override
+  Widget build(BuildContext context) {
     final p = Palette.of(context);
-    // The drop leaves the bar while held or travelling.
-    final speed = _at.isAnimating || _lift.value > .01
-        ? (_at.isAnimating ? _at.velocity : _dragSpeed).abs()
-        : 0.0;
-    final lift = math.max(_lift.value, (speed / 8).clamp(0.0, 1.0));
-    final stretch = (speed * .035).clamp(0.0, .3);
-    final dropWidth = _tabWidth * (1 + stretch + .08 * lift);
-    final dropHeight = _tabHeight + 20 * lift - 24 * stretch * lift;
-    final dropLeft =
-        _inset + _at.value * _tabWidth - (dropWidth - _tabWidth) / 2;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      excludeFromSemantics: true,
-      onTapDown: (details) {
-        _move(_lift, 1);
-        _move(_at, _tabAt(details.localPosition.dx).toDouble());
-      },
-      onTapUp: (details) => _choose(_tabAt(details.localPosition.dx)),
-      onTapCancel: () {
-        _move(_lift, 0);
-        if (widget.selected >= 0) _move(_at, widget.selected.toDouble());
-      },
-      onHorizontalDragStart: (details) {
-        _move(_lift, 1);
-        _drag(details.localPosition.dx);
-      },
-      onHorizontalDragUpdate: (details) => _drag(details.localPosition.dx),
-      onHorizontalDragEnd: (details) => _choose(
-        (_at.value + details.velocity.pixelsPerSecond.dx / _tabWidth * .08)
-            .round()
-            .clamp(0, widget.tabs.length - 1),
-      ),
-      child: SizedBox(
-        height: kTabBarHeight,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            const Positioned.fill(
-              child: GlassSurface(child: SizedBox.expand()),
-            ),
-            Positioned.fill(
-              child: Padding(
-                padding: const EdgeInsets.all(_inset),
-                child: Row(
-                  textDirection: TextDirection.ltr,
-                  children: [
-                    for (var i = 0; i < widget.tabs.length; i++)
-                      Expanded(child: _tab(p, i)),
-                  ],
-                ),
-              ),
-            ),
-            // Held, it is a clear lens over them.
-            if (widget.selected >= 0 && lift > .02)
-              Positioned(
-                left: dropLeft,
-                top: (kTabBarHeight - dropHeight) / 2,
-                width: dropWidth,
-                height: dropHeight,
-                child: IgnorePointer(
-                  // No Opacity here: the lens would no longer see the bar.
-                  child: GlassSurface(
-                    blur: 0,
-                    shadow: false,
-                    zoom: 1 + .16 * lift.clamp(0, 1),
-                    tint: const Color(0x0affffff),
-                    child: const SizedBox.expand(),
+    return SizedBox(
+      height: kTabBarHeight,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          _tabWidth = (constraints.maxWidth - 2 * _inset) / widget.tabs.length;
+          return GestureDetector(
+            excludeFromSemantics: true,
+            onHorizontalDragStart: (details) => _drag(details.localPosition.dx),
+            onHorizontalDragUpdate: (details) =>
+                _drag(details.localPosition.dx),
+            onHorizontalDragEnd: (details) => _choose(_at.value.round()),
+            onHorizontalDragCancel: () {
+              if (widget.selected >= 0) _move(widget.selected);
+            },
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                const GlassSurface(child: SizedBox.expand()),
+                Padding(
+                  padding: const EdgeInsets.all(_inset),
+                  child: CustomPaint(
+                    painter: widget.selected < 0
+                        ? null
+                        : _PillPainter(_at, widget.tabs.length, p.dark),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: Row(
+                        textDirection: TextDirection.ltr,
+                        children: [
+                          for (var i = 0; i < widget.tabs.length; i++)
+                            Expanded(child: _tab(p, i)),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
-              ),
-          ],
-        ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
 
   Widget _tab(Palette p, int index) {
     final tab = widget.tabs[index];
-    final near = widget.selected < 0
-        ? 0.0
-        : (1 - (_at.value - index).abs()).clamp(0.0, 1.0);
-    final color = Color.lerp(p.muted, p.accent, near)!;
+    final color = index == widget.selected ? p.accent : p.muted;
     return Semantics(
       selected: index == widget.selected,
       button: true,
-      onTap: () => _choose(index),
-      child: FocusableActionDetector(
-        actions: {
-          ActivateIntent: CallbackAction<ActivateIntent>(
-            onInvoke: (_) {
-              _choose(index);
-              return null;
-            },
-          ),
-        },
+      child: InkWell(
+        onTap: () => _choose(index),
+        customBorder: const StadiumBorder(),
+        splashFactory: InkRipple.splashFactory,
+        splashColor: p.ink.withValues(alpha: .07),
+        highlightColor: Colors.transparent,
         child: SizedBox(
           height: _tabHeight,
           child: Column(
@@ -298,4 +251,46 @@ class _GlassTabBarState extends State<GlassTabBar>
       ),
     );
   }
+}
+
+class _PillPainter extends CustomPainter {
+  _PillPainter(this.at, this.count, this.dark) : super(repaint: at);
+
+  final Animation<double> at;
+  final int count;
+  final bool dark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final width = size.width / count;
+    final position = at.value;
+    final from = position.floor().clamp(0, count - 1);
+    final part = (position - from).clamp(0.0, 1.0);
+    final start = from * width;
+    final end = math.min(from + 1, count - 1) * width;
+    // The leading edge runs ahead of the trailing one, which makes the stretch.
+    final pill = RRect.fromLTRBR(
+      ui.lerpDouble(start, end, part * part)!,
+      0,
+      ui.lerpDouble(start, end, 1 - (1 - part) * (1 - part))! + width,
+      size.height,
+      Radius.circular(size.height / 2),
+    );
+    final ink = dark ? Colors.white : const Color(0xff0c1424);
+    canvas
+      ..drawRRect(
+        pill,
+        Paint()..color = ink.withValues(alpha: dark ? .18 : .07),
+      )
+      ..drawRRect(
+        pill.deflate(.5),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..color = ink.withValues(alpha: dark ? .33 : .12),
+      );
+  }
+
+  @override
+  bool shouldRepaint(_PillPainter old) =>
+      old.count != count || old.dark != dark;
 }

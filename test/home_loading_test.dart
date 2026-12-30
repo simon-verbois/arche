@@ -403,13 +403,11 @@ void main() {
 
                 await tester.tap(find.text('Shares'));
                 await tester.pump();
-                // The page slides in under the floating tabs, which stay put.
-                await tester.pump(const Duration(milliseconds: 155));
-                expect(find.byType(RawImage), findsOneWidget);
+                // The new page is there at once, without sliding.
+                expect(find.byType(RawImage), findsNothing);
                 final sharedWithMe = find.text('Shared with me');
                 final tabX = tester.getTopLeft(sharedWithMe).dx;
                 await tester.pump(const Duration(milliseconds: 200));
-                expect(find.byType(RawImage), findsNothing);
                 expect(tester.getTopLeft(sharedWithMe).dx, tabX);
               }
             }, _FixtureNetwork(server.port)),

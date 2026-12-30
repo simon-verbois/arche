@@ -12,10 +12,10 @@ void _drawLights(Canvas canvas, Size size, {required bool dark}) {
   final unit = size.longestSide / 100;
   // Center (fractions of the page), radii (vmax) and color of each light.
   final lights = [
-    (.18, .88, 30.0, 26.0, Color(dark ? 0x66155e75 : 0x666fd6cc)),
-    (.78, .92, 52.0, 46.0, Color(dark ? 0xd935287a : 0xd9b3a9f0)),
-    (.92, .14, 34.0, 30.0, Color(dark ? 0x407c3aed : 0x73ffc982)),
-    (.08, .06, 48.0, 40.0, Color(dark ? 0xb3155e75 : 0xb36fd6cc)),
+    (.18, .88, 30.0, 26.0, Color(dark ? 0x3d155e75 : 0x3d6fd6cc)),
+    (.78, .92, 52.0, 46.0, Color(dark ? 0x8035287a : 0x80b3a9f0)),
+    (.92, .14, 34.0, 30.0, Color(dark ? 0x267c3aed : 0x45ffc982)),
+    (.08, .06, 48.0, 40.0, Color(dark ? 0x6b155e75 : 0x6b6fd6cc)),
   ];
   for (final (x, y, rx, ry, color) in lights) {
     canvas
