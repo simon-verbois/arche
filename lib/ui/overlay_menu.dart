@@ -173,12 +173,9 @@ class _ActionsOverlay<T> extends StatelessWidget {
                   // The glass only looks behind once the panel stopped growing.
                   live: animation.isCompleted,
                   radius: ui.lerpDouble(button.shortestSide / 2, 28, grown)!,
-                  blur: 14,
-                  // Denser than a bar: the rows underneath must not compete
-                  // with the labels.
-                  tint: palette.surface.withValues(
-                    alpha: palette.dark ? .72 : .9,
-                  ),
+                  // Opaque: the rows underneath must not compete with the
+                  // labels.
+                  dense: true,
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
                       minWidth: math.min(button.width, width),

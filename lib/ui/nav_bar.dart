@@ -34,12 +34,8 @@ class OverlayButton extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       child: GlassSurface(
-        // Frosted glass tinted with the accent, denser than a bar.
-        tint: Color.alphaBlend(
-          p.accent.withValues(alpha: enabled ? .18 : 0),
-          p.surface,
-        ).withValues(alpha: .86),
-        blur: 10,
+        // The accent glass of the main action; a plain pane while it cannot act.
+        tint: enabled ? GlassSurface.accent : null,
         interactive: enabled,
         child: InkWell(
           onTap: enabled ? onPressed : null,
@@ -53,7 +49,7 @@ class OverlayButton extends StatelessWidget {
                       child: CircularProgressIndicator(strokeWidth: 2.5),
                     ),
                   )
-                : Icon(icon, size: 26, color: enabled ? p.ink : p.muted),
+                : Icon(icon, size: 26, color: enabled ? Colors.white : p.muted),
           ),
         ),
       ),
@@ -76,14 +72,16 @@ Future<T?> floatingActions<T>(
 
 class NavTab {
   const NavTab(this.icon, this.label);
-  final IconData icon;
+
+  /// Null for a text-only tab.
+  final IconData? icon;
   final String label;
 }
 
 /// Height of the tab bar and of the button beside it.
 const double kTabBarHeight = 54;
 
-/// The floating tab bar. A pill marks the current tab and slides to the one
+/// The floating tab bar, also used for the tabs under a title. A pill marks the current tab and slides to the one
 /// picked, stretching on the way; it can also be dragged there.
 class GlassTabBar extends StatefulWidget {
   const GlassTabBar({
@@ -91,8 +89,10 @@ class GlassTabBar extends StatefulWidget {
     required this.tabs,
     required this.selected,
     required this.onSelected,
+    this.height = kTabBarHeight,
   });
   final List<NavTab> tabs;
+  final double height;
 
   /// -1 when the page is none of the tabs.
   final int selected;
@@ -104,8 +104,7 @@ class GlassTabBar extends StatefulWidget {
 
 class _GlassTabBarState extends State<GlassTabBar>
     with SingleTickerProviderStateMixin {
-  static const _inset = 4.0;
-  static const _tabHeight = kTabBarHeight - 2 * _inset;
+  static const _inset = 3.0;
 
   /// The same slide as in the other apps: damping ratio .75.
   static final _spring = SpringDescription.withDampingRatio(
@@ -171,7 +170,7 @@ class _GlassTabBarState extends State<GlassTabBar>
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     return SizedBox(
-      height: kTabBarHeight,
+      height: widget.height,
       child: LayoutBuilder(
         builder: (context, constraints) {
           _tabWidth = (constraints.maxWidth - 2 * _inset) / widget.tabs.length;
@@ -216,7 +215,7 @@ class _GlassTabBarState extends State<GlassTabBar>
 
   Widget _tab(Palette p, int index) {
     final tab = widget.tabs[index];
-    final color = index == widget.selected ? p.accent : p.muted;
+    final color = index == widget.selected ? p.accent : p.ink;
     return Semantics(
       selected: index == widget.selected,
       button: true,
@@ -227,21 +226,23 @@ class _GlassTabBarState extends State<GlassTabBar>
         splashColor: p.ink.withValues(alpha: .07),
         highlightColor: Colors.transparent,
         child: SizedBox(
-          height: _tabHeight,
+          height: widget.height - 2 * _inset,
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(tab.icon, size: 22, color: color),
-              const SizedBox(height: 2),
+              if (tab.icon != null) ...[
+                Icon(tab.icon, size: 20, color: color),
+                const SizedBox(height: 2),
+              ],
               Text(
                 tab.label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontFamily: appFont,
-                  fontSize: 12,
-                  height: 16 / 12,
-                  fontWeight: FontWeight.w500,
+                  fontSize: tab.icon == null ? 14 : 11.5,
+                  height: 16 / (tab.icon == null ? 14 : 11.5),
+                  fontWeight: FontWeight.w700,
                   color: color,
                 ),
               ),

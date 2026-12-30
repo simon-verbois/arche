@@ -1988,6 +1988,21 @@ void main() {
         await _capture('glass-5-drop-$theme');
         await finger.up();
         await _settle(tester, 900);
+        // The drop left the pill on "Shares": start again from the files.
+        await tester.tap(find.text('Files').last);
+        await _settle(tester, 1200);
+        // Another tab: the page slides in with the pill, then its own tabs.
+        await tester.tap(find.text('Shares').last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 140));
+        await _capture('glass-6-slide-$theme');
+        await _settle(tester, 1200);
+        await _capture('glass-7-shares-$theme');
+        await tester.tap(find.text('Shared by me'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await _capture('glass-8-shares-pill-$theme');
+        await _settle(tester, 900);
       } finally {
         _holdUploads?.complete();
         _holdUploads = null;

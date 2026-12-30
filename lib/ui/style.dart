@@ -1441,10 +1441,7 @@ class _SheetFrameState extends State<_SheetFrame> {
       duration: const Duration(milliseconds: 150),
       builder: (context, radius, child) => GlassSurface(
         borderRadius: BorderRadius.vertical(top: Radius.circular(radius)),
-        tint: widget.surface.withValues(
-          alpha: Theme.of(context).brightness == Brightness.dark ? .72 : .9,
-        ),
-        blur: 14,
+        dense: true,
         shadow: false,
         child: child!,
       ),

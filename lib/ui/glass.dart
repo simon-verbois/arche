@@ -23,10 +23,10 @@ Future<void> loadLiquidGlass() async {
   }
 }
 
-/// A floating pane of glass over scrolling content, the same material as in
-/// Inkora. A light [blur] makes a clear pane, bent along the rim on Impeller; a
-/// heavy one makes a frosted pane, a plain blur with a painted rim. High
-/// contrast paints it solid.
+/// A pane of glass, the same material as in Shokz Filler. Over scrolling
+/// content it bends and blurs what passes underneath, with a lit edge and a
+/// soft shadow. A [dense] pane (menus, sheets) is opaque: it holds text over
+/// anything. High contrast paints it solid.
 ///
 /// The child may use ink effects (InkWell) as usual.
 class GlassSurface extends StatelessWidget {
@@ -36,8 +36,7 @@ class GlassSurface extends StatelessWidget {
     this.radius = 999,
     this.borderRadius,
     this.tint,
-    this.blur = 2,
-    this.zoom = 1,
+    this.dense = false,
     this.shadow = true,
     this.interactive = false,
     this.live = true,
@@ -48,18 +47,13 @@ class GlassSurface extends StatelessWidget {
   /// Corner radius; larger than half the height gives a capsule.
   final double radius;
 
-  /// Replaces [radius] when the corners differ (sheets). Frosted only.
+  /// Replaces [radius] when the corners differ (sheets). Blurred, not bent.
   final BorderRadius? borderRadius;
 
-  /// Fill of the pane, alpha included. The default is nearly clear on a shader
-  /// backend and denser where the pane is only a blur.
+  /// Fill of the pane, alpha included. The default is the veil of a clear pane,
+  /// denser where the backdrop can only be blurred.
   final Color? tint;
-
-  /// Blur of the content behind; above [clearBlur] the pane is frosted.
-  final double blur;
-
-  /// Magnification of what is behind, for a lens.
-  final double zoom;
+  final bool dense;
   final bool shadow;
 
   /// Swells and lights up under the finger.
@@ -70,55 +64,56 @@ class GlassSurface extends StatelessWidget {
   /// then costs more than a phone has time for.
   final bool live;
 
-  static const double clearBlur = 4;
+  static const denseDark = Color(0xff182136);
+  static const accent = Color(0xf017626a);
 
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final solid = MediaQuery.highContrastOf(context);
-    final shader = !solid && live && borderRadius == null && blur <= clearBlur
+    // A nearly opaque pane has nothing to show of the backdrop.
+    final opaque = solid || dense || (tint != null && tint!.a > .9);
+    final shader = !opaque && live && borderRadius == null && tint == null
         ? _program
         : null;
     var fill =
         tint ??
-        (dark ? const Color(0xff162036) : const Color(0xffffffff)).withValues(
-          alpha: shader != null ? (dark ? .20 : .34) : (dark ? .62 : .74),
-        );
+        (dense
+            ? (dark ? denseDark : Colors.white)
+            : shader != null
+            ? (dark ? const Color(0x33162036) : const Color(0x73ffffff))
+            : (dark ? const Color(0xb3162036) : const Color(0xc7ffffff)));
+    if (solid) fill = fill.withValues(alpha: 1);
     if (!live) fill = fill.withValues(alpha: math.max(fill.a, .97));
     final corners = borderRadius ?? BorderRadius.circular(radius);
     // Labels and icons stay readable over anything behind clear glass.
     final halo = [
       Shadow(
-        blurRadius: 6,
+        blurRadius: 4.6,
         color: dark ? const Color(0xb0000000) : const Color(0xb0ffffff),
       ),
     ];
     final content = Material(type: MaterialType.transparency, child: child);
     final painted = CustomPaint(
-      // The shader lights its own rim.
-      foregroundPainter: shader == null ? _Rim(corners) : null,
-      child: ColoredBox(
-        color: solid ? fill.withValues(alpha: 1) : fill,
-        // A frosted pane is dense enough to read without them.
-        child: solid || blur > clearBlur
-            ? content
-            : IconTheme.merge(
-                data: IconThemeData(shadows: halo),
-                child: DefaultTextStyle.merge(
-                  style: TextStyle(shadows: halo),
-                  child: content,
-                ),
+      painter: _Pane(corners, fill, dark, glow: !dense),
+      child: opaque
+          ? content
+          : IconTheme.merge(
+              data: IconThemeData(shadows: halo),
+              child: DefaultTextStyle.merge(
+                style: TextStyle(shadows: halo),
+                child: content,
               ),
-      ),
+            ),
     );
-    final Widget body = solid
+    final Widget body = opaque
         ? painted
         : shader == null
         ? BackdropFilter(
             enabled: live,
             filter: ui.ImageFilter.blur(
-              sigmaX: math.max(blur, 10),
-              sigmaY: math.max(blur, 10),
+              sigmaX: 10,
+              sigmaY: 10,
               tileMode: TileMode.mirror,
             ),
             child: painted,
@@ -126,10 +121,7 @@ class GlassSurface extends StatelessWidget {
         : _Lens(
             program: shader,
             radius: radius,
-            blur: blur,
-            zoom: zoom,
-            // Darkens bright content (dark theme) or lifts dark content.
-            tone: zoom > 1 ? 0 : (dark ? .42 : -.25),
+            dark: dark,
             devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
             child: painted,
           );
@@ -142,7 +134,11 @@ class GlassSurface extends StatelessWidget {
 }
 
 /// The bouncy spring everything made of glass moves with.
-const glassSpring = SpringDescription(mass: 1, stiffness: 420, damping: 24);
+final glassSpring = SpringDescription.withDampingRatio(
+  mass: 1,
+  stiffness: 420,
+  ratio: .55,
+);
 
 extension GlassSpring on AnimationController {
   /// Springs an unbounded controller to [target], keeping its momentum.
@@ -193,7 +189,7 @@ class _GlassPressState extends State<GlassPress>
       _touch = event.localPosition;
       // The same few pixels of growth, whatever the size.
       final side = context.size?.longestSide ?? 0;
-      _grow = side == 0 ? 0 : (10 / side).clamp(0, .12);
+      _grow = side == 0 ? 0 : math.min(8 / side, .1);
       _set(1);
     },
     onPointerMove: (event) => _touch = event.localPosition,
@@ -231,9 +227,8 @@ class _Glow extends CustomPainter {
       touch,
       70,
       Paint()
-        ..blendMode = BlendMode.plus
         ..shader = ui.Gradient.radial(touch, 70, [
-          Color.fromRGBO(255, 255, 255, .22 * strength),
+          Color.fromRGBO(255, 255, 255, .2 * strength),
           const Color(0x00ffffff),
         ]),
     );
@@ -263,10 +258,11 @@ class _Shadow extends CustomPainter {
         ..addRRect(shape),
     );
     canvas.drawRRect(
-      shape.shift(const Offset(0, 6)),
+      shape.shift(const Offset(0, 5)),
       Paint()
-        ..color = Color(dark ? 0x80000000 : 0x33000000)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
+        ..color = Color(dark ? 0x73000000 : 0x42182a46)
+        // Android's blur radius of 9, as a sigma.
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5.7),
     );
     canvas.restore();
   }
@@ -275,43 +271,87 @@ class _Shadow extends CustomPainter {
   bool shouldRepaint(_Shadow old) => old.corners != corners || old.dark != dark;
 }
 
-/// The lit rim of a frosted pane: bright along the top, fading down the sides.
-class _Rim extends CustomPainter {
-  const _Rim(this.corners);
+/// What is painted on a pane, under its content: the veil, a sheen, a faint
+/// inner glow and the rim lit from the top.
+class _Pane extends CustomPainter {
+  const _Pane(this.corners, this.fill, this.dark, {required this.glow});
   final BorderRadius corners;
+  final Color fill;
+  final bool dark, glow;
 
   @override
   void paint(Canvas canvas, Size size) {
     final bounds = Offset.zero & size;
+    final shape = corners.toRRect(bounds).scaleRadii();
+    canvas
+      ..drawRect(bounds, Paint()..color = fill)
+      ..drawRect(
+        bounds,
+        Paint()
+          ..shader = ui.Gradient.linear(
+            bounds.topCenter,
+            bounds.bottomCenter,
+            const [Color(0x17ffffff), Color(0x00ffffff), Color(0x08ffffff)],
+            const [0, .45, 1],
+          ),
+      );
+    // Strokes straddle the edge and lose their outer half to the clip.
+    final line = Paint()..style = PaintingStyle.stroke;
+    if (glow) {
+      line.color = const Color(0x04ffffff);
+      for (final width in const [3.0, 6.0, 10.0]) {
+        canvas.drawRRect(shape, line..strokeWidth = width);
+      }
+    }
+    // A white rim is lost on a white page: an ink hairline draws the edge there.
+    if (!dark) {
+      canvas.drawRRect(
+        shape,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.4
+          ..color = const Color(0x2e0c1424),
+      );
+    }
+    final reach = math.max(1.0, size.shortestSide) * .35;
     canvas.drawRRect(
-      corners.toRRect(bounds).scaleRadii().deflate(.5),
+      shape,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0x66ffffff), Color(0x14ffffff), Color(0x33ffffff)],
-        ).createShader(bounds),
+        ..strokeWidth = 1.6
+        ..shader = ui.Gradient.linear(
+          Offset(size.width / 2 - reach, 0),
+          Offset(size.width / 2 + reach, size.height),
+          const [
+            Color(0x9effffff),
+            Color(0x33ffffff),
+            Color(0x24ffffff),
+            Color(0x75ffffff),
+          ],
+          const [0, .3, .7, 1],
+        ),
     );
   }
 
   @override
-  bool shouldRepaint(_Rim old) => old.corners != corners;
+  bool shouldRepaint(_Pane old) =>
+      old.corners != corners ||
+      old.fill != fill ||
+      old.dark != dark ||
+      old.glow != glow;
 }
 
 class _Lens extends SingleChildRenderObjectWidget {
   const _Lens({
     required this.program,
     required this.radius,
-    required this.blur,
-    required this.zoom,
-    required this.tone,
+    required this.dark,
     required this.devicePixelRatio,
     required super.child,
   });
   final ui.FragmentProgram program;
-  final double radius, blur, zoom, tone, devicePixelRatio;
+  final double radius, devicePixelRatio;
+  final bool dark;
 
   @override
   _RenderLens createRenderObject(BuildContext context) =>
@@ -325,15 +365,14 @@ class _Lens extends SingleChildRenderObjectWidget {
 class _RenderLens extends RenderProxyBox {
   _RenderLens(this._shader);
   final ui.FragmentShader _shader;
-  double _radius = 0, _blur = 0, _zoom = 1, _tone = 0, _ratio = 1;
+  double _radius = 0, _ratio = 1;
+  bool _dark = true;
   Rect _painted = Rect.zero;
   bool _watching = false;
 
   void update(_Lens widget) {
     _radius = widget.radius;
-    _blur = widget.blur;
-    _zoom = widget.zoom;
-    _tone = widget.tone;
+    _dark = widget.dark;
     _ratio = widget.devicePixelRatio;
     markNeedsPaint();
   }
@@ -377,29 +416,25 @@ class _RenderLens extends RenderProxyBox {
     _painted = _screenRect();
     _watch();
     final side = _painted.shortestSide;
-    final lens = _zoom > 1;
     final values = [
       _painted.left,
       _painted.top,
       _painted.width,
       _painted.height,
       math.min(_radius * _ratio, side / 2),
-      // Bevel width and how far the rim bends light; the drop bends less, as
-      // it sits on labels.
-      math.min((lens ? 14 : 24) * _ratio, side / 2),
-      math.min((lens ? 8 : 30) * _ratio, side * .6),
-      _tone,
-      _ratio,
+      // Bevel width, then how far the rim bends light.
+      math.min(18 * _ratio, side / 2),
+      math.min(18 * _ratio, side / 2),
+      _dark ? 1.0 : 0.0,
       // Radius of the softening taps.
-      _blur * 1.25 * _ratio,
-      _zoom,
+      5 * _ratio,
     ];
     // Floats 0 and 1 are the texture size, set by the engine.
     for (final (index, value) in values.indexed) {
       _shader.setFloat(index + 2, value);
     }
     // One filter only: OpenGL ES may drop a blur composed with a shader, so the
-    // clear pane softens inside the shader.
+    // pane softens inside the shader.
     layer = (layer ?? BackdropFilterLayer())
       ..filter = ui.ImageFilter.shader(_shader);
     context.pushLayer(layer!, super.paint, offset);

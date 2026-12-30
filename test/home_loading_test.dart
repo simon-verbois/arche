@@ -403,7 +403,10 @@ void main() {
 
                 await tester.tap(find.text('Shares'));
                 await tester.pump();
-                // The new page is there at once, without sliding.
+                // The page and its title slide in, along with the pill.
+                await tester.pump(const Duration(milliseconds: 155));
+                expect(find.byType(RawImage), findsWidgets);
+                await tester.pump(const Duration(milliseconds: 200));
                 expect(find.byType(RawImage), findsNothing);
                 final sharedWithMe = find.text('Shared with me');
                 final tabX = tester.getTopLeft(sharedWithMe).dx;

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [2026.53.5] - 2026-12-30
+
+### Changed
+- The glass now looks as in Shokz Filler: a lit edge, a deeper shadow, a stronger blur, bolder labels and an accent add button. Menus and sheets are opaque.
+- Pages and their title slide along with the bottom bar when changing tabs.
+- The tabs of the Shared page use the same sliding highlight as the bottom bar, and tuck away while scrolling down.
+
+### Fixed
+- Long-pressing a file at the bottom of a list no longer makes the list jump.
+
 ## [2026.53.4] - 2026-12-30
 
 ### Changed

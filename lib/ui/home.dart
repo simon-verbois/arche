@@ -10,6 +10,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter/foundation.dart' show SynchronousFuture, listEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_appauth/flutter_appauth.dart';
@@ -106,7 +107,15 @@ class _HomeState extends State<Home>
         if (status == AnimationStatus.completed) setState(_clearViewportSlide);
       });
   final _viewportBoundary = GlobalKey();
-  ui.Image? _previousViewport;
+  final _barsBoundary = GlobalKey();
+  ui.Image? _previousViewport, _previousBars;
+
+  /// A change of tab takes the title and its tabs along; a folder only the list.
+  bool _barsSlide = false;
+
+  /// The tabs under the title tuck away while a list is scrolled down.
+  bool _toolbarAway = false;
+  double _toolbarTravel = 0;
   double _viewportSlideDirection = 1;
   final _finishedUploads = <String>{};
   final _notices = TransferNotices();
@@ -700,11 +709,17 @@ class _HomeState extends State<Home>
     }
     if (_store == null) return;
     if (tab != TabPage.transfers) _beforeTasks = null;
-    _viewportSlide.stop();
-    _clearViewportSlide();
+    if (tab != _tab && tab != TabPage.transfers && _tab != TabPage.transfers) {
+      _startViewportSlide(back: tab.index < _tab.index, bars: true);
+    } else {
+      _viewportSlide.stop();
+      _clearViewportSlide();
+    }
     if (_scroll.hasClients) _scroll.jumpTo(0);
     ++_revision;
     setState(() {
+      _toolbarAway = false;
+      _toolbarTravel = 0;
       _tab = tab;
       _space = null;
       _stack.clear();
@@ -784,22 +799,27 @@ class _HomeState extends State<Home>
     await _loadFolder();
   }
 
-  void _startViewportSlide({bool back = false}) {
+  void _startViewportSlide({bool back = false, bool bars = false}) {
     _viewportSlide.stop();
     _clearViewportSlide();
     if (MediaQuery.disableAnimationsOf(context)) return;
 
     // Keep the frame already painted by the outgoing page, including its
     // scroll position, while the incoming page loads on the live viewport.
-    final boundary = _viewportBoundary.currentContext?.findRenderObject();
-    if (boundary is RenderRepaintBoundary &&
-        boundary.hasSize &&
-        !boundary.size.isEmpty &&
-        !boundary.debugNeedsPaint) {
-      _previousViewport = boundary.toImageSync(
-        pixelRatio: math.min(MediaQuery.devicePixelRatioOf(context), 2),
-      );
+    final ratio = math.min(MediaQuery.devicePixelRatioOf(context), 2.0);
+    ui.Image? capture(GlobalKey key) {
+      final boundary = key.currentContext?.findRenderObject();
+      return boundary is RenderRepaintBoundary &&
+              boundary.hasSize &&
+              !boundary.size.isEmpty &&
+              !boundary.debugNeedsPaint
+          ? boundary.toImageSync(pixelRatio: ratio)
+          : null;
     }
+
+    _previousViewport = capture(_viewportBoundary);
+    if (bars) _previousBars = capture(_barsBoundary);
+    _barsSlide = bars;
     _viewportSlideDirection = back ? -1 : 1;
     _viewportSlide.forward(from: 0);
   }
@@ -807,6 +827,8 @@ class _HomeState extends State<Home>
   void _clearViewportSlide() {
     _previousViewport?.dispose();
     _previousViewport = null;
+    _previousBars?.dispose();
+    _previousBars = null;
   }
 
   Route<void> _animatedPage(WidgetBuilder builder, {bool slide = false}) {
@@ -1038,8 +1060,7 @@ class _HomeState extends State<Home>
     );
   }
 
-  bool get _showAdd =>
-      _folder != null && _browsingFiles && !_offlineView && !_selection;
+  bool get _hasAdd => _folder != null && _browsingFiles && !_offlineView;
 
   static const _addGap = 16.0;
 
@@ -1579,7 +1600,11 @@ class _HomeState extends State<Home>
                               : _title(),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).appBarTheme.titleTextStyle,
+                          style: Theme.of(context).appBarTheme.titleTextStyle
+                              ?.copyWith(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w700,
+                              ),
                         ),
                       ),
                       const SizedBox(width: 20),
@@ -1678,13 +1703,17 @@ class _HomeState extends State<Home>
   Widget? _toolbar() {
     Widget? controls;
     if (_tab == TabPage.shares) {
-      controls = UnderlineTabs(
-        labels: [
-          t('Partagé avec moi', 'Shared with me'),
-          t('Partagé par moi', 'Shared by me'),
-        ],
-        index: _shareFilter == 2 ? 1 : 0,
-        onSelect: (index) => setState(() => _shareFilter = index + 1),
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: GlassTabBar(
+          height: 48,
+          tabs: [
+            NavTab(null, t('Partagé avec moi', 'Shared with me')),
+            NavTab(null, t('Partagé par moi', 'Shared by me')),
+          ],
+          selected: _shareFilter == 2 ? 1 : 0,
+          onSelected: (index) => setState(() => _shareFilter = index + 1),
+        ),
       );
     } else if (_tab == TabPage.transfers) {
       controls = PageFilters(
@@ -1704,17 +1733,15 @@ class _HomeState extends State<Home>
     if (controls == null) return null;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: _tab == TabPage.transfers
-          ? Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: GlassSurface(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: controls,
-                ),
-              ),
-            )
-          : GlassSurface(child: controls),
+      child: Align(
+        alignment: AlignmentDirectional.centerEnd,
+        child: GlassSurface(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: controls,
+          ),
+        ),
+      ),
     );
   }
 
@@ -2509,43 +2536,65 @@ class _HomeState extends State<Home>
   Widget _viewport(Widget body) =>
       Material(type: MaterialType.transparency, child: body);
 
-  Widget _animatedViewport(List<TransferBatch> transfers) {
-    final direction = Directionality.of(context) == TextDirection.ltr
-        ? _viewportSlideDirection
-        : -_viewportSlideDirection;
-    return AnimatedBuilder(
-      animation: _viewportSlide,
-      child: _viewport(
-        Builder(
-          builder: (context) => _body(transfers, MediaQuery.paddingOf(context)),
-        ),
+  Widget _animatedViewport(List<TransferBatch> transfers) => _sliding(
+    _viewport(
+      Builder(
+        builder: (context) => _body(transfers, MediaQuery.paddingOf(context)),
       ),
-      builder: (context, child) {
-        final previous = _previousViewport;
-        final progress = Curves.easeInOut.transform(_viewportSlide.value);
-        return ClipRect(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
+    ),
+    previous: () => _previousViewport,
+  );
+
+  /// [child] coming in as [previous] leaves, side by side.
+  Widget _sliding(
+    Widget child, {
+    required ui.Image? Function() previous,
+    bool bars = false,
+  }) => AnimatedBuilder(
+    animation: _viewportSlide,
+    child: child,
+    builder: (context, child) {
+      final image = previous();
+      final sliding = _viewportSlide.isAnimating && (!bars || _barsSlide);
+      final direction = Directionality.of(context) == TextDirection.ltr
+          ? _viewportSlideDirection
+          : -_viewportSlideDirection;
+      final progress = Curves.easeInOut.transform(_viewportSlide.value);
+      return ClipRect(
+        clipBehavior: sliding ? Clip.hardEdge : Clip.none,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            FractionalTranslation(
+              translation: Offset(sliding ? direction * (1 - progress) : 0, 0),
+              child: child,
+            ),
+            if (image != null)
               FractionalTranslation(
-                translation: Offset(
-                  _viewportSlide.isAnimating ? direction * (1 - progress) : 0,
-                  0,
+                translation: Offset(-direction * progress, 0),
+                child: IgnorePointer(
+                  child: RawImage(image: image, fit: BoxFit.fill),
                 ),
-                child: child,
               ),
-              if (previous != null)
-                FractionalTranslation(
-                  translation: Offset(-direction * progress, 0),
-                  child: IgnorePointer(
-                    child: RawImage(image: previous, fit: BoxFit.fill),
-                  ),
-                ),
-            ],
-          ),
-        );
-      },
-    );
+          ],
+        ),
+      );
+    },
+  );
+
+  /// Sends the tabs under the title away on the way down, back on the way up.
+  bool _retreatToolbar(ScrollUpdateNotification notification) {
+    if (notification.metrics.axis != Axis.vertical) return false;
+    // The bounce at the ends is not the user going back.
+    if (notification.metrics.outOfRange) return false;
+    final moved = notification.scrollDelta ?? 0;
+    if (moved * _toolbarTravel < 0) _toolbarTravel = 0;
+    _toolbarTravel += moved;
+    if (_toolbarTravel.abs() > 24) {
+      final away = _toolbarTravel > 0;
+      if (away != _toolbarAway) setState(() => _toolbarAway = away);
+    }
+    return false;
   }
 
   @override
@@ -2595,21 +2644,24 @@ class _HomeState extends State<Home>
             final toolbar = _toolbar();
             final top = media.padding.top + _headerHeight;
             // What the lists keep clear, so that their ends stay reachable.
-            final showAdd = _showAdd;
+            // Its room is kept while selecting, or the list would jump.
+            final hasAdd = _hasAdd;
             final insets = media.padding.copyWith(
               top: top + (toolbar == null ? 0 : 56),
               bottom:
-                  media.padding.bottom +
-                  (showAdd ? kTabBarHeight + _addGap : 0),
+                  media.padding.bottom + (hasAdd ? kTabBarHeight + _addGap : 0),
             );
             return Stack(
               fit: StackFit.expand,
               children: [
-                RepaintBoundary(
-                  key: _viewportBoundary,
-                  child: MediaQuery(
-                    data: media.copyWith(padding: insets),
-                    child: _animatedViewport(transfers),
+                NotificationListener<ScrollUpdateNotification>(
+                  onNotification: _retreatToolbar,
+                  child: RepaintBoundary(
+                    key: _viewportBoundary,
+                    child: MediaQuery(
+                      data: media.copyWith(padding: insets),
+                      child: _animatedViewport(transfers),
+                    ),
                   ),
                 ),
                 const Positioned(top: 0, left: 0, right: 0, child: _TopFade()),
@@ -2619,15 +2671,36 @@ class _HomeState extends State<Home>
                   right: 0,
                   child: _BottomFade(),
                 ),
-                Positioned(
-                  top: media.padding.top,
-                  left: 0,
-                  right: 0,
-                  child: _header(),
+                // Title and tabs slide with their page, see _barsSlide.
+                _sliding(
+                  RepaintBoundary(
+                    key: _barsBoundary,
+                    child: Stack(
+                      children: [
+                        if (toolbar != null)
+                          Positioned(
+                            top: top,
+                            left: 0,
+                            right: 0,
+                            child: _Retreat(
+                              away: _toolbarAway,
+                              distance: 56,
+                              child: toolbar,
+                            ),
+                          ),
+                        Positioned(
+                          top: media.padding.top,
+                          left: 0,
+                          right: 0,
+                          child: _header(),
+                        ),
+                      ],
+                    ),
+                  ),
+                  previous: () => _previousBars,
+                  bars: true,
                 ),
-                if (toolbar != null)
-                  Positioned(top: top, left: 0, right: 0, child: toolbar),
-                if (showAdd)
+                if (hasAdd && !_selection)
                   Positioned(
                     right: media.padding.right + 12,
                     bottom: media.padding.bottom + _addGap,
@@ -2640,6 +2713,76 @@ class _HomeState extends State<Home>
       ),
     );
   }
+}
+
+/// Tucks its child away behind what is above, on the same spring as in Shokz
+/// Filler.
+class _Retreat extends StatefulWidget {
+  const _Retreat({
+    required this.away,
+    required this.distance,
+    required this.child,
+  });
+  final bool away;
+  final double distance;
+  final Widget child;
+
+  @override
+  State<_Retreat> createState() => _RetreatState();
+}
+
+class _RetreatState extends State<_Retreat>
+    with SingleTickerProviderStateMixin {
+  static final _spring = SpringDescription.withDampingRatio(
+    mass: 1,
+    stiffness: 500,
+  );
+  late final _gone = AnimationController.unbounded(
+    vsync: this,
+    value: widget.away ? 1 : 0,
+  );
+
+  @override
+  void didUpdateWidget(_Retreat old) {
+    super.didUpdateWidget(old);
+    if (old.away == widget.away) return;
+    final target = widget.away ? 1.0 : 0.0;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _gone.value = target;
+    } else {
+      _gone.animateWith(
+        SpringSimulation(
+          _spring,
+          _gone.value,
+          target,
+          _gone.velocity,
+          snapToEnd: true,
+        ),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _gone.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _gone,
+    child: widget.child,
+    builder: (context, child) {
+      final t = _gone.value.clamp(0.0, 1.0);
+      return IgnorePointer(
+        ignoring: t > .5,
+        child: Transform.translate(
+          offset: Offset(0, -t * widget.distance),
+          child: Opacity(opacity: 1 - t, child: child),
+        ),
+      );
+    },
+  );
 }
 
 /// Keeps the status bar readable over the content scrolling behind it.
