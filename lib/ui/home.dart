@@ -1038,8 +1038,22 @@ class _HomeState extends State<Home>
     );
   }
 
+  bool get _showAdd =>
+      _folder != null && _browsingFiles && !_offlineView && !_selection;
+
+  static const _addGap = 16.0;
+
+  /// The add button, floating above the right end of the tab bar.
+  Widget _addButton() => Builder(
+    builder: (anchor) => OverlayButton(
+      tooltip: t('Ajouter', 'Add'),
+      icon: LucideIcons.plus,
+      size: kTabBarHeight,
+      onPressed: _canAdd ? () => unawaited(_add(anchor)) : null,
+    ),
+  );
+
   Widget _nav() {
-    final canShowAdd = _folder != null && _browsingFiles && !_offlineView;
     final tabs = [
       for (final tab in TabPage.values)
         if (tab != TabPage.transfers && (tab != TabPage.spaces || _spacesTab))
@@ -1049,29 +1063,10 @@ class _HomeState extends State<Home>
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-        child: Row(
-          children: [
-            Expanded(
-              child: GlassTabBar(
-                tabs: [
-                  for (final tab in tabs) NavTab(_tabIcon(tab), _tabName(tab)),
-                ],
-                selected: _offlineView ? -1 : tabs.indexOf(_tab),
-                onSelected: (index) => unawaited(_switch(tabs[index])),
-              ),
-            ),
-            if (canShowAdd) ...[
-              const SizedBox(width: 10),
-              Builder(
-                builder: (anchor) => OverlayButton(
-                  tooltip: t('Ajouter', 'Add'),
-                  icon: LucideIcons.plus,
-                  size: kTabBarHeight,
-                  onPressed: _canAdd ? () => unawaited(_add(anchor)) : null,
-                ),
-              ),
-            ],
-          ],
+        child: GlassTabBar(
+          tabs: [for (final tab in tabs) NavTab(_tabIcon(tab), _tabName(tab))],
+          selected: _offlineView ? -1 : tabs.indexOf(_tab),
+          onSelected: (index) => unawaited(_switch(tabs[index])),
         ),
       ),
     );
@@ -2600,8 +2595,12 @@ class _HomeState extends State<Home>
             final toolbar = _toolbar();
             final top = media.padding.top + _headerHeight;
             // What the lists keep clear, so that their ends stay reachable.
+            final showAdd = _showAdd;
             final insets = media.padding.copyWith(
               top: top + (toolbar == null ? 0 : 56),
+              bottom:
+                  media.padding.bottom +
+                  (showAdd ? kTabBarHeight + _addGap : 0),
             );
             return Stack(
               fit: StackFit.expand,
@@ -2628,6 +2627,12 @@ class _HomeState extends State<Home>
                 ),
                 if (toolbar != null)
                   Positioned(top: top, left: 0, right: 0, child: toolbar),
+                if (showAdd)
+                  Positioned(
+                    right: media.padding.right + 12,
+                    bottom: media.padding.bottom + _addGap,
+                    child: _addButton(),
+                  ),
               ],
             );
           },

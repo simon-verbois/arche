@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [2026.53.4] - 2026-12-30
+
+### Changed
+- The bottom bar now always spans the full width, with the add button above its right end.
+
 ## [2026.53.3] - 2026-12-30
 
 ### Changed
