@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0b1b33" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#f3f7fd" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#070a12" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f2f5fa" media="(prefers-color-scheme: light)">
   <meta name="description" content="Arche es el cliente móvil independiente para tus archivos y proyectos. Navega, comparte, lee y sigue trabajando, incluso cuando la red desaparezca.">
   <meta property="og:title" content="Arche — Tu OpenCloud, listo cuando tú lo estés.">
   <meta property="og:description" content="Arche es el cliente móvil independiente para tus archivos y proyectos. Navega, comparte, lee y sigue trabajando, incluso cuando la red desaparezca.">
@@ -27,6 +27,7 @@
 </head>
 <body>
   <a class="skip" href="#main">Saltar al contenido</a>
+  <div class="lights" aria-hidden="true"></div>
   <header class="masthead wrap">
     <a class="wordmark" href="#main" aria-label="Arche">ARCHE<span>.</span></a>
     <nav class="main-nav" aria-label="Arche">
@@ -69,19 +70,36 @@
         <figure class="phone-screen"><a href="../illustrations/transfers.png" data-preview aria-label="Transferencias de archivos y copias sin conexión con progreso agregado"><img src="../illustrations/transfers.png" width="780" height="1688" alt="Transferencias de archivos y copias sin conexión con progreso agregado" loading="lazy"></a><figcaption>Transferencias de archivos y copias sin conexión con progreso agregado</figcaption></figure>
       </article>
       <article class="feature" id="readers">
-        <div class="feature-copy"><h2>Abre más que carpetas.</h2><p>Lee archivos PDF, Markdown y texto sin formato, previsualiza imágenes y documentos y descomprime archivos ZIP con su estructura de carpetas intacta.</p><ul class="formats" aria-label="Formatos de lectura soportados"><li>PDF</li><li>Markdown</li><li>TXT</li><li>ZIP</li></ul></div>
+        <div class="feature-copy"><h2>Abre más que carpetas.</h2><p>Lee PDF, Markdown y texto, ve imágenes, reproduce vídeo y audio y descomprime archivos ZIP conservando sus carpetas.</p><ul class="formats" aria-label="Formatos de lectura soportados"><li>PDF</li><li>Markdown</li><li>TXT</li><li>ZIP</li></ul></div>
         <figure class="phone-screen"><a href="../illustrations/reader.png" data-preview aria-label="Lector de documentos sin distracciones"><img src="../illustrations/reader.png" width="780" height="1688" alt="Lector de documentos sin distracciones" loading="lazy"></a><figcaption>Lector de documentos sin distracciones</figcaption></figure>
       </article>
     </section>
 
+    <section class="more wrap" aria-labelledby="more-title">
+      <h2 id="more-title">Y todo lo que rodea tus archivos.</h2>
+      <ul class="cards">
+        <li class="card"><h3>Búsqueda, incluso sin conexión</h3><p>Arche busca en las carpetas ya indexadas y solo consulta al servidor cuando hace falta. Filtra por tipo, fecha o etiqueta.</p></li>
+        <li class="card"><h3>Del papel al PDF</h3><p>Escanea una o varias páginas: los bordes se detectan en el teléfono y el PDF llega a la carpeta abierta.</p></li>
+        <li class="card"><h3>En tu app Archivos</h3><p>Tus espacios aparecen en el selector de archivos de Android, para que otras apps puedan abrir y guardar allí.</p></li>
+        <li class="card"><h3>Siempre al día</h3><p>Notificaciones, actividad, etiquetas y bloqueos muestran quién ha cambiado o compartido qué.</p></li>
+        <li class="card"><h3>Edita sobre la marcha</h3><p>Edita archivos de texto y Markdown. Si hay un conflicto, tu versión se guarda en una copia, sin sobrescribir nada.</p></li>
+        <li class="card"><h3>Cristal, claro u oscuro</h3><p>Una interfaz de cristal flotante que sigue tu tema, con bloqueo opcional. Siete idiomas.</p></li>
+      </ul>
+    </section>
+
     <section class="privacy wrap" id="privacy" aria-labelledby="privacy-title">
       <div class="privacy-mark" aria-hidden="true"><img src="../favicon.svg" width="180" height="180" alt=""></div>
-      <div><p class="eyebrow">OpenCloud</p><h2 id="privacy-title">Tu servidor. Tus datos. Tus reglas.</h2><p>Arche se conecta directamente a tu instancia de OpenCloud con OpenID Connect o un token de aplicación. No hay nube de Arche, ni seguimiento, ni solicitudes remotas de fuentes o análisis desde este sitio. El bloqueo opcional de la aplicación y los controles de archivos ocultos permanecen en tu dispositivo.</p><a class="text-link" href="https://github.com/simon-verbois/arche">código fuente<span aria-hidden="true"> ↗</span></a></div>
+      <div><p class="eyebrow">OpenCloud</p><h2 id="privacy-title">Tu servidor. Tus datos. Tus reglas.</h2><p>Arche se conecta directamente a tu instancia de OpenCloud con OpenID Connect o un token de aplicación. No hay nube de Arche ni rastreo; la única otra petición es la búsqueda de actualizaciones en GitHub, que puedes desactivar. Este sitio no carga fuentes remotas ni analíticas.</p><a class="text-link" href="https://github.com/simon-verbois/arche">código fuente<span aria-hidden="true"> ↗</span></a></div>
     </section>
 
     <section class="start" id="start" aria-labelledby="start-title"><div class="wrap start-content"><h2 id="start-title">Empieza con tu instancia de OpenCloud.</h2><p>Instala el APK de Android, introduce la dirección HTTPS de tu instancia e inicia sesión. Tus archivos, espacios y transferencias estarán justo donde los dejaste.</p><div class="actions"><a class="button" href="https://github.com/simon-verbois/arche/releases/latest">Descargar para Android</a><a class="text-link" href="https://github.com/simon-verbois/arche">GitHub<span aria-hidden="true"> ↗</span></a></div><p class="small">Arche no proporciona archivos ni un servidor OpenCloud alojado. Tú mantienes el control de tus datos.</p></div></section>
+
+    <section class="closing wrap" aria-label="Código abierto">
+      <div class="card" id="license"><h2>Código abierto</h2><p>Arche se puede usar, modificar y compartir libremente con la licencia MIT.</p><a class="text-link" href="https://github.com/simon-verbois/arche/blob/main/LICENSE">MIT<span aria-hidden="true"> ↗</span></a></div>
+      <div class="card" id="support"><h2>Apoya el proyecto</h2><p>Si Arche te resulta útil, puedes invitarme a un café. Los avisos de errores, la difusión y las contribuciones también ayudan.</p><a class="coffee" href="https://buymeacoffee.com/simonverbois"><img src="../assets/buy-me-a-coffee.png" width="178" height="50" alt="Apoya Arche en Buy Me a Coffee" loading="lazy"></a></div>
+    </section>
   </main>
-  <footer class="wrap"><div><a class="wordmark" href="#main" aria-label="Arche">ARCHE<span>.</span></a><p>Un poco más de espacio para lo que importa.</p></div><nav aria-label="Arche"><a href="https://github.com/simon-verbois/arche">código fuente</a><a href="https://github.com/simon-verbois/arche/issues">Informar un problema</a><a href="../font-license.txt">Licencia de fuente</a></nav><p class="capture-note">Capturas de Arche con una cuenta ficticia y archivos de ejemplo. Las capturas están en inglés. Arche y este sitio web están disponibles en siete idiomas.</p></footer>
+  <footer class="wrap"><div><a class="wordmark" href="#main" aria-label="Arche">ARCHE<span>.</span></a><p>Un poco más de espacio para lo que importa.</p></div><nav aria-label="Arche"><a href="https://github.com/simon-verbois/arche">código fuente</a><a href="https://github.com/simon-verbois/arche/issues">Informar un problema</a><a href="../font-license.txt">Licencia de fuente</a></nav><p class="capture-note">Pantallas de Arche con una cuenta ficticia y archivos de ejemplo. Las capturas están en inglés. Arche y este sitio están disponibles en siete idiomas.</p></footer>
   <dialog id="preview" aria-labelledby="preview-caption"><button class="close-preview" type="button" aria-label="Cerrar ilustración">×</button><figure><img id="preview-image" alt=""><figcaption id="preview-caption"></figcaption></figure></dialog>
 </body>
 </html>

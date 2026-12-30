@@ -19,6 +19,7 @@ LANGUAGES = {
 }
 ASSETS = (
     'styles.css', 'site.js', 'favicon.svg', 'app-icon.png', 'font-license.txt',
+    'assets/buy-me-a-coffee.png',
     'fonts/Inter.ttf', 'illustrations/files.png', 'illustrations/spaces.png',
     'illustrations/share.png', 'illustrations/transfers.png', 'illustrations/reader.png',
 )

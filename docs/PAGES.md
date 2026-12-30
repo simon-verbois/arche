@@ -1,8 +1,8 @@
 # Arche presentation website
 
-The site follows the same static architecture as Inkora: reviewed HTML pages,
+The site is made of reviewed static HTML pages,
 local assets and no runtime translation, analytics, remote font or image request.
-It uses Arche's blue and neon cyan identity and the bundled Inter font. All product images
+It uses the app's colored lights and glass panes, and the bundled Inter font. All product images
 show actual Flutter screens rendered with a fictional account and sample files.
 
 ## Languages and editing
@@ -14,7 +14,7 @@ selection follows ordinary links, without redirects, runtime requests or server
 rewrites. Metadata, accessible labels, canonical URLs and hreflang links are
 localized too.
 
-Edit `docs/site-template.html`, the matching 36-key dictionaries in
+Edit `docs/site-template.html`, the matching dictionaries in
 `docs/locales/`, `docs/styles.css` and `docs/site.js`. After changing the template
 or copy, regenerate and check every committed page:
 
@@ -48,7 +48,7 @@ For **Deploy from a branch**, select the default branch and **/docs** in
 are already inside `docs/`, including `docs/fr/index.html` and `.nojekyll`.
 Commit regenerated pages together with their sources.
 
-Alternatively, select **GitHub Actions** and manually run **Arche presentation
+The published repository uses **GitHub Actions**: manually run **Arche presentation
 site** on the default branch. The workflow checks generation before building and
 deploying the same seven-language artifact. Choose one publishing source; the
 builder never changes remote settings.

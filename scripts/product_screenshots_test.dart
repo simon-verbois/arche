@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:arche/cloud/opencloud.dart';
 import 'package:arche/cloud/session.dart';
 import 'package:arche/cloud/storage.dart';
@@ -265,7 +266,9 @@ void main() {
       expect(find.text('Community garden'), findsOneWidget);
       await _capture('spaces');
 
-      await tester.tap(find.byTooltip('Tasks'));
+      await tester.tap(find.byIcon(LucideIcons.menu));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tasks'));
       await tester.pumpAndSettle();
       expect(find.text('Winter photos.zip'), findsOneWidget);
       await _capture('transfers');

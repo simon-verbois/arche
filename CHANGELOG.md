@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [2026.53.6] - 2026-12-30
+
+### Added
+- Arche is now distributed under the MIT license.
+
+### Changed
+- The website and README show the new glass interface and describe more of what Arche does.
+
 ## [2026.53.5] - 2026-12-30
 
 ### Changed
