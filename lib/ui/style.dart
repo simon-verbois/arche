@@ -8,9 +8,11 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../cloud/opencloud.dart';
+import 'ambient.dart';
 import 'glass.dart';
 import 'localizations.dart';
 
+export 'ambient.dart';
 export 'glass.dart';
 
 part 'overlay_menu.dart';
@@ -84,13 +86,21 @@ class Palette {
       colorScheme: scheme,
       useMaterial3: true,
       fontFamily: appFont,
-      scaffoldBackgroundColor: bg,
+      // The background is painted under each page, see AmbientBackground.
+      scaffoldBackgroundColor: Colors.transparent,
+      pageTransitionsTheme: PageTransitionsTheme(
+        builders: {
+          for (final MapEntry(:key, :value)
+              in const PageTransitionsTheme().builders.entries)
+            key: AmbientPageTransitions(value),
+        },
+      ),
       dividerColor: line,
       splashColor: soft.withValues(alpha: .45),
       highlightColor: soft.withValues(alpha: .35),
       hoverColor: soft,
       appBarTheme: AppBarTheme(
-        backgroundColor: bg,
+        backgroundColor: Colors.transparent,
         foregroundColor: ink,
         surfaceTintColor: Colors.transparent,
         elevation: 0,

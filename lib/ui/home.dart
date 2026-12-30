@@ -97,8 +97,6 @@ class _HomeState extends State<Home>
   final _selected = <String>{};
   final _preview = PreviewCache();
   final _scroll = ScrollController();
-  final _barCompact = ValueNotifier(false);
-  double _barTravel = 0;
   late final _viewportSlide =
       AnimationController(
         vsync: this,
@@ -318,7 +316,6 @@ class _HomeState extends State<Home>
     _prefs.removeListener(_preferenceChanged);
     _updates.removeListener(_updateNotice);
     _scroll.dispose();
-    _barCompact.dispose();
     _clearViewportSlide();
     _viewportSlide.dispose();
     _stopEvents();
@@ -710,7 +707,6 @@ class _HomeState extends State<Home>
       _clearViewportSlide();
     }
     if (_scroll.hasClients) _scroll.jumpTo(0);
-    _barCompact.value = false;
     ++_revision;
     setState(() {
       _tab = tab;
@@ -828,7 +824,8 @@ class _HomeState extends State<Home>
     return PageRouteBuilder<void>(
       transitionDuration: duration,
       reverseTransitionDuration: duration,
-      pageBuilder: (context, _, _) => builder(context),
+      pageBuilder: (context, _, _) =>
+          AmbientBackground(child: Builder(builder: builder)),
       transitionsBuilder: (context, animation, _, child) {
         final progress = animation.drive(CurveTween(curve: Curves.easeInOut));
         return slide
@@ -1059,20 +1056,13 @@ class _HomeState extends State<Home>
         child: Row(
           children: [
             Expanded(
-              child: ValueListenableBuilder(
-                valueListenable: _barCompact,
-                builder: (context, compact, _) => GlassTabBar(
-                  tabs: [
-                    for (final tab in tabs)
-                      NavTab(_tabIcon(tab), _tabName(tab)),
-                  ],
-                  selected: _offlineView ? -1 : tabs.indexOf(_tab),
-                  // Elsewhere than on a tab there is nothing to shrink to.
-                  compact: compact && tabs.contains(_tab) && !_offlineView,
-                  onExpand: () => _barCompact.value = false,
-                  onSelected: (index) =>
-                      unawaited(_switch(tabs[index], animate: true)),
-                ),
+              child: GlassTabBar(
+                tabs: [
+                  for (final tab in tabs) NavTab(_tabIcon(tab), _tabName(tab)),
+                ],
+                selected: _offlineView ? -1 : tabs.indexOf(_tab),
+                onSelected: (index) =>
+                    unawaited(_switch(tabs[index], animate: true)),
               ),
             ),
             if (canShowAdd) ...[
@@ -1090,21 +1080,6 @@ class _HomeState extends State<Home>
         ),
       ),
     );
-  }
-
-  /// Shrinks the tab bar while reading down a list, and restores it on the way
-  /// back up.
-  bool _followScroll(ScrollUpdateNotification notification) {
-    final metrics = notification.metrics;
-    if (notification.depth != 0 || metrics.axis != Axis.vertical) return false;
-    final delta = notification.scrollDelta ?? 0;
-    _barTravel = delta.sign == _barTravel.sign ? _barTravel + delta : delta;
-    if (metrics.pixels <= metrics.minScrollExtent || _barTravel < -24) {
-      _barCompact.value = false;
-    } else if (_barTravel > 24 && metrics.extentAfter > 0) {
-      _barCompact.value = true;
-    }
-    return false;
   }
 
   Widget _drawerAvatar() {
@@ -1881,7 +1856,8 @@ class _HomeState extends State<Home>
       if (readme != null && store != null)
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.only(bottom: 17),
+            // Its text has no row inset of its own to clear the header.
+            padding: const EdgeInsets.only(top: 14, bottom: 17),
             child: ReadmeCard(
               key: ValueKey(readme.key),
               file: readme,
@@ -2466,84 +2442,82 @@ class _HomeState extends State<Home>
               await _activate();
             }
           },
-          child: NotificationListener<ScrollUpdateNotification>(
-            onNotification: _followScroll,
-            child: CustomScrollView(
-              controller: _scroll,
-              physics: canRefresh ? const _FolderScrollPhysics() : null,
-              slivers: [
-                SliverToBoxAdapter(child: SizedBox(height: insets.top)),
-                if (_error != null)
-                  SliverToBoxAdapter(
+          child: CustomScrollView(
+            controller: _scroll,
+            physics: canRefresh ? const _FolderScrollPhysics() : null,
+            slivers: [
+              SliverToBoxAdapter(child: SizedBox(height: insets.top)),
+              if (_error != null)
+                SliverToBoxAdapter(
+                  child: EmptyNotice(
+                    _message(_error!),
+                    icon: LucideIcons.cloudOff,
+                    action: TextButton(
+                      onPressed: _folder == null
+                          ? _activate
+                          : () => _loadFolder(refresh: true),
+                      child: Text(t('Réessayer', 'Retry')),
+                    ),
+                  ),
+                ),
+              if (_folder != null ||
+                  _tab == TabPage.favorites ||
+                  (_tab == TabPage.files && _loading)) ...[
+                ..._fileSlivers(),
+              ] else if (_tab == TabPage.spaces)
+                SliverToBoxAdapter(child: _spaceList())
+              else if (_tab == TabPage.shares && cloud != null)
+                SharesPanel(
+                  key: ObjectKey(cloud),
+                  cloud: cloud,
+                  open: (file) => _open(file),
+                  errorText: _message,
+                  filter: _shareFilter,
+                  showHidden: _prefs.enabled('hidden'),
+                  guests: _guestInvites,
+                  refresh: _sharesChanged,
+                )
+              else if (_tab == TabPage.transfers) ...[
+                if (transfers.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
                     child: EmptyNotice(
-                      _message(_error!),
-                      icon: LucideIcons.cloudOff,
-                      action: TextButton(
-                        onPressed: _folder == null
-                            ? _activate
-                            : () => _loadFolder(refresh: true),
-                        child: Text(t('Réessayer', 'Retry')),
+                      t('Aucune tâche.', 'No tasks.'),
+                      icon: LucideIcons.arrowDownUp,
+                    ),
+                  )
+                else
+                  SliverList.builder(
+                    itemCount: transfers.length.clamp(0, _transferLimit),
+                    itemBuilder: (context, index) => ListenableBuilder(
+                      listenable: store!,
+                      builder: (anchor, _) =>
+                          _transferRow(anchor, transfers[index]),
+                    ),
+                  ),
+                if (transfers.length > _transferLimit)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: OutlinedButton(
+                        style: sheetSecondaryStyle(context),
+                        onPressed: () => setState(() => _transferLimit += 50),
+                        child: Text(t('Afficher la suite', 'Show more')),
                       ),
                     ),
                   ),
-                if (_folder != null ||
-                    _tab == TabPage.favorites ||
-                    (_tab == TabPage.files && _loading)) ...[
-                  ..._fileSlivers(),
-                ] else if (_tab == TabPage.spaces)
-                  SliverToBoxAdapter(child: _spaceList())
-                else if (_tab == TabPage.shares && cloud != null)
-                  SharesPanel(
-                    key: ObjectKey(cloud),
-                    cloud: cloud,
-                    open: (file) => _open(file),
-                    errorText: _message,
-                    filter: _shareFilter,
-                    showHidden: _prefs.enabled('hidden'),
-                    guests: _guestInvites,
-                    refresh: _sharesChanged,
-                  )
-                else if (_tab == TabPage.transfers) ...[
-                  if (transfers.isEmpty)
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: EmptyNotice(
-                        t('Aucune tâche.', 'No tasks.'),
-                        icon: LucideIcons.arrowDownUp,
-                      ),
-                    )
-                  else
-                    SliverList.builder(
-                      itemCount: transfers.length.clamp(0, _transferLimit),
-                      itemBuilder: (context, index) => ListenableBuilder(
-                        listenable: store!,
-                        builder: (anchor, _) =>
-                            _transferRow(anchor, transfers[index]),
-                      ),
-                    ),
-                  if (transfers.length > _transferLimit)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: OutlinedButton(
-                          style: sheetSecondaryStyle(context),
-                          onPressed: () => setState(() => _transferLimit += 50),
-                          child: Text(t('Afficher la suite', 'Show more')),
-                        ),
-                      ),
-                    ),
-                ],
-                SliverToBoxAdapter(child: SizedBox(height: insets.bottom)),
               ],
-            ),
+              SliverToBoxAdapter(child: SizedBox(height: insets.bottom)),
+            ],
           ),
         ),
       ),
     );
   }
 
+  // No background of its own: folders slide side by side over the page's.
   Widget _viewport(Widget body) =>
-      Material(color: Palette.of(context).bg, child: body);
+      Material(type: MaterialType.transparency, child: body);
 
   Widget _animatedViewport(List<TransferBatch> transfers) {
     final direction = Directionality.of(context) == TextDirection.ltr
@@ -2673,21 +2647,11 @@ class _TopFade extends StatelessWidget {
   const _TopFade();
 
   @override
-  Widget build(BuildContext context) {
-    final bg = Palette.of(context).bg;
-    return IgnorePointer(
-      child: Container(
-        height: MediaQuery.paddingOf(context).top + 24,
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [bg, bg.withValues(alpha: 0)],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AmbientFade(
+    height: MediaQuery.paddingOf(context).top + 24,
+    stops: const [0, 1],
+    opacities: const [1, 0],
+  );
 }
 
 /// Dims the content passing under the tab bar, so that its text does not
@@ -2696,26 +2660,12 @@ class _BottomFade extends StatelessWidget {
   const _BottomFade();
 
   @override
-  Widget build(BuildContext context) {
-    final bg = Palette.of(context).bg;
-    return IgnorePointer(
-      child: Container(
-        height: MediaQuery.paddingOf(context).bottom + 8,
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            stops: const [0, .4, 1],
-            colors: [
-              bg.withValues(alpha: 0),
-              bg.withValues(alpha: .82),
-              bg.withValues(alpha: .94),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AmbientFade(
+    height: MediaQuery.paddingOf(context).bottom + 8,
+    stops: const [0, .4, 1],
+    opacities: const [0, .82, .94],
+    bottom: true,
+  );
 }
 
 class _FolderScrollPhysics extends AlwaysScrollableScrollPhysics {
@@ -3024,10 +2974,10 @@ class _FileEntrySurfaceState extends State<_FileEntrySurface> {
       },
       child: Material(
         color: widget.selected
-            ? Color.alphaBlend(p.accent.withValues(alpha: .13), p.bg)
+            ? p.accent.withValues(alpha: .13)
             : _mouseHover
             ? p.soft
-            : widget.background ?? p.bg,
+            : widget.background ?? Colors.transparent,
         child: widget.child,
       ),
     );

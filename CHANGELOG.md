@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [2026.53.2] - 2026-12-30
+
+### Changed
+- Pages now sit on soft lights of color, which the glass bars pick up.
+- The bottom bar and the "+" button are smaller.
+- The bottom bar stays in full while scrolling, instead of folding to the left.
+
+### Fixed
+- A folder's README no longer starts right against the top bar.
+
 ## [2026.53.1] - 2026-12-29
 
 ### Added

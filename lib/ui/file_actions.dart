@@ -1871,10 +1871,8 @@ class _SearchOverlayState extends State<_SearchOverlay> {
 
   @override
   Widget build(BuildContext context) {
-    final p = Palette.of(context);
     final hasQuery = _kql.isNotEmpty;
     return Scaffold(
-      backgroundColor: p.bg,
       appBar: AppBar(
         leading: const BackButton(),
         titleSpacing: 0,

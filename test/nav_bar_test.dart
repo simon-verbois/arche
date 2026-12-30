@@ -5,11 +5,7 @@ import 'package:arche/ui/style.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 void main() {
-  Future<List<int>> pumpBar(
-    WidgetTester tester, {
-    bool compact = false,
-    VoidCallback? onExpand,
-  }) async {
+  Future<List<int>> pumpBar(WidgetTester tester) async {
     final chosen = <int>[];
     var selected = 0;
     await tester.pumpWidget(
@@ -24,8 +20,6 @@ void main() {
                 NavTab(LucideIcons.star, 'Favorites'),
               ],
               selected: selected,
-              compact: compact,
-              onExpand: onExpand,
               onSelected: (index) {
                 chosen.add(index);
                 setState(() => selected = index);
@@ -54,22 +48,5 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(chosen, [1]);
-  });
-
-  testWidgets('the compact bar shows one tab and expands on tap', (
-    tester,
-  ) async {
-    var expanded = 0;
-    final chosen = await pumpBar(
-      tester,
-      compact: true,
-      onExpand: () => expanded++,
-    );
-    expect(find.bySemanticsLabel('Favorites'), findsNothing);
-    await tester.tapAt(
-      tester.getTopLeft(find.byType(GlassTabBar)) + const Offset(31, 31),
-    );
-    expect(expanded, 1);
-    expect(chosen, isEmpty);
   });
 }

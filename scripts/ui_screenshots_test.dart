@@ -1291,7 +1291,8 @@ void main() {
       }
 
       const palette = Palette(false);
-      expect(await rowColor(), palette.bg);
+      // A resting row paints nothing: the background shows through.
+      expect((await rowColor()).a, 0);
       await pen.removePointer();
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: sample);

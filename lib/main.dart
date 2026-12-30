@@ -190,20 +190,23 @@ class _ArcheState extends State<Arche> with WidgetsBindingObserver {
                     child: IgnorePointer(ignoring: _locked, child: child),
                   ),
                   if (_locked)
-                    Scaffold(
-                      body: Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Wordmark(size: 42),
-                            const SizedBox(height: 24),
-                            FilledButton(
-                              onPressed: () => _unlock(context),
-                              child: Text(
-                                tr(context, 'Déverrouiller', 'Unlock'),
+                    // Outside the pages: opaque, it hides them.
+                    AmbientBackground(
+                      child: Scaffold(
+                        body: Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Wordmark(size: 42),
+                              const SizedBox(height: 24),
+                              FilledButton(
+                                onPressed: () => _unlock(context),
+                                child: Text(
+                                  tr(context, 'Déverrouiller', 'Unlock'),
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
