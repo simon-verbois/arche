@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [2026.53.7] - 2026-12-31
+
+### Changed
+- The project moved to a new GitHub address. Arche 2026.53.6 and earlier cannot install this update by themselves: download it once from GitHub and install it.
+
 ## [2026.53.6] - 2026-12-30
 
 ### Added

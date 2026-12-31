@@ -24,7 +24,7 @@ python3 scripts/build_site.py --check
 ```
 
 Do not edit generated `docs/index.html` or `docs/{locale}/index.html` directly.
-The canonical prefix is `https://simon-verbois.github.io/arche/`; ordinary
+The canonical prefix is `https://verboiserie.github.io/arche/`; ordinary
 navigation and assets remain relative so project hosting keeps that prefix.
 
 ## Preview locally

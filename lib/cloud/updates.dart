@@ -55,7 +55,7 @@ class AppRelease {
 /// it. Nothing about the user or their instance is sent: it is the same request
 /// anyone's browser makes.
 class Updater {
-  Updater({Dio? dio, this.repository = 'simon-verbois/arche'})
+  Updater({Dio? dio, this.repository = 'verboiserie/arche'})
     : _dio =
           dio ??
           Dio(

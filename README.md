@@ -1,22 +1,22 @@
 <a id="readme-top"></a>
 
 <div align="center">
-  <a href="https://simon-verbois.github.io/arche/">
+  <a href="https://verboiserie.github.io/arche/">
     <img src="docs/favicon.svg" alt="Arche logo" width="80" height="80">
   </a>
   <h1>Arche</h1>
   <p>Your OpenCloud files and spaces on your phone: browse, share, read and keep working offline.</p>
   <p>
     <a href="#getting-started"><strong>Get started</strong></a>
-    · <a href="https://simon-verbois.github.io/arche/">Website</a>
-    · <a href="https://github.com/simon-verbois/arche/issues">Report an issue</a>
+    · <a href="https://verboiserie.github.io/arche/">Website</a>
+    · <a href="https://github.com/verboiserie/arche/issues">Report an issue</a>
   </p>
 </div>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <a href="#prerequisites"><img src="https://img.shields.io/badge/Android-7.0%2B-3ddc84" alt="Android 7.0 or newer"></a>
-  <a href="https://github.com/simon-verbois/arche/releases/latest"><img src="https://img.shields.io/github/v/release/simon-verbois/arche" alt="Latest release"></a>
+  <a href="https://github.com/verboiserie/arche/releases/latest"><img src="https://img.shields.io/github/v/release/verboiserie/arche" alt="Latest release"></a>
 </p>
 
 <details>
@@ -76,7 +76,7 @@ integration.
 ### Installation
 
 1. Download `eu.arche.arche_<code>.apk` from the
-   [latest release](https://github.com/simon-verbois/arche/releases/latest).
+   [latest release](https://github.com/verboiserie/arche/releases/latest).
 2. Open it on the phone and allow the installation when Android asks.
 3. Enter your instance's HTTPS address and sign in through the browser, or with an OpenCloud app
    token.
@@ -87,7 +87,7 @@ the server side are described in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#signi
 To build from the sources:
 
 ```sh
-git clone https://github.com/simon-verbois/arche.git
+git clone https://github.com/verboiserie/arche.git
 cd arche
 flutter pub get
 flutter run -d <device>
@@ -105,12 +105,12 @@ Markdown documents are blocked unless you allow them.
 
 ## Roadmap
 
-See the [open issues](https://github.com/simon-verbois/arche/issues) and the
+See the [open issues](https://github.com/verboiserie/arche/issues) and the
 [changelog](CHANGELOG.md).
 
 ## Contributing
 
-Report bugs and ideas in the [issues](https://github.com/simon-verbois/arche/issues). This GitHub
+Report bugs and ideas in the [issues](https://github.com/verboiserie/arche/issues). This GitHub
 repository is an export made at each release: open an issue before writing a pull request, so that
 the change can be applied upstream.
 
@@ -136,8 +136,8 @@ Reporting issues, sharing the project and contributing also help.
 
 ## Contact
 
-[Simon Verbois](https://github.com/simon-verbois) ·
-[Project issues](https://github.com/simon-verbois/arche/issues)
+[Simon Verbois](https://github.com/verboiserie) ·
+[Project issues](https://github.com/verboiserie/arche/issues)
 
 ## Acknowledgments
 
